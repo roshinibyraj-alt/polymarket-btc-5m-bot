@@ -155,7 +155,7 @@ function leg(l,cyclePhase){
     '<div class="kv"><span class="label">Margin</span><b>'+money(l.margin)+'</b></div>'+
    '</div>'+
    '<div class="thr">'+thr(nf,'Next favourable','reduce 2 units')+thr(na,'Next adverse','add 2 units if margin allows')+'</div>'+
-   (p?'<div class="pend"><b>PENDING '+esc(p.kind)+'</b> level '+esc(p.level)+' · '+esc(p.units)+' units @ '+money(p.unitValue)+'/unit · remaining '+money(p.notionalRemaining)+' · filled '+money(p.filledNotional)+'<br><small>'+esc(p.reason||'')+' · since '+tm(p.createdAt)+'</small></div>':'')+
+   (p?'<div class="pend"><b>PENDING '+esc(p.kind)+' · '+(p.orderType==='POST_ONLY_LIMIT'?'POST-ONLY LIMIT @ '+price(p.limitPrice):'TAKER')+'</b> level '+esc(p.level)+' · '+(p.filledQuantity>0?'<span class="warn">PARTIAL — WAITING FOR FULL FILL</span>':'WAITING FOR FULL FILL')+' · remaining '+(p.quantityRemaining!=null?qty(p.quantityRemaining)+' '+esc(l.symbol||'units'):money(p.notionalRemaining))+' · filled '+qty(p.filledQuantity||0)+'<br><small>'+esc(p.reason||'')+' · since '+tm(p.createdAt)+'</small></div>':'')+
    '<p class="label" style="margin-top:12px">Levels · '+done+' done / '+lv.length+'</p>'+
    (lv.length?'<div class="ladder">'+lv.map(function(x){x=x||{};return'<span class="lv '+esc(x.status)+' '+esc(x.action)+'" title="'+esc(x.action)+' '+esc(x.status)+(x.at?' '+tm(x.at):'')+(isNum(x.filledNotional)?' filled '+money(x.filledNotional):'')+'">'+(Number(x.level)>0?'+':'')+esc(x.level)+' '+price(x.price)+'</span>'}).join('')+'</div>':'<div class="empty">No levels reported</div>')+
   '</article>';
@@ -163,9 +163,12 @@ function leg(l,cyclePhase){
 
 function trade(t){
   t=t||{};
-  return'<div class="row"><div><b class="'+(t.side==='BUY'?'pos':'neg')+'">'+esc(t.action)+' '+esc(t.side)+'</b> '+esc(t.symbol)+(t.level!=null?' · L'+esc(t.level):'')+
+  var direction=t.positionDirection||(t.symbol==='BTC'?'LONG':'SHORT');
+  var effect=t.positionEffect||(t.action==='OPEN'?'OPEN':t.action==='ADD'?'ADD':t.action==='CYCLE_CLOSE'?'CLOSE':t.action==='REDUCE'?'REDUCE':t.action==='LIQUIDATE'?'REDUCE':t.action);
+  return'<div class="row"><div><b class="'+(t.side==='BUY'?'pos':'neg')+'">'+esc(effect)+' '+esc(direction)+'</b> '+esc(t.symbol)+(t.level!=null?' · L'+esc(t.level):'')+
    '<small class="num">'+qty(t.quantity)+' @ '+price(t.price)+' = '+money(t.notional)+(isNum(t.triggerPrice)?' · trigger '+price(t.triggerPrice):'')+'</small>'+
-   '<small>'+esc(t.reason||'')+' · '+esc(t.liquidity||'')+' · '+tm(t.timestamp)+'</small></div>'+
+    '<small>Order '+esc(t.side||'--')+' · '+esc(t.orderType||t.liquidity||'')+(t.fillStatus?' · '+esc(t.fillStatus.replace(/_/g,' ')):'')+' · '+tm(t.timestamp)+'</small>'+
+    '<small>'+esc(t.reason||'')+'</small></div>'+
    '<div class="r num"><b class="'+cls(t.netRealizedPnl)+'">'+smoney(t.netRealizedPnl)+'</b><small>gross '+smoney(t.realizedPnl)+'</small><small>fee -'+money(t.fee)+'</small></div></div>';
 }
 
@@ -204,10 +207,10 @@ function render(s){
   var ev=(Array.isArray(s.events)?s.events:[]).slice().sort(function(x,y){return new Date(y&&y.timestamp)-new Date(x&&x.timestamp)});
   set('events',ev.length?ev.map(function(e){e=e||{};return'<div class="row"><div><b>'+esc(String(e.type||'').replace(/_/g,' '))+'</b><small>'+esc(e.message)+'</small></div><div class="r"><small>'+tm(e.timestamp)+'</small></div></div>'}).join(''):'<div class="empty">No events</div>');
   var iu=st.initialUnits||{};
-  set('strategy','<p class="note">Independent paper grid: <b>BTC long</b> ('+esc(iu.BTC==null?'--':iu.BTC)+' fixed opening units) and <b>ETH short</b> ('+esc(iu.ETH==null?'--':iu.ETH)+' fixed opening units) at '+esc(st.leverage==null?'--':st.leverage)+'x. Each unit is 1% of equity; unit dollar value compounds while unit counts stay fixed.</p>'+
-    '<p class="note">Levels are anchored to each cycle\'s actual fill every '+esc(st.stepPercent==null?'--':st.stepPercent)+'% and each fires only once. Favourable move: reduce '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units. Adverse move: add '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units, skipped when margin is unavailable.</p>'+
+   set('strategy','<p class="note">Independent paper grid: <b>BTC long</b> ('+esc(iu.BTC==null?'--':iu.BTC)+' fixed opening units) and <b>ETH short</b> ('+esc(iu.ETH==null?'--':iu.ETH)+' fixed opening units) at '+esc(st.leverage==null?'--':st.leverage)+'x. Each unit is 1% of equity; unit dollar value compounds while unit counts stay fixed.</p>'+
+     '<p class="note">Levels are anchored to each cycle\'s actual fill every '+esc(st.stepPercent==null?'--':st.stepPercent)+'%. Grid limits arm at '+esc((Number(st.preArmFraction)||0)*100)+'% of the spacing before the level; favourable move reduces '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units and adverse move adds that many.</p>'+
     '<p class="note">At '+esc(st.targetProfitPercent==null?'--':st.targetProfitPercent)+'% net cycle profit after recorded fees and funding, the bot estimates close costs, closes both legs, and reopens at fresh fill anchors. New target and unit value use updated equity.</p>'+
-    '<p class="note">Fills use later order-book sweeps with taker fees and quantity precision; no fills at the theoretical threshold price. Funding may use labelled last-known-rate estimates when the public quote is unavailable.</p>'+
+    '<p class="note">Initial entries and 1% cycle-reset exits are takers. Grid actions use post-only limits with maker fee estimates; a partial stays pending and does not complete its level. Paper maker fills use public mark/book snapshots and cannot reproduce real queue priority or guarantee a fill. Funding may use labelled last-known-rate estimates when the public quote is unavailable.</p>'+
    (st.levelPolicy?'<p class="note"><b>Level policy:</b> '+esc(typeof st.levelPolicy==='object'?JSON.stringify(st.levelPolicy):st.levelPolicy)+'</p>':'')+
    '<p class="note label" style="margin-top:10px">id '+esc(st.id||'--')+' · created '+tm(s.createdAt)+'</p>');
 }

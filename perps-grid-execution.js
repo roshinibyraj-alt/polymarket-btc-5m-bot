@@ -50,19 +50,51 @@ async function executePending(bot, leg) {
   if (book.at < pending.createdAt || (pending.lastBookAt && book.at <= pending.lastBookAt)) {
     leg.decision = 'Waiting for a later execution book.'; return;
   }
-  const consumed = availableBook(leg, book);
   const reducing = ['REDUCE', 'CYCLE_CLOSE', 'LIQUIDATE'].includes(pending.kind);
+  const passive = pending.orderType === 'POST_ONLY_LIMIT';
   const sign = (leg.direction === 'LONG' ? 1 : -1) * (reducing ? -1 : 1);
   const side = sign > 0 ? 'asks' : 'bids';
   const instrument = bot.state.instruments[String(leg.instrumentId)];
   const leverage = Number(bot.state.execution.configuredLeverage);
-  const feeRate = bot.feeEngine.feeRate(instrument, 'TAKER')
+  const feeRate = bot.feeEngine.feeRate(instrument, passive ? 'MAKER' : 'TAKER')
     + (pending.kind === 'LIQUIDATE' ? Number(instrument.liquidationFee) : 0);
-  if (!(leverage > 0) || !(feeRate >= 0 && feeRate < 1)) throw new Error('Invalid leverage or taker/liquidation fee');
-  for (const l of book[side]) {
+  if (!(leverage > 0) || !(feeRate > -1 && feeRate < 1)) throw new Error('Invalid leverage or execution fee');
+  const consumed = availableBook(leg, book);
+  let fillLevels = book[side];
+  if (passive) {
+    const limit = Number(pending.limitPrice);
+    if (!(limit > 0) || !Number.isFinite(limit)) throw new Error('Invalid post-only grid limit price');
+    if (!pending.placedAt) {
+      const bestBid = book.bids[0]?.price, bestAsk = book.asks[0]?.price;
+      const marketable = sign > 0
+        ? bestAsk != null && limit >= bestAsk
+        : bestBid != null && limit <= bestBid;
+      if (bestBid == null || bestAsk == null || marketable) {
+        pending.lastBookAt = book.at;
+        leg.decision = `Post-only ${sign > 0 ? 'BUY' : 'SELL'} not placed: waiting for a non-marketable book at ${limit}.`;
+        return;
+      }
+      pending.placedAt = now;
+      pending.lastBookAt = book.at;
+      leg.levels[String(pending.level)].status = 'RESTING';
+      leg.decision = `Post-only ${sign > 0 ? 'BUY' : 'SELL'} resting at ${limit}; waiting for a full fill.`;
+      bot.event('LIMIT_ORDER_POSTED', `${leg.symbol}: post-only ${sign > 0 ? 'BUY' : 'SELL'} limit at ${limit}; full fill required.`);
+      return;
+    }
+    const priceReached = sign > 0 ? leg.mark <= limit : leg.mark >= limit;
+    if (!priceReached) {
+      pending.lastBookAt = book.at;
+      leg.decision = `Post-only ${sign > 0 ? 'BUY' : 'SELL'} resting at ${limit}; waiting for price and a full fill.`;
+      return;
+    }
+    fillLevels = book[side].filter(level => sign > 0
+      ? level.price <= limit + 1e-12
+      : level.price >= limit - 1e-12);
+  }
+  for (const l of fillLevels) {
     const depth = consumed[side][l.price];
     let wanted = reducing ? Math.min(pending.quantityRemaining, leg.quantity)
-      : pending.notionalRemaining / l.price;
+      : passive ? pending.quantityRemaining : pending.notionalRemaining / l.price;
     wanted = Math.min(wanted, depth.available);
     if (!reducing) {
       const a = bot.account();
@@ -90,20 +122,34 @@ async function executePending(bot, leg) {
     } else {
       leg.entryPrice = (leg.quantity * (leg.entryPrice || 0) + notional) / (leg.quantity + quantity);
       leg.quantity += quantity;
-      pending.notionalRemaining = Math.max(0, pending.notionalRemaining - notional);
+      if (passive) {
+        pending.quantityRemaining = Math.max(0, pending.quantityRemaining - quantity);
+        pending.notionalRemaining = pending.quantityRemaining * pending.limitPrice;
+      } else {
+        pending.notionalRemaining = Math.max(0, pending.notionalRemaining - notional);
+      }
     }
     depth.available = Math.max(0, depth.available - quantity);
     pending.filledNotional += notional; pending.filledQuantity += quantity;
     pending.fillCost += notional;
     bot.state.account.cash += realizedPnl - fee;
     bot.state.account.realizedPnl += realizedPnl; bot.state.account.fees += fee;
+    const quantityStep = 10 ** -instrument.quantityDecimals;
+    const orderComplete = (reducing || passive)
+      ? pending.quantityRemaining < quantityStep
+      : pending.notionalRemaining < l.price * quantityStep;
+    const positionEffect = ['OPEN','ADD'].includes(pending.kind) ? pending.kind
+      : leg.quantity <= EPS ? 'CLOSE' : 'REDUCE';
     bot.state.tradeCounter += 1;
     bot.state.trades.unshift({
       id: `grid-${bot.state.tradeCounter}`, timestamp: bot.clock(), symbol: leg.symbol,
       action: pending.kind, side: sign > 0 ? 'BUY' : 'SELL', quantity, price: l.price, notional,
       fee, realizedPnl, netRealizedPnl: realizedPnl - fee, level: pending.level,
-      triggerPrice: pending.triggerPrice, unitValue: pending.unitValue,
-      equityAtSignal: pending.equityAtSignal, reason: pending.reason, liquidity: 'TAKER',
+      triggerPrice: pending.triggerPrice, limitPrice: passive ? pending.limitPrice : null,
+      unitValue: pending.unitValue, positionDirection: leg.direction, positionEffect,
+      fillStatus: orderComplete ? 'FULL_FILL' : 'PARTIAL_FILL',
+      equityAtSignal: pending.equityAtSignal, reason: pending.reason,
+      liquidity: passive ? 'MAKER' : 'TAKER', orderType: pending.orderType || 'TAKER',
     });
     if (pending.level != null) leg.levels[String(pending.level)].filledNotional = pending.filledNotional;
     if (reducing && leg.quantity <= EPS) {
@@ -113,21 +159,23 @@ async function executePending(bot, leg) {
         : `${leg.symbol}: fully closed and will not reopen.`);
       break;
     }
-    if (reducing ? pending.quantityRemaining <= EPS : pending.notionalRemaining < l.price * 10 ** -instrument.quantityDecimals) break;
+    if (orderComplete) break;
   }
   pending.lastBookAt = book.at;
-  const remainderSmall = reducing ? pending.quantityRemaining < 10 ** -instrument.quantityDecimals
-    : pending.notionalRemaining < (book[side][0]?.price || leg.mark) * 10 ** -instrument.quantityDecimals;
+  const quantityStep = 10 ** -instrument.quantityDecimals;
+  const remainderSmall = reducing || passive
+    ? pending.quantityRemaining < quantityStep
+    : pending.notionalRemaining < (book[side][0]?.price || leg.mark) * quantityStep;
   if (remainderSmall || leg.closedPermanently) bot.finish(leg);
   else {
-    leg.decision = `Partial/waiting ${pending.kind}: $${pending.notionalRemaining.toFixed(2)} exposure remains.`;
-    if (!reducing && bot.account().freeMargin + bot.reserve(pending) < 1) {
-      if (pending.filledQuantity > 0) bot.finish(leg, 'PARTIAL');
-      else {
-        if (pending.level != null) delete leg.levels[String(pending.level)];
-        leg.pending = null; leg.decision = 'Addition skipped: insufficient margin; retry only if margin frees.';
-      }
-    }
+    const remaining = reducing || passive ? pending.quantityRemaining
+      : pending.notionalRemaining;
+    const units = reducing || passive ? 'units' : 'notional';
+    const noMargin = !reducing && bot.account().freeMargin + bot.reserve(pending) < 1;
+    const partial = pending.filledQuantity > EPS;
+    leg.decision = noMargin
+      ? `${partial ? 'Partial' : 'Unfilled'} ${pending.kind} remains open; waiting for margin and a full fill (${remaining.toFixed(5)} ${units} remaining).`
+      : `${partial ? 'Partial' : 'Unfilled'} ${pending.kind} remains pending; waiting for a full fill (${remaining.toFixed(5)} ${units} remaining).`;
   }
 }
 

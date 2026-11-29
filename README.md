@@ -4,19 +4,21 @@ The active service no longer follows any wallet. It starts a separate **$5,000 p
 
 - Both sides use **10× cross-margin accounting**. The fixed opening allocation remains **30 BTC units and 20 ETH units**; each grid adjustment remains two units.
 - A unit is 1% of account equity. On a $5,000 account, the initial target exposure is about $15,000 BTC long and $10,000 ETH short; unit dollar value grows with equity, while unit counts stay fixed.
-- Price levels are **0.2%, 0.4%, 0.6%, ... from each cycle's actual opening fill VWAP**. Anchors stay fixed during a cycle.
+- Price levels are **0.3%, 0.6%, 0.9%, ... from each cycle's actual opening fill VWAP**. Anchors stay fixed during a cycle.
 - A favourable level reduces two units; an adverse level adds two. Falling ETH is favourable for the short.
-- **Each level is used once**, including partial execution. Staying beyond or recrossing a used level does not repeat it.
+- The next grid limit is armed halfway to its level (**0.15%** for the first step) and posted post-only at the 0.3% grid price when it will not cross the current book.
+- **A grid level completes only after its full order quantity fills.** Partial fills remain pending at the same limit; no other grid action is submitted for that leg until completion. There is no timeout or taker fallback.
+- If price has already crossed a limit before it can be posted post-only, the order waits until the book becomes non-marketable; a skipped touch is not converted into a taker order.
 - Additions are skipped when initial margin plus fees are unaffordable; they can retry if margin frees and the unused level still qualifies.
-- A price gap across several levels processes successive unused levels using later actual books, not the historical threshold prices.
+- A price gap does not backfill old levels with taker orders; each subsequent level is armed only after the current grid order fully fills.
 - When net combined cycle P&L reaches **1% of cycle-start equity after recorded fees and funding**, the bot estimates close-out value from fresh order books, closes both legs, and reopens both at fresh fill VWAPs. If actual close fills leave net P&L below target, it reopens but keeps the same cycle target active.
 - Closed-cycle profit remains in paper equity. The next cycle keeps the same 30/20 opening units, but each unit is worth 1% of the updated equity; the next target is also 1% of that cycle-start equity.
-- Orders wait at least 500ms and sweep later available depth with taker fees. Partial remainders are retained; unchanged consumed liquidity is not reused.
+- Initial entries and full-cycle resets wait at least 500ms and sweep later available depth as takers. Grid adds/reductions are simulated post-only maker limits; fee estimates use the maker schedule. Public book/mark snapshots do not include trade prints or queue position, so maker fills are estimates, not guaranteed or exchange-exact.
 - Both marks must be fresh for new equity-based sizing. Unknown valuations are not zero.
 - Public fee schedules and instrument overrides apply; missing crypto categories use the clearly labelled documented standard-tier estimate.
 - Funding is estimated at hourly boundaries using the last public rate and observed mark. Missed hours are labelled last-known-input estimates, not an exact funding ledger.
 - A maintenance-margin breach conservatively unwinds both sides with book depth and liquidation fees, then halts. This paper model does not reproduce exchange partial recovery, insurance transfers or ADL.
-- The active ledger is `independent-btc-eth-grid-v2.json` alongside the configured old ledger, or under `/data` on Railway. This starts a fresh $5,000 paper history; the previous v1 ledger is left untouched. Restarts restore cycle state, positions, anchors, pending remainders and used levels.
+- The active ledger remains `independent-btc-eth-grid-v2.json` alongside the configured old ledger, or under `/data` on Railway. Upgrading the grid migrates existing paper positions, trades, cycle and cash without resetting them; old 0.2% level markers remain visible as legacy history. Restarts preserve pending full-fill orders and their remaining quantities.
 
 Run with `npm start`; verify with `npm test`. `/api/state` is read-only and `/api/healthz` reports service status.
 

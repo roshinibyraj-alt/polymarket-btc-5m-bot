@@ -1,16 +1,18 @@
 'use strict';
 const { PaperOrderEngine } = require('./perps-paper-orders');
 const { executePending, roundDown, normalizeBook } = require('./perps-grid-execution');
+const LEGACY_STRATEGY_ID = 'independent-btc-eth-compound-grid-v2';
 const STRATEGY = Object.freeze({
-  id: 'independent-btc-eth-compound-grid-v2', name: 'BTC long / ETH short · Compounding grid',
-  mode: 'PAPER ONLY', leverage: 10, stepPercent: .2, targetProfitPercent: 1, adjustmentUnits: 2,
+  id: 'independent-btc-eth-compound-grid-v3', name: 'BTC long / ETH short · Compounding maker grid',
+  mode: 'PAPER ONLY', leverage: 10, stepPercent: .3, preArmFraction: .5,
+  targetProfitPercent: 1, adjustmentUnits: 2,
   initialUnits: { BTC: 30, ETH: 20 },
-  levelPolicy: 'Original-fill anchored 0.2% levels, once per level. Favourable: reduce two equity units; adverse: add two. A net 1% cycle gain after fees and funding closes both legs and reopens both at fresh fills; unit counts stay fixed and unit dollar value compounds with equity.',
+  levelPolicy: 'Original-fill anchored 0.3% levels, armed halfway to each level. Grid adds/reductions use post-only limits; partial fills remain pending until complete. Favourable: reduce two equity units; adverse: add two. A net 1% cycle gain after fees and funding closes both legs and reopens both at fresh fills; unit counts stay fixed and unit dollar value compounds with equity.',
 });
 function fresh(leg, now) { return Number.isFinite(leg.mark) && leg.mark > 0 && leg.markAt <= now && now - leg.markAt <= 15000; }
 function initialState(now) {
   return {
-    schemaVersion: 1, strategyId: STRATEGY.id, createdAt: now, updatedAt: now,
+    schemaVersion: 1, strategyId: STRATEGY.id, gridModelVersion: 2, createdAt: now, updatedAt: now,
     status: 'starting', statusMessage: 'Waiting for public Perps metadata and live prices.',
     cycle: { number: 1, phase: 'opening', startEquity: 5000, targetPercent: 1,
       unitValue: 50, startedAt: now, resetCount: 0, targetReachedAt: null },
@@ -44,16 +46,51 @@ class PerpsGridBot {
   async initialize() {
     const saved = await this.store?.load();
     if (saved) {
-      if (saved.strategyId !== STRATEGY.id) throw new Error('Independent strategy ledger mismatch: refusing to import copy history.');
+      if (![STRATEGY.id, LEGACY_STRATEGY_ID].includes(saved.strategyId))
+        throw new Error('Independent strategy ledger mismatch: refusing to import copy history.');
+      this.migrateGridModel(saved);
       this.validate(saved); this.state = saved;
       this.state.status = 'starting'; this.state.statusMessage = 'Restored independent positions and used levels; refreshing live prices.';
     }
     await this.persist();
   }
+  migrateGridModel(saved) {
+    if (saved.strategyId === STRATEGY.id && saved.gridModelVersion === 2) return;
+    for (const leg of saved.legs || []) {
+      leg.legacyLevels ||= [];
+      const oldLevels = Object.values(leg.levels || {});
+      const pendingLevel = leg.pending?.level;
+      leg.levels = {};
+      for (const level of oldLevels) {
+        if (pendingLevel != null && String(level.level) === String(pendingLevel)) {
+          leg.levels[String(level.level)] = level;
+          if (leg.pending) leg.pending.legacyGridOrder = true;
+        } else {
+          leg.legacyLevels.push({ ...level, status: 'LEGACY' });
+        }
+      }
+      if (leg.pending?.level != null && !leg.levels[String(leg.pending.level)]) {
+        leg.levels[String(leg.pending.level)] = {
+          level: leg.pending.level, action: leg.pending.kind, status: 'PENDING',
+          at: leg.pending.createdAt, filledNotional: leg.pending.filledNotional || 0,
+        };
+        leg.pending.legacyGridOrder = true;
+      }
+      // Finish any pre-upgrade order with its original taker semantics.
+      if (leg.pending && !leg.pending.orderType) leg.pending.orderType = 'TAKER';
+    }
+    saved.strategyId = STRATEGY.id;
+    saved.gridModelVersion = 2;
+    saved.events ||= [];
+    saved.events.unshift({ timestamp: this.clock(), type: 'GRID_MODEL_UPDATED',
+      message: 'Grid rules upgraded to 0.30% post-only limits; existing positions, fills, cycle and cash were preserved.' });
+    saved.events.length = Math.min(150, saved.events.length);
+  }
   validate(s) {
     if (!Array.isArray(s.legs) || s.legs.length !== 2 || !Array.isArray(s.trades)
       || s.account?.startingCapital !== 5000 || !Number.isFinite(s.account.cash)
       || !Array.isArray(s.equityCurve) || !Number.isFinite(s.tradeCounter)
+      || s.gridModelVersion !== 2
       || !s.cycle || !Number.isFinite(s.cycle.startEquity) || !(s.cycle.startEquity > 0)
       || !['opening','active','target_waiting','closing','reopening','reopening_recovery'].includes(s.cycle.phase)
       || !Number.isFinite(s.cycle.unitValue) || s.cycle.unitValue < 0)
@@ -113,6 +150,7 @@ class PerpsGridBot {
   queue(leg, kind, level = null) {
     const a = this.account(), reducing = ['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(kind);
     const instrument = this.state.instruments[String(leg.instrumentId)];
+    const orderType = ['ADD','REDUCE'].includes(kind) ? 'POST_ONLY_LIMIT' : 'TAKER';
     const units = kind === 'OPEN' ? leg.initialUnits
       : ['ADD','REDUCE'].includes(kind) ? STRATEGY.adjustmentUnits : null;
     const unitValue = kind === 'OPEN' ? this.state.cycle.unitValue : a.unitValue;
@@ -123,27 +161,35 @@ class PerpsGridBot {
     if (!reducing && a.freeMargin < nominal*(1/STRATEGY.leverage+Math.max(.001,rate))) {
       leg.decision = 'Addition skipped: insufficient margin; retry if margin frees.'; return false;
     }
-    const quantity = reducing ? Math.min(leg.quantity, roundDown(nominal/leg.mark,instrument.quantityDecimals)) : null;
+    const triggerPrice = level == null ? leg.mark : this.levelPrice(leg,level);
+    const quantityPrice = orderType === 'POST_ONLY_LIMIT' ? triggerPrice : leg.mark;
+    const quantity = reducing ? Math.min(leg.quantity, roundDown(nominal/quantityPrice,instrument.quantityDecimals)) : null;
     if ((reducing ? quantity*leg.mark : nominal) < Number(instrument.minNotional) && kind !== 'LIQUIDATE') {
       // An entire reduce-only residual is allowed; never create an opposite position.
       if (!(reducing && leg.quantity*leg.mark < Number(instrument.minNotional))) {
         leg.decision = 'Adjustment below exchange minimum notional.'; return false;
       }
     }
-    const actualQuantity = reducing && nominal >= leg.quantity*leg.mark ? leg.quantity : quantity;
-    const triggerPrice = level == null ? leg.mark : this.levelPrice(leg,level);
-    leg.pending = { kind, level, createdAt: this.clock(), units, unitValue, equityAtSignal: a.equity,
-      quantityRemaining: reducing ? actualQuantity : null,
-      notionalRemaining: reducing ? actualQuantity*leg.mark : nominal,
+    const actualQuantity = reducing && quantity >= leg.quantity ? leg.quantity : quantity;
+    const gridLimit = orderType === 'POST_ONLY_LIMIT';
+    const gridQuantity = gridLimit && !reducing
+      ? roundDown(nominal/triggerPrice,instrument.quantityDecimals) : null;
+    leg.pending = { kind, level, orderType, createdAt: this.clock(), units, unitValue, equityAtSignal: a.equity,
+      quantityRemaining: reducing ? actualQuantity : gridQuantity,
+      notionalRemaining: reducing ? actualQuantity*quantityPrice
+        : gridLimit ? gridQuantity*triggerPrice : nominal,
       filledNotional: 0, filledQuantity: 0, fillCost: 0, triggerPrice,
+      limitPrice: gridLimit ? triggerPrice : null, placedAt: null,
       reason: kind === 'OPEN' ? `Initial ${units} units at ${STRATEGY.leverage}×.`
         : kind === 'LIQUIDATE' ? 'Conservative paper liquidation: cross maintenance-margin breach.'
         : kind === 'CYCLE_CLOSE' ? 'Full portfolio reset after net cycle target; close at available book depth.'
-        : `${Math.abs(level)*STRATEGY.stepPercent}% ${level>0?'favourable':'adverse'} move from original entry: ${kind==='ADD'?'add':'reduce'} ${STRATEGY.adjustmentUnits} current-equity units.` };
+        : `${Math.abs(level)*STRATEGY.stepPercent}% ${level>0?'favourable':'adverse'} grid level; post-only limit armed before the touch to ${kind==='ADD'?'add':'reduce'} ${STRATEGY.adjustmentUnits} current-equity units.` };
     if (level != null) leg.levels[String(level)] = {
       level, price: triggerPrice, action: kind, status: 'PENDING', at: this.clock(), filledNotional: 0,
     };
-    leg.decision = `${kind} requested; waiting at least 500ms for a later executable book.`;
+    leg.decision = gridLimit
+      ? `${kind} limit armed at ${triggerPrice}; waiting for a passive post and a full fill.`
+      : `${kind} requested; waiting at least 500ms for a later executable book.`;
     this.event('ORDER_REQUESTED', `${leg.symbol}: ${kind} $${leg.pending.notionalRemaining.toFixed(2)} exposure; ${leg.pending.reason}`);
     return true;
   }
@@ -152,7 +198,14 @@ class PerpsGridBot {
     if (p.kind === 'OPEN' && p.filledQuantity > 0) {
       leg.initialized = true; leg.originalEntry = p.fillCost/p.filledQuantity;
     }
-    if (p.level != null) Object.assign(leg.levels[String(p.level)],{status,at:this.clock(),filledNotional:p.filledNotional});
+    if (p.level != null && leg.levels[String(p.level)]) {
+      const level = Object.assign(leg.levels[String(p.level)],{status,at:this.clock(),filledNotional:p.filledNotional});
+      if (p.legacyGridOrder) {
+        leg.legacyLevels ||= [];
+        leg.legacyLevels.push({ ...level, status: 'LEGACY' });
+        delete leg.levels[String(p.level)];
+      }
+    }
     leg.decision = `${p.kind} ${status.toLowerCase()}: filled $${p.filledNotional.toFixed(2)} exposure.`;
     this.event('ORDER_COMPLETED',`${leg.symbol}: ${leg.decision}`);
     leg.pending = null;
@@ -177,11 +230,12 @@ class PerpsGridBot {
     const a=this.account();
     if (!a.equityKnown || !(a.equity>0)) {leg.decision='Waiting for both fresh marks before equity-based sizing.';return;}
     const move=(leg.direction==='LONG'?1:-1)*(leg.mark/leg.originalEntry-1);
-    const magnitude=Math.floor((Math.abs(move)+1e-10)/(STRATEGY.stepPercent/100));
     const sign=move>=0?1:-1;
     const next=this.nextLevel(leg,sign);
-    if (next && Math.abs(next.level)<=magnitude) this.queue(leg,sign>0?'REDUCE':'ADD',next.level);
-    else leg.decision=`Waiting for an unused ${STRATEGY.stepPercent}% original-entry level.`;
+    const armAt=next?(Math.abs(next.level)-STRATEGY.preArmFraction)*STRATEGY.stepPercent/100:Infinity;
+    if (next && Math.abs(move)+1e-10>=armAt)
+      this.queue(leg,sign>0?'REDUCE':'ADD',next.level);
+    else leg.decision=`Waiting to arm the next ${STRATEGY.stepPercent}% post-only grid level.`;
   }
   async refreshMetadata() {
     const [rows,fees]=await Promise.all([this.api.instruments(),this.api.fees()]);
@@ -369,7 +423,8 @@ class PerpsGridBot {
   snapshot(){
     const now=this.clock(),a=this.account();
     return{...structuredClone(this.state),strategy:STRATEGY,mode:'PAPER ONLY',now,account:a,
-      legs:this.state.legs.map(l=>({...structuredClone(l),levels:Object.values(l.levels),
+      legs:this.state.legs.map(l=>({...structuredClone(l),
+        levels:[...Object.values(l.levels),...(l.legacyLevels||[])],
         size:l.quantity*(l.direction==='LONG'?1:-1),mark:fresh(l,now)?l.mark:null,
         movePercent:fresh(l,now)&&l.originalEntry?(l.direction==='LONG'?1:-1)*(l.mark/l.originalEntry-1)*100:null,
         notional:fresh(l,now)?l.quantity*l.mark:null,margin:fresh(l,now)?l.quantity*l.mark/STRATEGY.leverage:null,
