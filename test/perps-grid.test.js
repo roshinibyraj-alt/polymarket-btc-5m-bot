@@ -32,13 +32,15 @@ function fixture() {
     async cycle(){now+=1000;await bot.tick();},
     async open(){await bot.initialize();await bot.tick();now+=1000;await bot.tick();return bot.state.legs;}};
 }
-test('opens only BTC long and ETH short using $5,000, 30/20 margin units and exactly 5×',async()=>{
+test('opens only BTC long and ETH short using fixed 30/20 units and exactly 10×',async()=>{
   const f=fixture(),[btc,eth]=await f.open(),a=f.bot.account();
-  assert.equal(STRATEGY.leverage,5);assert.equal(a.startingCapital,5000);
+  assert.equal(STRATEGY.leverage,10);assert.equal(a.startingCapital,5000);
   assert.equal(btc.direction,'LONG');assert.equal(eth.direction,'SHORT');
-  near(btc.quantity*btc.entryPrice,7500,.002);near(eth.quantity*eth.entryPrice,5000,.03);
+  near(btc.quantity*btc.entryPrice,15000,.002);near(eth.quantity*eth.entryPrice,10000,.03);
   near(a.initialMargin,2500,.3);assert.ok(a.freeMargin>2498);
   assert.ok(btc.initialized&&eth.initialized);assert.ok(btc.originalEntry>100&&eth.originalEntry<200);
+  assert.equal(STRATEGY.stepPercent,.2);assert.equal(STRATEGY.targetProfitPercent,1);
+  assert.equal(f.bot.state.cycle.phase,'active');near(f.bot.state.cycle.unitValue,50);
   assert.deepEqual([...new Set(f.calls)].sort(),['book','fees','instruments','tickers']);
   assert.equal(f.bot.snapshot().source,undefined);
 });
@@ -49,9 +51,9 @@ test('open and adjustment orders wait at least 500ms and require later non-stale
   assert.equal(f.bot.state.trades.length,0);assert.equal(f.bot.state.status,'waiting');
   f.options.bookAge=0;await f.bot.tick();assert.ok(f.bot.state.trades.length>=2);
 });
-test('BTC favourable 0.5% reduces two current-equity units using actual later bids',async()=>{
+test('BTC favourable 0.2% reduces two current-equity units using actual later bids',async()=>{
   const f=fixture(),[btc]=await f.open(),original=btc.originalEntry,before=btc.quantity;
-  f.prices[6]=original*1.005;await f.cycle();
+  f.prices[6]=original*1.002;await f.cycle();
   const p=structuredClone(btc.pending);
   assert.equal(p.kind,'REDUCE');assert.equal(p.level,1);near(p.unitValue,f.bot.account().equity/100);
   f.prices[6]=original*1.006;await f.cycle();
@@ -60,33 +62,34 @@ test('BTC favourable 0.5% reduces two current-equity units using actual later bi
   near(trade.price,f.prices[6]-.01);assert.notEqual(trade.price,p.triggerPrice);
   near(trade.quantity,p.quantityRemaining,.00002);assert.equal(btc.levels['1'].status,'DONE');
 });
-test('ETH falling is favourable and rising is adverse; adds are sells and reductions are buys',async()=>{
+test('ETH falling by 0.2% is favourable and rising by 0.2% is adverse',async()=>{
   const f=fixture(),[,eth]=await f.open(),anchor=eth.originalEntry;
-  f.prices[7]=anchor*.995;await f.cycle();assert.equal(eth.pending.kind,'REDUCE');
+  f.prices[7]=anchor*.998;await f.cycle();assert.equal(eth.pending.kind,'REDUCE');
   await f.cycle();assert.equal(f.bot.state.trades[0].side,'BUY');
-  f.prices[7]=anchor*1.005;await f.cycle();assert.equal(eth.pending.kind,'ADD');
+  f.prices[7]=anchor*1.002;await f.cycle();assert.equal(eth.pending.kind,'ADD');
   await f.cycle();assert.equal(f.bot.state.trades[0].side,'SELL');
   assert.equal(eth.originalEntry,anchor);assert.notEqual(eth.entryPrice,anchor);
 });
 test('original anchor never changes; each level fires once despite staying or recrossing',async()=>{
   const f=fixture(),[btc]=await f.open(),anchor=btc.originalEntry;
-  f.prices[6]=anchor*.995;await f.cycle();await f.cycle();
+  f.prices[6]=anchor*.998;await f.cycle();await f.cycle();
   const count=f.bot.state.trades.length,qty=btc.quantity;
-  for(const price of [anchor*.995,anchor,anchor*.995,anchor*.995]){f.prices[6]=price;await f.cycle();}
+  for(const price of [anchor*.998,anchor,anchor*.998,anchor*.998]){f.prices[6]=price;await f.cycle();}
   assert.equal(f.bot.state.trades.length,count);near(btc.quantity,qty,.000001);
   assert.equal(btc.originalEntry,anchor);assert.equal(btc.levels['-1'].status,'DONE');
 });
 test('a jump across several levels processes each once at current books, not old grid prices',async()=>{
   const f=fixture(),[btc]=await f.open(),anchor=btc.originalEntry;
-  f.prices[6]=anchor*1.017;
+  f.bot.state.cycle.startEquity=20000;
+  f.prices[6]=anchor*1.008;
   for(let i=0;i<5;i++)await f.cycle();
-  assert.deepEqual(Object.keys(btc.levels),['1','2','3']);
+  assert.deepEqual(Object.keys(btc.levels),['1','2','3','4']);
   assert.ok(Object.values(btc.levels).every(x=>x.status==='DONE'));
-  assert.ok(f.bot.state.trades.filter(t=>t.action==='REDUCE').every(t=>t.price>anchor*1.015));
+  assert.ok(f.bot.state.trades.filter(t=>t.action==='REDUCE').every(t=>t.price>anchor*1.006));
 });
 test('insufficient margin skips additions without consuming their levels; free margin permits retry',async()=>{
   const f=fixture(),[btc]=await f.open();
-  f.prices[6]=btc.originalEntry*.995;await f.bot.api.tickers().then(x=>f.bot.updateTickers(x));
+  f.prices[6]=btc.originalEntry*.998;await f.bot.api.tickers().then(x=>f.bot.updateTickers(x));
   const a=f.bot.account();f.bot.state.account.cash-=a.freeMargin-20;
   f.bot.consider(btc);assert.equal(btc.pending,null);assert.equal(btc.levels['-1'],undefined);
   assert.match(btc.decision,/insufficient margin/);
@@ -95,7 +98,7 @@ test('insufficient margin skips additions without consuming their levels; free m
 });
 test('a fully reduced side stays permanently closed and cannot reopen or flip',async()=>{
   const f=fixture(),[btc]=await f.open();
-  f.bot.state.account.cash=1000000;f.prices[6]=btc.originalEntry*1.005;
+  f.bot.state.account.cash=1000000;f.bot.state.cycle.startEquity=1000000;f.prices[6]=btc.originalEntry*1.002;
   await f.cycle();await f.cycle();
   assert.equal(btc.quantity,0);assert.equal(btc.closedPermanently,true);
   const count=f.bot.state.trades.length;f.prices[6]=btc.originalEntry*.9;
@@ -105,9 +108,40 @@ test('a fully reduced side stays permanently closed and cannot reopen or flip',a
 });
 test('fees reduce equity and dynamic unit sizing, without deducting leveraged notional from cash',async()=>{
   const f=fixture();f.options.rate=.0005;await f.open();
-  const a=f.bot.account();near(a.fees,6.25,.001);near(a.cash,4993.75,.001);
+  const a=f.bot.account();near(a.fees,12.5,.001);near(a.cash,4987.5,.001);
   near(a.unitValue,a.equity/100,.000001);assert.ok(a.unitValue<50);
   near(a.cash,5000-a.fees);assert.ok(a.openNotional>12490);
+});
+test('cycle reset waits for net 1% after close fees, then compounds with fixed unit counts',async()=>{
+  const f=fixture();f.options.rate=.0005;await f.open();
+  const cycle=f.bot.state.cycle,start=cycle.startEquity;
+  // Positive funding is part of cycle equity, but an apparent +$60 mark gain
+  // is not enough when book slippage and the estimated close fees consume it.
+  f.bot.state.account.cash+=75;f.bot.state.account.fundingPnl+=75;
+  assert.ok(f.bot.account().cycleNetPnl>50);
+  await f.bot.maybeBeginCycleReset();
+  assert.equal(cycle.phase,'target_waiting');
+  // With +$100 net funding, projected close value remains above the $50 target.
+  f.bot.state.account.cash+=25;f.bot.state.account.fundingPnl+=25;
+  await f.bot.maybeBeginCycleReset();
+  assert.equal(cycle.phase,'closing');
+  assert.ok(cycle.projectedNetPnl>=50);
+  assert.ok(f.bot.state.legs.every(l=>l.pending?.kind==='CYCLE_CLOSE'));
+  const oldAnchors=f.bot.state.legs.map(l=>l.originalEntry);
+  await f.cycle();
+  assert.equal(cycle.number,2);assert.equal(cycle.resetCount,1);
+  assert.equal(cycle.phase,'reopening');
+  near(cycle.startEquity,f.bot.state.account.cash,.000001);
+  near(cycle.unitValue,cycle.startEquity/100,.000001);
+  assert.equal(f.bot.state.trades.filter(t=>t.action==='CYCLE_CLOSE').length,2);
+  assert.equal(f.bot.state.legs[0].pending.units,30);
+  assert.equal(f.bot.state.legs[1].pending.units,20);
+  near(f.bot.state.legs[0].pending.notionalRemaining,30*cycle.unitValue*10,.01);
+  near(f.bot.state.legs[1].pending.notionalRemaining,20*cycle.unitValue*10,.01);
+  f.prices[6]=101;f.prices[7]=201;
+  await f.cycle();
+  assert.equal(cycle.phase,'active');
+  assert.ok(f.bot.state.legs.every(l=>!oldAnchors.includes(l.originalEntry)));
 });
 test('stale or missing marks pause all trading and create unknown equity rather than fake zero',async()=>{
   const f=fixture();await f.open();f.options.stale=true;f.advance(20000);await f.bot.tick();
@@ -145,8 +179,8 @@ test('restarts preserve cash, used levels, original anchors and pending remainde
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'perps-grid-test-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));
   const store=new PerpsPaperStore(path.join(dir,'state.json')),f=fixture();f.bot.store=store;
   await f.open();const btc=f.bot.state.legs[0];
-  f.prices[6]=btc.originalEntry*.995;await f.cycle();await f.cycle();
-  f.prices[6]=btc.originalEntry*.99;await f.cycle();assert.equal(btc.pending.level,-2);
+  f.prices[6]=btc.originalEntry*.998;await f.cycle();await f.cycle();
+  f.prices[6]=btc.originalEntry*.996;await f.cycle();assert.equal(btc.pending.level,-2);
   const restored=new PerpsGridBot({api:f.api,store,clock:()=>f.now});
   await restored.initialize();assert.equal(restored.state.legs[0].pending.level,-2);
   assert.equal(restored.state.legs[0].originalEntry,btc.originalEntry);
@@ -189,7 +223,7 @@ test('production startup resets into a separate $5,000 ledger without reading or
   const state=await(await fetch('http://127.0.0.1:'+app.server.address().port+'/api/state')).json();
   assert.equal(state.account.startingCapital,5000);assert.equal(state.source,undefined);assert.equal(state.trades.length,0);
   assert.equal(await fs.readFile(old,'utf8'),'previous copy history remains unchanged');
-  const saved=JSON.parse(await fs.readFile(path.join(dir,'independent-btc-eth-grid-v1.json'),'utf8'));
+  const saved=JSON.parse(await fs.readFile(path.join(dir,'independent-btc-eth-grid-v2.json'),'utf8'));
   assert.equal(saved.state.strategyId,STRATEGY.id);
   await assert.rejects(()=>startApplication({env:{LIVE_TRADING:'true'},listen:false}),/paper-only/);
 });

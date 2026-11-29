@@ -1,17 +1,19 @@
 'use strict';
 const { PaperOrderEngine } = require('./perps-paper-orders');
-const { executePending, roundDown } = require('./perps-grid-execution');
+const { executePending, roundDown, normalizeBook } = require('./perps-grid-execution');
 const STRATEGY = Object.freeze({
-  id: 'independent-btc-eth-original-grid-v1', name: 'BTC long / ETH short · Capital units',
-  mode: 'PAPER ONLY', leverage: 5, stepPercent: .5, adjustmentUnits: 2,
+  id: 'independent-btc-eth-compound-grid-v2', name: 'BTC long / ETH short · Compounding grid',
+  mode: 'PAPER ONLY', leverage: 10, stepPercent: .2, targetProfitPercent: 1, adjustmentUnits: 2,
   initialUnits: { BTC: 30, ETH: 20 },
-  levelPolicy: 'Original-entry anchored 0.5% levels, once per level. Favourable: reduce two equity units; adverse: add two. Skipped additions can retry while the level still qualifies. Fully closed sides never reopen.',
+  levelPolicy: 'Original-fill anchored 0.2% levels, once per level. Favourable: reduce two equity units; adverse: add two. A net 1% cycle gain after fees and funding closes both legs and reopens both at fresh fills; unit counts stay fixed and unit dollar value compounds with equity.',
 });
 function fresh(leg, now) { return Number.isFinite(leg.mark) && leg.mark > 0 && leg.markAt <= now && now - leg.markAt <= 15000; }
 function initialState(now) {
   return {
     schemaVersion: 1, strategyId: STRATEGY.id, createdAt: now, updatedAt: now,
     status: 'starting', statusMessage: 'Waiting for public Perps metadata and live prices.',
+    cycle: { number: 1, phase: 'opening', startEquity: 5000, targetPercent: 1,
+      unitValue: 50, startedAt: now, resetCount: 0, targetReachedAt: null },
     account: { startingCapital: 5000, cash: 5000, realizedPnl: 0, fees: 0, fundingPnl: 0,
       peakEquity: 5000, maxDrawdown: 0 },
     legs: ['BTC', 'ETH'].map((symbol, index) => ({
@@ -22,7 +24,7 @@ function initialState(now) {
     })),
     positions: [], trades: [], events: [], equityCurve: [{ at: now, equity: 5000 }],
     instruments: {}, tradeCounter: 0, halted: false,
-    execution: { configuredLeverage: 5, latencyMs: 500, feeSchedule: [], feeEstimates: {}, feesUpdatedAt: null,
+    execution: { configuredLeverage: 10, latencyMs: 500, feeSchedule: [], feeEstimates: {}, feesUpdatedAt: null,
       fundingNote: 'Estimated hourly settlements using the last public rate and observed mark. Missed hours use last-known inputs and are explicitly flagged; not an exact exchange funding ledger.',
       liquidationNote: 'Cross-margin paper model. Maintenance = notional × 0.5 / market maximum leverage. A breach conservatively unwinds both sides at available books with published liquidation fees; exchange partial recovery, insurance and ADL are not reproduced.' },
   };
@@ -51,7 +53,11 @@ class PerpsGridBot {
   validate(s) {
     if (!Array.isArray(s.legs) || s.legs.length !== 2 || !Array.isArray(s.trades)
       || s.account?.startingCapital !== 5000 || !Number.isFinite(s.account.cash)
-      || !Array.isArray(s.equityCurve) || !Number.isFinite(s.tradeCounter)) throw new Error('Invalid independent paper ledger');
+      || !Array.isArray(s.equityCurve) || !Number.isFinite(s.tradeCounter)
+      || !s.cycle || !Number.isFinite(s.cycle.startEquity) || !(s.cycle.startEquity > 0)
+      || !['opening','active','target_waiting','closing','reopening','reopening_recovery'].includes(s.cycle.phase)
+      || !Number.isFinite(s.cycle.unitValue) || s.cycle.unitValue < 0)
+      throw new Error('Invalid independent paper ledger');
     const expected = ['BTC','ETH'];
     for (const [i, l] of s.legs.entries()) {
       if (l.symbol !== expected[i] || l.direction !== (i ? 'SHORT' : 'LONG') || l.instrumentId !== (i ? 7 : 6)
@@ -80,7 +86,7 @@ class PerpsGridBot {
   }
   reserve(pending) {
     return pending && ['OPEN','ADD'].includes(pending.kind)
-      ? pending.notionalRemaining * (.2 + .001) : 0;
+      ? pending.notionalRemaining * (1 / STRATEGY.leverage + .001) : 0;
   }
   account() {
     const base = this.state.account, now = this.clock();
@@ -93,22 +99,28 @@ class PerpsGridBot {
       const notional = l.quantity*l.mark; openNotional += notional;
       maintenanceMargin += notional*.5/Number(this.state.instruments[String(l.instrumentId)]?.maxLeverage || 50);
     }
-    const equity = known ? base.cash+floatingPnl : null, initialMargin = known ? openNotional/5 : null;
+    const equity = known ? base.cash+floatingPnl : null;
+    const initialMargin = known ? openNotional/STRATEGY.leverage : null;
     const pendingOrderMargin = this.state.legs.reduce((sum,l) => sum+this.reserve(l.pending),0);
+    const cycleNetPnl = known ? equity-this.state.cycle.startEquity : null;
+    const cycleTargetAmount = this.state.cycle.startEquity*this.state.cycle.targetPercent/100;
     return { ...base, equityKnown: known, unpricedSymbols, floatingPnl: known ? floatingPnl : null,
       equity, openNotional: known ? openNotional : null, initialMargin, maintenanceMargin: known ? maintenanceMargin : null,
       pendingOrderMargin, freeMargin: known ? equity-initialMargin-pendingOrderMargin : null,
-      unitValue: known ? Math.max(0,equity)/100 : null };
+      unitValue: known ? Math.max(0,equity)/100 : null, cycleNetPnl,
+      cycleTargetAmount, cycleTargetPercent: this.state.cycle.targetPercent };
   }
   queue(leg, kind, level = null) {
-    const a = this.account(), reducing = ['REDUCE','LIQUIDATE'].includes(kind);
+    const a = this.account(), reducing = ['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(kind);
     const instrument = this.state.instruments[String(leg.instrumentId)];
-    const units = kind === 'OPEN' ? leg.initialUnits : 2;
-    const unitValue = kind === 'OPEN' ? 50 : a.unitValue;
-    const nominal = kind === 'LIQUIDATE' ? leg.quantity*leg.mark : units*unitValue*5;
+    const units = kind === 'OPEN' ? leg.initialUnits
+      : ['ADD','REDUCE'].includes(kind) ? STRATEGY.adjustmentUnits : null;
+    const unitValue = kind === 'OPEN' ? this.state.cycle.unitValue : a.unitValue;
+    const nominal = ['CYCLE_CLOSE','LIQUIDATE'].includes(kind)
+      ? leg.quantity*leg.mark : units*unitValue*STRATEGY.leverage;
     if (!instrument || (!reducing && (!a.equityKnown || a.equity <= 0))) return false;
     const rate = this.feeEngine.feeRate(instrument,'TAKER');
-    if (!reducing && a.freeMargin < nominal*(.2+Math.max(.001,rate))) {
+    if (!reducing && a.freeMargin < nominal*(1/STRATEGY.leverage+Math.max(.001,rate))) {
       leg.decision = 'Addition skipped: insufficient margin; retry if margin frees.'; return false;
     }
     const quantity = reducing ? Math.min(leg.quantity, roundDown(nominal/leg.mark,instrument.quantityDecimals)) : null;
@@ -124,9 +136,10 @@ class PerpsGridBot {
       quantityRemaining: reducing ? actualQuantity : null,
       notionalRemaining: reducing ? actualQuantity*leg.mark : nominal,
       filledNotional: 0, filledQuantity: 0, fillCost: 0, triggerPrice,
-      reason: kind === 'OPEN' ? `Initial ${units} units at 5×.`
+      reason: kind === 'OPEN' ? `Initial ${units} units at ${STRATEGY.leverage}×.`
         : kind === 'LIQUIDATE' ? 'Conservative paper liquidation: cross maintenance-margin breach.'
-        : `${Math.abs(level)*.5}% ${level>0?'favourable':'adverse'} move from original entry: ${kind==='ADD'?'add':'reduce'} two current-equity units.` };
+        : kind === 'CYCLE_CLOSE' ? 'Full portfolio reset after net cycle target; close at available book depth.'
+        : `${Math.abs(level)*STRATEGY.stepPercent}% ${level>0?'favourable':'adverse'} move from original entry: ${kind==='ADD'?'add':'reduce'} ${STRATEGY.adjustmentUnits} current-equity units.` };
     if (level != null) leg.levels[String(level)] = {
       level, price: triggerPrice, action: kind, status: 'PENDING', at: this.clock(), filledNotional: 0,
     };
@@ -144,33 +157,40 @@ class PerpsGridBot {
     this.event('ORDER_COMPLETED',`${leg.symbol}: ${leg.decision}`);
     leg.pending = null;
   }
-  levelPrice(leg,level) { return leg.originalEntry*(1+(leg.direction==='LONG'?1:-1)*level*.005); }
+  levelPrice(leg,level) {
+    return leg.originalEntry*(1+(leg.direction==='LONG'?1:-1)*level*STRATEGY.stepPercent/100);
+  }
   nextLevel(leg,sign) {
     let i=sign;
     while (leg.levels[String(i)]) i+=sign;
     const price=this.levelPrice(leg,i);
-    return price>0 ? {level:i,price,movePercent:i*.5} : null;
+    return price>0 ? {level:i,price,movePercent:i*STRATEGY.stepPercent} : null;
   }
   consider(leg) {
-    if (leg.pending || leg.closedPermanently || this.state.halted) return;
+    if (leg.pending || this.state.halted) return;
+    if (['opening','reopening','reopening_recovery'].includes(this.state.cycle.phase)) {
+      if (!leg.initialized && !leg.closedPermanently) this.queue(leg,'OPEN');
+      return;
+    }
+    if (this.state.cycle.phase !== 'active' || leg.closedPermanently) return;
     if (!leg.initialized) { this.queue(leg,'OPEN'); return; }
     const a=this.account();
     if (!a.equityKnown || !(a.equity>0)) {leg.decision='Waiting for both fresh marks before equity-based sizing.';return;}
     const move=(leg.direction==='LONG'?1:-1)*(leg.mark/leg.originalEntry-1);
-    const magnitude=Math.floor((Math.abs(move)+1e-10)/.005);
+    const magnitude=Math.floor((Math.abs(move)+1e-10)/(STRATEGY.stepPercent/100));
     const sign=move>=0?1:-1;
     const next=this.nextLevel(leg,sign);
     if (next && Math.abs(next.level)<=magnitude) this.queue(leg,sign>0?'REDUCE':'ADD',next.level);
-    else leg.decision='Waiting for an unused 0.5% original-entry level.';
+    else leg.decision=`Waiting for an unused ${STRATEGY.stepPercent}% original-entry level.`;
   }
   async refreshMetadata() {
     const [rows,fees]=await Promise.all([this.api.instruments(),this.api.fees()]);
     if (!Array.isArray(rows) || !Array.isArray(fees.fee_schedule)) throw new Error('Public metadata or fees unavailable');
     for (const l of this.state.legs) {
       const m=rows.find(x=>Number(x.instrument_id)===l.instrumentId);
-      if (!m || m.symbol!==l.symbol+'-USD' || m.close_only || m.post_only || Number(m.max_leverage)<5
+      if (!m || m.symbol!==l.symbol+'-USD' || m.close_only || m.post_only || Number(m.max_leverage)<STRATEGY.leverage
         || !Number.isInteger(m.quantity_decimals) || !(Number(m.min_notional)>0)
-        || !(Number(m.liquidation_fee)>=0)) throw new Error('BTC/ETH instrument is unavailable or does not support 5× taker orders');
+        || !(Number(m.liquidation_fee)>=0)) throw new Error(`BTC/ETH instrument is unavailable or does not support ${STRATEGY.leverage}× taker orders`);
       this.state.instruments[String(l.instrumentId)]={id:l.instrumentId,symbol:m.symbol,
         quantityDecimals:m.quantity_decimals,minNotional:Number(m.min_notional),maxLeverage:Number(m.max_leverage),
         category:m.category,feeOverride:m.fee_override||null,riskTiers:m.risk_tiers||[],liquidationFee:Number(m.liquidation_fee)};
@@ -203,6 +223,97 @@ class PerpsGridBot {
       l.mark=mark;l.markAt=Number(t.timestamp);
     }
   }
+  async projectedCloseEquity() {
+    const a=this.account();
+    if(!a.equityKnown)return null;
+    let projected=a.equity;
+    for(const leg of this.state.legs){
+      if(!(leg.quantity>0))continue;
+      const instrument=this.state.instruments[String(leg.instrumentId)];
+      if(!instrument||!fresh(leg,this.clock()))return null;
+      const book=normalizeBook(await this.api.book(leg.instrumentId),leg.instrumentId,this.clock());
+      if(book.at<leg.markAt)return null;
+      const side=leg.direction==='LONG'?'bids':'asks';
+      const old=leg.consumedBook||{at:0,bids:{},asks:{}};
+      let remaining=leg.quantity,exitNotional=0;
+      for(const level of book[side]){
+        const previous=old[side]?.[level.price];
+        const available=book.at===old.at
+          ? Math.min(level.quantity,previous?.available??level.quantity)
+          : previous
+            ? Math.min(level.quantity,previous.available+Math.max(0,level.quantity-previous.seen))
+            : level.quantity;
+        const quantity=Math.min(remaining,available);
+        exitNotional+=quantity*level.price;
+        remaining-=quantity;
+        if(remaining<10**-instrument.quantityDecimals)break;
+      }
+      if(remaining>=10**-instrument.quantityDecimals)return null;
+      const closeFee=exitNotional*this.feeEngine.feeRate(instrument,'TAKER');
+      const direction=leg.direction==='LONG'?1:-1;
+      projected+=direction*(exitNotional-leg.quantity*leg.mark)-closeFee;
+    }
+    return projected;
+  }
+  resetLegForReopen(leg) {
+    leg.initialized=false;leg.closedPermanently=false;leg.entryPrice=null;leg.originalEntry=null;
+    leg.levels={};leg.pending=null;leg.decision='Waiting for fresh cycle allocation.';
+  }
+  advanceCycle() {
+    const cycle=this.state.cycle;
+    if(cycle.phase==='closing'&&this.state.legs.every(l=>l.quantity<=1e-8&&!l.pending)){
+      const equity=this.account().equity;
+      if(!Number.isFinite(equity))return;
+      const target=cycle.startEquity*cycle.targetPercent/100;
+      const net=equity-cycle.startEquity;
+      const reached=net+1e-8>=target;
+      if(reached){
+        cycle.number+=1;cycle.resetCount+=1;cycle.startEquity=equity;
+        cycle.unitValue=Math.max(0,equity)/100;cycle.lastResetAt=this.clock();
+        cycle.lastResetNetPnl=net;cycle.phase='reopening';
+        this.event('CYCLE_RESET_COMPLETED',`Cycle ${cycle.number-1} closed at net +$${net.toFixed(2)} after fees and funding; cycle ${cycle.number} is reopening with compounded equity.`);
+      }else{
+        cycle.unitValue=Math.max(0,equity)/100;cycle.phase='reopening_recovery';
+        this.event('CYCLE_TARGET_RECHECK',`Close fills left net cycle P&L at $${net.toFixed(2)}, below the $${target.toFixed(2)} target; positions are reopening and the same target remains active.`);
+      }
+      for(const leg of this.state.legs)this.resetLegForReopen(leg);
+    }
+    if(['opening','reopening','reopening_recovery'].includes(cycle.phase)
+      &&this.state.legs.every(l=>l.initialized&&l.quantity>0&&!l.pending)){
+      const previous=cycle.phase;
+      cycle.phase='active';cycle.startedAt=this.clock();cycle.targetReachedAt=null;
+      this.event('CYCLE_OPENED',previous==='opening'
+        ?`Initial BTC/ETH grid opened; net cycle target is $${(cycle.startEquity*cycle.targetPercent/100).toFixed(2)}.`
+        :`Both legs reopened at fresh fill anchors; next net target is $${(cycle.startEquity*cycle.targetPercent/100).toFixed(2)}.`);
+    }
+  }
+  async maybeBeginCycleReset() {
+    const cycle=this.state.cycle;
+    if(!['active','target_waiting'].includes(cycle.phase)||this.state.halted)return;
+    const a=this.account();
+    if(!a.equityKnown)return;
+    if(a.cycleNetPnl<a.cycleTargetAmount){
+      if(cycle.phase==='target_waiting'){
+        cycle.phase='active';
+        this.event('CYCLE_TARGET_WITHDRAWN','Net cycle P&L fell below the 1% target before pending fills completed; grid activity resumed.');
+      }
+      return;
+    }
+    if(cycle.phase==='active'){
+      cycle.phase='target_waiting';
+      this.event('CYCLE_TARGET_WAITING','Net cycle target reached; holding new grid orders while current fills settle and close costs are checked.');
+    }
+    if(this.state.legs.some(l=>l.pending))return;
+    const projected=await this.projectedCloseEquity();
+    if(!Number.isFinite(projected)||projected-cycle.startEquity<a.cycleTargetAmount)return;
+    cycle.phase='closing';cycle.targetReachedAt=this.clock();
+    cycle.projectedNetPnl=projected-cycle.startEquity;
+    this.event('CYCLE_TARGET_REACHED',`Projected close value is net +$${cycle.projectedNetPnl.toFixed(2)} after estimated exit fees and funding; closing both legs.`);
+    for(const leg of this.state.legs){
+      if(leg.quantity>0)this.queue(leg,'CYCLE_CLOSE');
+      else leg.closedPermanently=true;
+    }
+  }
   async tick() {
     if(this.busy)return;this.busy=true;
     try {
@@ -219,14 +330,22 @@ class PerpsGridBot {
         }
       }
       // Reductions execute first, allowing margin they release to fund later additions.
-      const ordered=[...this.state.legs].sort((a,b)=>Number(['REDUCE','LIQUIDATE'].includes(b.pending?.kind))-Number(['REDUCE','LIQUIDATE'].includes(a.pending?.kind)));
+      const ordered=[...this.state.legs].sort((a,b)=>Number(['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(b.pending?.kind))-Number(['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(a.pending?.kind)));
       for(const l of ordered)if(l.pending)await executePending(this,l);
+      this.advanceCycle();
+      if(this.state.cycle.phase==='closing'){
+        for(const l of this.state.legs)if(l.quantity>0&&!l.pending)this.queue(l,'CYCLE_CLOSE');
+      }else{
+        await this.maybeBeginCycleReset();
+      }
       for(const l of this.state.legs)this.consider(l);
+      this.advanceCycle();
       const end=this.account();
       if(end.equityKnown){this.state.account.peakEquity=Math.max(this.state.account.peakEquity,end.equity);
         this.state.account.maxDrawdown=Math.max(this.state.account.maxDrawdown,this.state.account.peakEquity-end.equity);}
       this.state.status=this.state.halted?'risk_halt':'running';
-      this.state.statusMessage=this.state.halted?'Conservative paper liquidation active; strategy will not restart automatically.':'Independent BTC long / ETH short. No master-wallet following.';
+      this.state.statusMessage=this.state.halted?'Conservative paper liquidation active; strategy will not restart automatically.'
+        :`Independent BTC long / ETH short · cycle ${this.state.cycle.number} ${this.state.cycle.phase} · net target $${(this.state.cycle.startEquity*this.state.cycle.targetPercent/100).toFixed(2)}.`;
     }catch(e){this.state.status=this.persistenceError?'persistence_error':'waiting';this.state.statusMessage=e.message;this.event('WAIT',e.message);}
     finally{
       this.state.updatedAt=this.clock();
@@ -253,8 +372,8 @@ class PerpsGridBot {
       legs:this.state.legs.map(l=>({...structuredClone(l),levels:Object.values(l.levels),
         size:l.quantity*(l.direction==='LONG'?1:-1),mark:fresh(l,now)?l.mark:null,
         movePercent:fresh(l,now)&&l.originalEntry?(l.direction==='LONG'?1:-1)*(l.mark/l.originalEntry-1)*100:null,
-        notional:fresh(l,now)?l.quantity*l.mark:null,margin:fresh(l,now)?l.quantity*l.mark/5:null,
-        capitalUnits:fresh(l,now)&&a.unitValue>0?l.quantity*l.mark/5/a.unitValue:null,
+        notional:fresh(l,now)?l.quantity*l.mark:null,margin:fresh(l,now)?l.quantity*l.mark/STRATEGY.leverage:null,
+        capitalUnits:fresh(l,now)&&a.unitValue>0?l.quantity*l.mark/STRATEGY.leverage/a.unitValue:null,
         unrealizedPnl:!l.quantity?0:fresh(l,now)?l.quantity*(l.direction==='LONG'?1:-1)*(l.mark-l.entryPrice):null,
         nextFavourable:l.initialized&&!l.closedPermanently?this.nextLevel(l,1):null,
         nextAdverse:l.initialized&&!l.closedPermanently?this.nextLevel(l,-1):null})),

@@ -133,7 +133,7 @@ function chart(curve){
   txt('chartmeta','range '+money(mn+pad,0)+' to '+money(mx-pad,0)+(gaps?' · '+gaps+' unknown points as gaps':''));
 }
 
-function leg(l){
+function leg(l,cyclePhase){
   l=l||{};var dir=l.direction==='SHORT'?'SHORT':'LONG';
   var nf=l.nextFavourable,na=l.nextAdverse,p=l.pending;
   var lv=(Array.isArray(l.levels)?l.levels:[]).slice().sort(function(a,b){return Number(a&&a.level)-Number(b&&b.level)});
@@ -143,7 +143,7 @@ function leg(l){
    '<div class="leghead"><span class="sym">'+esc(l.symbol||'--')+'</span><span class="dir '+(dir==='LONG'?'pos':'neg')+'">'+dir+(l.instrumentId?' · '+esc(l.instrumentId):'')+'</span></div>'+
    '<div class="mark">'+price(l.mark)+'</div>'+
    '<p class="anchor">mark '+(l.markAt?ago(l.markAt):'time unknown')+' · original anchor <b class="num">'+price(l.originalEntry)+'</b> · move <b class="num '+cls(l.movePercent)+'">'+pct(l.movePercent)+'</b> (favourable +)</p>'+
-   (l.closedPermanently?'<p class="closed">CLOSED PERMANENTLY · never reopens</p>':'')+
+    (l.closedPermanently?'<p class="closed">'+(cyclePhase==='closing'?'CLOSING FOR FULL RESET':'CLOSED UNTIL THE NEXT FULL RESET')+'</p>':'')+
    (!l.initialized?'<p class="closed" style="color:var(--warn)">Not yet initialized</p>':'')+
    '<div class="decision"><span class="label">Decision</span><br>'+esc(l.decision||'No decision reported')+'</div>'+
    '<div class="grid2">'+
@@ -170,14 +170,14 @@ function trade(t){
 }
 
 function render(s){
-  var a=s.account||{},st=s.strategy||{},ex=s.execution||{},ps=s.persistence||{};
+  var a=s.account||{},st=s.strategy||{},ex=s.execution||{},ps=s.persistence||{},cy=s.cycle||{};
   txt('name',st.name||'Pair Grid Paper');
   txt('sub',(st.mode?st.mode+' · ':'')+(isNum(st.leverage)?st.leverage+'x':'--')+' · step '+(isNum(st.stepPercent)?st.stepPercent+'%':'--')+' · read-only');
   var status=String(s.status||'unknown');
   txt('pill',status.replace(/_/g,' '),'pill '+(/run|ok|active/i.test(status)?'ok':/err|degrad|halt|fail/i.test(status)?'bad':''));
   var known=a.equityKnown!==false&&isNum(a.equity);
   txt('equity',known?money(a.equity):'unknown','eq '+(known?cls(Number(a.equity)-Number(a.startingCapital)):'unk'));
-  txt('eqmeta',(known?'':'Unpriced: '+((a.unpricedSymbols||[]).join(', ')||'unknown')+' · ')+'start '+money(a.startingCapital)+' · '+(s.statusMessage||''));
+  txt('eqmeta',(known?'':'Unpriced: '+((a.unpricedSymbols||[]).join(', ')||'unknown')+' · ')+'start '+money(a.startingCapital)+' · cycle '+esc(cy.number||1)+' '+esc(cy.phase||'unknown')+' · net '+smoney(a.cycleNetPnl)+' / '+money(a.cycleTargetAmount)+' target · '+(s.statusMessage||''));
   var kv=function(l,v,c){return'<div class="kv"><span class="label">'+l+'</span><b class="'+(c||'')+'">'+v+'</b></div>'};
   set('acct',
    kv('Unit (1% equity)',money(a.unitValue))+kv('Cash',money(a.cash))+
@@ -185,10 +185,12 @@ function render(s){
    kv('Fees paid',money(a.fees))+kv('Funding P&amp;L',smoney(a.fundingPnl),cls(a.fundingPnl))+
    kv('Open notional',money(a.openNotional))+kv('Initial margin',money(a.initialMargin))+
    kv('Free margin',money(a.freeMargin),isNum(a.freeMargin)&&Number(a.freeMargin)<0?'neg':'')+kv('Peak equity',money(a.peakEquity))+
-   kv('Max drawdown',isNum(a.maxDrawdown)?money(a.maxDrawdown):'--')+kv('Effective lev.',known&&isNum(a.openNotional)&&Number(a.equity)>0?(a.openNotional/a.equity).toFixed(2)+'x':'--'));
+    kv('Max drawdown',isNum(a.maxDrawdown)?money(a.maxDrawdown):'--')+kv('Effective lev.',known&&isNum(a.openNotional)&&Number(a.equity)>0?(a.openNotional/a.equity).toFixed(2)+'x':'--')+
+    kv('Net cycle P&amp;L',smoney(a.cycleNetPnl),cls(a.cycleNetPnl))+kv('Net cycle target',money(a.cycleTargetAmount))+
+    kv('Cycle phase',esc(cy.phase||'unknown'))+kv('Completed resets',esc(cy.resetCount||0)));
   chart(s.equityCurve);
   var legs=Array.isArray(s.legs)?s.legs:[];
-  set('legs',legs.length?legs.map(leg).join(''):'<div class="card empty">No legs reported yet</div>');
+  set('legs',legs.length?legs.map(function(l){return leg(l,cy.phase)}).join(''):'<div class="card empty">No legs reported yet</div>');
   var tr=(Array.isArray(s.trades)?s.trades:[]).slice().sort(function(x,y){return new Date(y&&y.timestamp)-new Date(x&&x.timestamp)});
   set('trades',tr.length?tr.slice(0,6).map(trade).join(''):'<div class="empty">No trades yet</div>');
   $('tradesMoreWrap').style.display=tr.length>6?'':'none';
@@ -202,9 +204,10 @@ function render(s){
   var ev=(Array.isArray(s.events)?s.events:[]).slice().sort(function(x,y){return new Date(y&&y.timestamp)-new Date(x&&x.timestamp)});
   set('events',ev.length?ev.map(function(e){e=e||{};return'<div class="row"><div><b>'+esc(String(e.type||'').replace(/_/g,' '))+'</b><small>'+esc(e.message)+'</small></div><div class="r"><small>'+tm(e.timestamp)+'</small></div></div>'}).join(''):'<div class="empty">No events</div>');
   var iu=st.initialUnits||{};
-  set('strategy','<p class="note">Independent paper grid: <b>BTC long</b> ('+esc(iu.BTC==null?'--':iu.BTC)+' initial units) and <b>ETH short</b> ('+esc(iu.ETH==null?'--':iu.ETH)+' initial units) at '+esc(st.leverage==null?'--':st.leverage)+'x. Each unit is 1% of current marked equity.</p>'+
-   '<p class="note">Levels are anchored to each leg\'s original entry every '+esc(st.stepPercent==null?'--':st.stepPercent)+'% and each fires only once. Favourable move: reduce '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units. Adverse move: add '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units, skipped when margin is unavailable. A closed side never reopens.</p>'+
-   '<p class="note">Fills use later order-book sweeps with taker fees and quantity precision; no fills at the theoretical threshold price.</p>'+
+  set('strategy','<p class="note">Independent paper grid: <b>BTC long</b> ('+esc(iu.BTC==null?'--':iu.BTC)+' fixed opening units) and <b>ETH short</b> ('+esc(iu.ETH==null?'--':iu.ETH)+' fixed opening units) at '+esc(st.leverage==null?'--':st.leverage)+'x. Each unit is 1% of equity; unit dollar value compounds while unit counts stay fixed.</p>'+
+    '<p class="note">Levels are anchored to each cycle\'s actual fill every '+esc(st.stepPercent==null?'--':st.stepPercent)+'% and each fires only once. Favourable move: reduce '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units. Adverse move: add '+esc(st.adjustmentUnits==null?'--':st.adjustmentUnits)+' units, skipped when margin is unavailable.</p>'+
+    '<p class="note">At '+esc(st.targetProfitPercent==null?'--':st.targetProfitPercent)+'% net cycle profit after recorded fees and funding, the bot estimates close costs, closes both legs, and reopens at fresh fill anchors. New target and unit value use updated equity.</p>'+
+    '<p class="note">Fills use later order-book sweeps with taker fees and quantity precision; no fills at the theoretical threshold price. Funding may use labelled last-known-rate estimates when the public quote is unavailable.</p>'+
    (st.levelPolicy?'<p class="note"><b>Level policy:</b> '+esc(typeof st.levelPolicy==='object'?JSON.stringify(st.levelPolicy):st.levelPolicy)+'</p>':'')+
    '<p class="note label" style="margin-top:10px">id '+esc(st.id||'--')+' · created '+tm(s.createdAt)+'</p>');
 }

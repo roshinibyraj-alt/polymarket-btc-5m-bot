@@ -51,13 +51,14 @@ async function executePending(bot, leg) {
     leg.decision = 'Waiting for a later execution book.'; return;
   }
   const consumed = availableBook(leg, book);
-  const reducing = ['REDUCE', 'LIQUIDATE'].includes(pending.kind);
+  const reducing = ['REDUCE', 'CYCLE_CLOSE', 'LIQUIDATE'].includes(pending.kind);
   const sign = (leg.direction === 'LONG' ? 1 : -1) * (reducing ? -1 : 1);
   const side = sign > 0 ? 'asks' : 'bids';
   const instrument = bot.state.instruments[String(leg.instrumentId)];
+  const leverage = Number(bot.state.execution.configuredLeverage);
   const feeRate = bot.feeEngine.feeRate(instrument, 'TAKER')
     + (pending.kind === 'LIQUIDATE' ? Number(instrument.liquidationFee) : 0);
-  if (!(feeRate >= 0 && feeRate < 1)) throw new Error('Invalid taker or liquidation fee');
+  if (!(leverage > 0) || !(feeRate >= 0 && feeRate < 1)) throw new Error('Invalid leverage or taker/liquidation fee');
   for (const l of book[side]) {
     const depth = consumed[side][l.price];
     let wanted = reducing ? Math.min(pending.quantityRemaining, leg.quantity)
@@ -69,13 +70,13 @@ async function executePending(bot, leg) {
       const ownReserve = bot.reserve(pending);
       const free = a.freeMargin + ownReserve;
       const direction = leg.direction === 'LONG' ? 1 : -1;
-      const unitRequirement = leg.mark / 5 + l.price * feeRate + direction * (l.price - leg.mark);
+      const unitRequirement = leg.mark / leverage + l.price * feeRate + direction * (l.price - leg.mark);
       wanted = Math.min(wanted, Math.max(0, free) / Math.max(EPS, unitRequirement));
       const nextNotional = (leg.quantity + wanted) * leg.mark;
       const tiers = instrument.riskTiers || [];
       const tier = tiers.filter(t => nextNotional >= Number(t.lower_bound))
         .sort((a, b) => Number(b.lower_bound) - Number(a.lower_bound))[0];
-      if (tier && Number(tier.max_leverage) < 5) { leg.decision = 'Market risk tier rejects 5× leverage.'; break; }
+      if (tier && Number(tier.max_leverage) < leverage) { leg.decision = `Market risk tier rejects ${leverage}× leverage.`; break; }
     }
     const quantity = roundDown(wanted, instrument.quantityDecimals);
     if (!(quantity > 0)) continue;
@@ -107,7 +108,9 @@ async function executePending(bot, leg) {
     if (pending.level != null) leg.levels[String(pending.level)].filledNotional = pending.filledNotional;
     if (reducing && leg.quantity <= EPS) {
       leg.quantity = 0; leg.closedPermanently = true;
-      bot.event('SIDE_CLOSED', `${leg.symbol}: fully closed and will not reopen.`);
+      bot.event('SIDE_CLOSED', pending.kind === 'CYCLE_CLOSE'
+        ? `${leg.symbol}: closed for the full-cycle profit reset.`
+        : `${leg.symbol}: fully closed and will not reopen.`);
       break;
     }
     if (reducing ? pending.quantityRemaining <= EPS : pending.notionalRemaining < l.price * 10 ** -instrument.quantityDecimals) break;

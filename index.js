@@ -21,10 +21,10 @@ async function startApplication({
 
   const resolvedStore = store || new PerpsPaperStore(
     env.PERPS_COPY_LEDGER_PATH
-      ? path.join(path.dirname(env.PERPS_COPY_LEDGER_PATH), 'independent-btc-eth-grid-v1.json')
+      ? path.join(path.dirname(env.PERPS_COPY_LEDGER_PATH), 'independent-btc-eth-grid-v2.json')
       : (env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID
-        ? '/data/independent-btc-eth-grid-v1.json'
-        : path.join(__dirname, '.data', 'independent-btc-eth-grid-v1.json')),
+        ? '/data/independent-btc-eth-grid-v2.json'
+        : path.join(__dirname, '.data', 'independent-btc-eth-grid-v2.json')),
   );
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
   if (railwayRuntime && !fs.existsSync(path.dirname(resolvedStore.filePath))) {
