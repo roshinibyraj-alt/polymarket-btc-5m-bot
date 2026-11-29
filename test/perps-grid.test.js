@@ -189,6 +189,39 @@ test('cycle reset waits for net 1% after close fees, then compounds with fixed u
   assert.equal(cycle.phase,'active');
   assert.ok(f.bot.state.legs.every(l=>!oldAnchors.includes(l.originalEntry)));
 });
+test('1% target cancels zero-fill grid orders and queues full portfolio exits',async()=>{
+  const f=fixture(),[btc,eth]=await f.open();
+  f.bot.queue(btc,'REDUCE',1);f.bot.queue(eth,'ADD',-1);
+  f.bot.state.account.cash+=200;
+  await f.bot.maybeBeginCycleReset();
+  assert.equal(f.bot.state.cycle.phase,'closing');
+  assert.equal(btc.levels['1'].status,'CANCELLED_FOR_RESET');
+  assert.equal(eth.levels['-1'].status,'CANCELLED_FOR_RESET');
+  assert.equal(f.bot.nextLevel(btc,1).level,1);
+  assert.ok(f.bot.state.legs.every(l=>l.pending?.kind==='CYCLE_CLOSE'));
+  assert.ok(f.bot.state.events.some(e=>e.type==='GRID_ORDER_CANCELLED_FOR_RESET'));
+  const previousTrades=f.bot.state.trades.map(t=>t.id);
+  await f.cycle();
+  assert.equal(f.bot.state.cycle.resetCount,1);
+  assert.equal(f.bot.state.cycle.phase,'reopening');
+  assert.ok(f.bot.state.legs.every(l=>l.quantity===0&&l.pending?.kind==='OPEN'));
+  assert.equal(f.bot.state.trades.filter(t=>t.action==='CYCLE_CLOSE').length,2);
+  await f.cycle();
+  assert.equal(f.bot.state.cycle.phase,'active');
+  assert.ok(f.bot.state.legs.every(l=>l.quantity>0&&!l.pending));
+  assert.ok(previousTrades.every(id=>f.bot.state.trades.some(t=>t.id===id)));
+  near(f.bot.state.cycle.unitValue,f.bot.state.cycle.startEquity/100,.000001);
+});
+test('1% target still waits for an actual partial grid fill to complete',async()=>{
+  const f=fixture(),[btc]=await f.open();
+  f.bot.queue(btc,'ADD',-1);btc.pending.filledQuantity=.001;
+  f.bot.state.account.cash+=200;
+  await f.bot.maybeBeginCycleReset();
+  assert.equal(f.bot.state.cycle.phase,'target_waiting');
+  assert.equal(btc.pending.kind,'ADD');assert.equal(btc.pending.filledQuantity,.001);
+  assert.equal(f.bot.state.legs[1].pending,null);
+  assert.ok(f.bot.state.legs.every(l=>l.pending?.kind!=='CYCLE_CLOSE'));
+});
 test('stale or missing marks pause all trading and create unknown equity rather than fake zero',async()=>{
   const f=fixture();await f.open();f.options.stale=true;f.advance(20000);await f.bot.tick();
   const s=f.bot.snapshot();assert.equal(s.account.equity,null);assert.equal(s.account.unitValue,null);

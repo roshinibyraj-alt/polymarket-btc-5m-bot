@@ -215,7 +215,7 @@ class PerpsGridBot {
   }
   nextLevel(leg,sign) {
     let i=sign;
-    while (leg.levels[String(i)]) i+=sign;
+    while (leg.levels[String(i)]&&leg.levels[String(i)].status!=='CANCELLED_FOR_RESET') i+=sign;
     const price=this.levelPrice(leg,i);
     return price>0 ? {level:i,price,movePercent:i*STRATEGY.stepPercent} : null;
   }
@@ -349,13 +349,28 @@ class PerpsGridBot {
     if(a.cycleNetPnl<a.cycleTargetAmount){
       if(cycle.phase==='target_waiting'){
         cycle.phase='active';
-        this.event('CYCLE_TARGET_WITHDRAWN','Net cycle P&L fell below the 1% target before pending fills completed; grid activity resumed.');
+        this.event('CYCLE_TARGET_WITHDRAWN','Net cycle P&L fell below the 1% target before close costs were covered; grid activity resumed.');
       }
       return;
     }
     if(cycle.phase==='active'){
       cycle.phase='target_waiting';
-      this.event('CYCLE_TARGET_WAITING','Net cycle target reached; holding new grid orders while current fills settle and close costs are checked.');
+      this.event('CYCLE_TARGET_WAITING','Net cycle target reached; cancelling zero-fill grid limits and waiting for any partial fills before closing.');
+    }
+    for(const leg of this.state.legs){
+      const pending=leg.pending;
+      if(!pending||!['ADD','REDUCE'].includes(pending.kind)||pending.level==null
+        ||Number(pending.filledQuantity||0)>1e-8)continue;
+      const level=leg.levels[String(pending.level)]||{
+        level:pending.level,action:pending.kind,at:pending.createdAt,filledNotional:0,
+      };
+      Object.assign(level,{status:'CANCELLED_FOR_RESET',at:this.clock(),
+        filledNotional:Number(pending.filledNotional||0)});
+      leg.levels[String(pending.level)]=level;
+      leg.pending=null;
+      leg.decision='Zero-fill grid limit cancelled; prioritizing the 1% full-cycle close.';
+      this.event('GRID_ORDER_CANCELLED_FOR_RESET',
+        `${leg.symbol}: cancelled zero-fill ${pending.orderType||'grid'} order at level ${pending.level} for the 1% cycle reset.`);
     }
     if(this.state.legs.some(l=>l.pending))return;
     const projected=await this.projectedCloseEquity();
