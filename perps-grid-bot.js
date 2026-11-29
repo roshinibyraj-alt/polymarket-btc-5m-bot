@@ -355,12 +355,11 @@ class PerpsGridBot {
     }
     if(cycle.phase==='active'){
       cycle.phase='target_waiting';
-      this.event('CYCLE_TARGET_WAITING','Net cycle target reached; cancelling zero-fill grid limits and waiting for any partial fills before closing.');
+      this.event('CYCLE_TARGET_WAITING','Net cycle target reached; cancelling all remaining grid limits, including partial-fill balances, before closing both positions.');
     }
     for(const leg of this.state.legs){
       const pending=leg.pending;
-      if(!pending||!['ADD','REDUCE'].includes(pending.kind)||pending.level==null
-        ||Number(pending.filledQuantity||0)>1e-8)continue;
+      if(!pending||!['ADD','REDUCE'].includes(pending.kind)||pending.level==null)continue;
       const level=leg.levels[String(pending.level)]||{
         level:pending.level,action:pending.kind,at:pending.createdAt,filledNotional:0,
       };
@@ -368,9 +367,9 @@ class PerpsGridBot {
         filledNotional:Number(pending.filledNotional||0)});
       leg.levels[String(pending.level)]=level;
       leg.pending=null;
-      leg.decision='Zero-fill grid limit cancelled; prioritizing the 1% full-cycle close.';
+      leg.decision='Remaining grid limit cancelled; prioritizing the 1% full-cycle close.';
       this.event('GRID_ORDER_CANCELLED_FOR_RESET',
-        `${leg.symbol}: cancelled zero-fill ${pending.orderType||'grid'} order at level ${pending.level} for the 1% cycle reset.`);
+        `${leg.symbol}: cancelled remaining ${pending.orderType||'grid'} order at level ${pending.level} for the 1% cycle reset; retained ${Number(pending.filledQuantity||0)} already-filled quantity in the position to close.`);
     }
     if(this.state.legs.some(l=>l.pending))return;
     const projected=await this.projectedCloseEquity();
@@ -398,6 +397,8 @@ class PerpsGridBot {
           l.pending=null;if(l.quantity>0)this.queue(l,'LIQUIDATE');
         }
       }
+      // Profit resets take priority over filling any further grid-order balances.
+      await this.maybeBeginCycleReset();
       // Reductions execute first, allowing margin they release to fund later additions.
       const ordered=[...this.state.legs].sort((a,b)=>Number(['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(b.pending?.kind))-Number(['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(a.pending?.kind)));
       for(const l of ordered)if(l.pending)await executePending(this,l);
