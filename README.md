@@ -6,8 +6,9 @@ The active service no longer follows any wallet. It starts a separate **$5,000 p
 - A unit is 1% of account equity. On a $5,000 account, the initial target exposure is about $15,000 BTC long and $10,000 ETH short; unit dollar value grows with equity, while unit counts stay fixed.
 - Price levels are **0.3%, 0.6%, 0.9%, ... from each cycle's actual opening fill VWAP**. Anchors stay fixed during a cycle.
 - A favourable level reduces two units; an adverse level adds two. Falling ETH is favourable for the short.
+- BTC long adds can fill only below its fixed original anchor; ETH short adds can fill only above its fixed original anchor. Average entry and favourable-side pullbacks are never new anchors. Wrong-sign levels and limits that do not match their original-anchor level are rejected.
 - The next grid limit is armed halfway to its level (**0.15%** for the first step) and posted post-only at the 0.3% grid price when it will not cross the current book.
-- **A grid level completes only after its full order quantity fills.** Partial fills remain pending at the same limit; no other grid action is submitted for that leg until completion. There is no timeout or taker fallback.
+- **A grid level completes only after its full order quantity fills during normal trading.** Partial fills remain pending at the same limit; no other grid action is submitted for that leg until completion. The 1% portfolio profit reset overrides this: all remaining grid balances are cancelled, including partially filled orders, and actual holdings are fully closed before reopening.
 - If price has already crossed a limit before it can be posted post-only, the order waits until the book becomes non-marketable; a skipped touch is not converted into a taker order.
 - Additions are skipped when initial margin plus fees are unaffordable; they can retry if margin frees and the unused level still qualifies.
 - A price gap does not backfill old levels with taker orders; each subsequent level is armed only after the current grid order fully fills.
@@ -18,7 +19,7 @@ The active service no longer follows any wallet. It starts a separate **$5,000 p
 - Public fee schedules and instrument overrides apply; missing crypto categories use the clearly labelled documented standard-tier estimate.
 - Funding is estimated at hourly boundaries using the last public rate and observed mark. Missed hours are labelled last-known-input estimates, not an exact funding ledger.
 - A maintenance-margin breach conservatively unwinds both sides with book depth and liquidation fees, then halts. This paper model does not reproduce exchange partial recovery, insurance transfers or ADL.
-- The active ledger remains `independent-btc-eth-grid-v2.json` alongside the configured old ledger, or under `/data` on Railway. Upgrading the grid migrates existing paper positions, trades, cycle and cash without resetting them; old 0.2% level markers remain visible as legacy history. Restarts preserve pending full-fill orders and their remaining quantities.
+- The active ledger remains `independent-btc-eth-grid-v2.json` alongside the configured old ledger, or under `/data` on Railway. This fixed-anchor release performs the user-requested one-time reset to $5,000, first archiving the exact prior ledger. The reset marker is persisted, so subsequent restarts restore positions, trades and pending quantities without resetting again. Archive failure stops startup rather than discarding prior history.
 
 Run with `npm start`; verify with `npm test`. `/api/state` is read-only and `/api/healthz` reports service status.
 

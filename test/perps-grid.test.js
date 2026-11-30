@@ -101,6 +101,62 @@ test('original anchor is fixed and a fully used level does not repeat',async()=>
   assert.equal(btc.originalEntry,anchor);assert.equal(btc.levels['-1'].status,'DONE');
   assert.equal(btc.pending,null);
 });
+test('BTC 60000 and ETH 1650 add only at successive adverse original-anchor levels',async()=>{
+  const f=fixture();f.prices[6]=59999.99;f.prices[7]=1650.01;
+  const [btc,eth]=await f.open();
+  near(btc.originalEntry,60000,.000001);near(eth.originalEntry,1650,.000001);
+  near(f.bot.levelPrice(btc,-1),59820,.000001);
+  near(f.bot.levelPrice(btc,-2),59640,.000001);
+  near(f.bot.levelPrice(eth,-1),1654.95,.000001);
+  near(f.bot.levelPrice(eth,-2),1659.9,.000001);
+  for(const level of [1,2]){
+    for(const offset of [.0015,.0025,.002999]){
+      f.prices[6]=60000*(1-(level-1)*.003-offset);
+      f.prices[7]=1650*(1+(level-1)*.003+offset);
+      await f.cycle();
+      assert.equal(f.bot.state.trades.filter(t=>t.action==='ADD').length,(level-1)*2);
+    }
+    f.prices[6]=60000*(1-level*.003-.0002);
+    f.prices[7]=1650*(1+level*.003+.0002);
+    await f.cycle();
+    assert.equal(f.bot.state.trades.filter(t=>t.action==='ADD').length,level*2);
+    assert.equal(btc.levels[String(-level)].status,'DONE');
+    assert.equal(eth.levels[String(-level)].status,'DONE');
+    near(btc.originalEntry,60000,.000001);near(eth.originalEntry,1650,.000001);
+  }
+  assert.notEqual(btc.entryPrice,btc.originalEntry);
+  assert.notEqual(eth.entryPrice,eth.originalEntry);
+  for(const trade of f.bot.state.trades.filter(t=>t.action==='ADD')){
+    assert.ok(trade.symbol==='BTC'?trade.price<60000:trade.price>1650);
+  }
+});
+test('a favourable-side pullback never adds or moves the anchor on either leg',async()=>{
+  const f=fixture(),[btc,eth]=await f.open();
+  const anchors=[btc.originalEntry,eth.originalEntry];
+  f.bot.state.cycle.startEquity=20000;
+  for(const favourable of [.009,.006,.003,.001,0]){
+    f.prices[6]=anchors[0]*(1+favourable);
+    f.prices[7]=anchors[1]*(1-favourable);
+    await f.cycle();
+    assert.equal(f.bot.state.trades.filter(t=>t.action==='ADD').length,0);
+    assert.ok(f.bot.state.legs.every(l=>l.pending?.kind!=='ADD'));
+    assert.deepEqual(f.bot.state.legs.map(l=>l.originalEntry),anchors);
+  }
+});
+test('wrong-side grid requests and tampered limits fail closed',async()=>{
+  const f=fixture(),legs=await f.open();
+  for(const leg of legs){
+    for(const [kind,level] of [['ADD',1],['REDUCE',-1],['ADD',0],['ADD',null],['ADD',-.5]]){
+      assert.equal(f.bot.queue(leg,kind,level),false);assert.equal(leg.pending,null);
+    }
+  }
+  const btc=legs[0];
+  assert.equal(f.bot.queue(btc,'ADD',-1),true);
+  btc.pending.limitPrice=btc.originalEntry*1.003;
+  f.advance();
+  await assert.rejects(()=>executePending(f.bot,btc),/fixed-anchor action level/);
+  assert.equal(f.bot.state.trades.filter(t=>t.action==='ADD').length,0);
+});
 test('a gap past a grid limit never falls back to a taker fill',async()=>{
   const f=fixture(),[btc]=await f.open(),anchor=btc.originalEntry;
   f.bot.state.cycle.startEquity=20000;
@@ -293,6 +349,39 @@ test('restarts preserve cash, anchors and an armed post-only order without re-en
   assert.equal(restored.state.trades.filter(x=>x.action==='OPEN').length,2);
   const bad=structuredClone(restored.state);bad.account.cash+=1;
   assert.throws(()=>restored.validate(bad),/reconciliation/);
+});
+test('requested fixed-anchor history reset archives the exact ledger once and survives restart',async t=>{
+  const dir=await fs.mkdtemp(path.join(os.tmpdir(),'perps-anchor-reset-'));
+  t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+  const store=new PerpsPaperStore(path.join(dir,'state.json')),f=fixture();
+  await f.open();
+  const prior=structuredClone(f.bot.state);delete prior.historyResetRequestId;
+  await store.save(prior);const before=await fs.readFile(store.filePath,'utf8');
+  const reset=new PerpsGridBot({api:f.api,store,clock:()=>f.now});
+  await reset.initialize();
+  assert.equal(reset.state.account.cash,5000);
+  assert.equal(reset.state.trades.length,0);
+  assert.ok(reset.state.legs.every(l=>l.quantity===0&&l.originalEntry===null));
+  assert.equal(reset.state.historyReset.previousTradeCount,prior.trades.length);
+  assert.equal(reset.state.historyReset.archived,true);
+  const archives=(await fs.readdir(dir)).filter(n=>n.includes('.archive-'));
+  assert.equal(archives.length,1);
+  assert.equal(await fs.readFile(path.join(dir,archives[0]),'utf8'),before);
+  await reset.tick();f.advance();await reset.tick();
+  const count=reset.state.trades.length;assert.ok(count>0);
+  const restored=new PerpsGridBot({api:f.api,store,clock:()=>f.now});
+  await restored.initialize();
+  assert.equal(restored.state.trades.length,count);
+  assert.equal((await fs.readdir(dir)).filter(n=>n.includes('.archive-')).length,1);
+});
+test('archive failure prevents the requested reset from overwriting prior history',async()=>{
+  const f=fixture();await f.open();
+  const prior=structuredClone(f.bot.state);delete prior.historyResetRequestId;
+  let writes=0;
+  const store={load:async()=>prior,archive:async()=>{throw new Error('archive unavailable');},save:async()=>{writes++;}};
+  const reset=new PerpsGridBot({api:f.api,store,clock:()=>f.now});
+  await assert.rejects(()=>reset.initialize(),/archive unavailable/);
+  assert.equal(writes,0);
 });
 test('migrates the live 0.20% ledger without resetting positions, fills or cycle equity',async t=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'perps-grid-migrate-'));t.after(()=>fs.rm(dir,{recursive:true,force:true}));

@@ -46,6 +46,13 @@ class PerpsPaperStore {
     this.writeChain = write.catch(() => {});
     return write;
   }
+
+  async archive() {
+    await this.writeChain;
+    const archivePath = `${this.filePath}.archive-${Date.now()}-${require('node:crypto').randomUUID()}`;
+    await fs.copyFile(this.filePath, archivePath, require('node:fs').constants.COPYFILE_EXCL);
+    return archivePath;
+  }
 }
 
 module.exports = { PerpsPaperStore, STORE_VERSION };

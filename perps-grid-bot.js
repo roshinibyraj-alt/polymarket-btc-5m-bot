@@ -2,17 +2,20 @@
 const { PaperOrderEngine } = require('./perps-paper-orders');
 const { executePending, roundDown, normalizeBook } = require('./perps-grid-execution');
 const LEGACY_STRATEGY_ID = 'independent-btc-eth-compound-grid-v2';
+const HISTORY_RESET_REQUEST_ID = 'fixed-anchor-adverse-adds-20261130-v1';
 const STRATEGY = Object.freeze({
   id: 'independent-btc-eth-compound-grid-v3', name: 'BTC long / ETH short · Compounding maker grid',
   mode: 'PAPER ONLY', leverage: 10, stepPercent: .3, preArmFraction: .5,
   targetProfitPercent: 1, adjustmentUnits: 2,
+  anchorPolicy: 'Fixed initial weighted fill per cycle; never average entry or last trade.',
+  addPolicy: 'BTC long: below anchor only. ETH short: above anchor only. Each level is 0.30% of the fixed anchor.',
   initialUnits: { BTC: 30, ETH: 20 },
-  levelPolicy: 'Original-fill anchored 0.3% levels, armed halfway to each level. Grid adds/reductions use post-only limits; partial fills remain pending until complete. Favourable: reduce two equity units; adverse: add two. A net 1% cycle gain after fees and funding closes both legs and reopens both at fresh fills; unit counts stay fixed and unit dollar value compounds with equity.',
+  levelPolicy: 'Fixed original-fill anchored 0.3% levels, armed halfway to each level but filled only at that level or better. BTC adds only below its anchor and reduces only above; ETH short adds only above its anchor and reduces only below. Average entry and pullbacks on the favourable side never move the anchor or trigger adds. Grid orders use post-only limits; partial fills wait for completion during normal trading. The net 1% reset overrides that wait: cancel every unfilled grid balance, close both legs, then reopen at fresh anchors with compounded equity and fixed unit counts.',
 });
 function fresh(leg, now) { return Number.isFinite(leg.mark) && leg.mark > 0 && leg.markAt <= now && now - leg.markAt <= 15000; }
 function initialState(now) {
   return {
-    schemaVersion: 1, strategyId: STRATEGY.id, gridModelVersion: 2, createdAt: now, updatedAt: now,
+    schemaVersion: 1, strategyId: STRATEGY.id, gridModelVersion: 2, historyResetRequestId: HISTORY_RESET_REQUEST_ID, createdAt: now, updatedAt: now,
     status: 'starting', statusMessage: 'Waiting for public Perps metadata and live prices.',
     cycle: { number: 1, phase: 'opening', startEquity: 5000, targetPercent: 1,
       unitValue: 50, startedAt: now, resetCount: 0, targetReachedAt: null },
@@ -48,9 +51,18 @@ class PerpsGridBot {
     if (saved) {
       if (![STRATEGY.id, LEGACY_STRATEGY_ID].includes(saved.strategyId))
         throw new Error('Independent strategy ledger mismatch: refusing to import copy history.');
-      this.migrateGridModel(saved);
-      this.validate(saved); this.state = saved;
-      this.state.status = 'starting'; this.state.statusMessage = 'Restored independent positions and used levels; refreshing live prices.';
+      if(saved.historyResetRequestId !== HISTORY_RESET_REQUEST_ID){
+        if(typeof this.store.archive !== 'function')throw new Error('Cannot reset paper history without archiving the previous ledger.');
+        const archivePath=await this.store.archive();
+        this.state=initialState(this.clock());
+        this.state.historyReset={requestId:HISTORY_RESET_REQUEST_ID,at:this.clock(),archived:true,
+          archiveName:require('node:path').basename(archivePath),previousTradeCount:saved.trades.length};
+        this.event('HISTORY_RESET','Archived the previous paper ledger and started a fresh $5,000 fixed-anchor BTC/ETH account.');
+      }else{
+        this.migrateGridModel(saved);
+        this.validate(saved); this.state = saved;
+        this.state.status = 'starting'; this.state.statusMessage = 'Restored independent positions and used levels; refreshing live prices.';
+      }
     }
     await this.persist();
   }
@@ -148,6 +160,10 @@ class PerpsGridBot {
       cycleTargetAmount, cycleTargetPercent: this.state.cycle.targetPercent };
   }
   queue(leg, kind, level = null) {
+    if(['ADD','REDUCE'].includes(kind)&&!this.gridLevelAllowed(leg,kind,level)){
+      leg.decision='Rejected grid action: adds require an adverse fixed-anchor level; reductions require a favourable level.';
+      return false;
+    }
     const a = this.account(), reducing = ['REDUCE','CYCLE_CLOSE','LIQUIDATE'].includes(kind);
     const instrument = this.state.instruments[String(leg.instrumentId)];
     const orderType = ['ADD','REDUCE'].includes(kind) ? 'POST_ONLY_LIMIT' : 'TAKER';
@@ -212,6 +228,11 @@ class PerpsGridBot {
   }
   levelPrice(leg,level) {
     return leg.originalEntry*(1+(leg.direction==='LONG'?1:-1)*level*STRATEGY.stepPercent/100);
+  }
+  gridLevelAllowed(leg,kind,level) {
+    return Number.isFinite(leg.originalEntry)&&leg.originalEntry>0
+      &&Number.isInteger(level)&&(kind==='ADD'?level<0:kind==='REDUCE'&&level>0)
+      &&this.levelPrice(leg,level)>0;
   }
   nextLevel(leg,sign) {
     let i=sign;

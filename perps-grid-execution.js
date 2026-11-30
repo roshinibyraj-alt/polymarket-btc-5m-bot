@@ -64,6 +64,9 @@ async function executePending(bot, leg) {
   if (passive) {
     const limit = Number(pending.limitPrice);
     if (!(limit > 0) || !Number.isFinite(limit)) throw new Error('Invalid post-only grid limit price');
+    if(!bot.gridLevelAllowed(leg,pending.kind,pending.level)
+      ||Math.abs(limit-bot.levelPrice(leg,pending.level))>Math.max(1,limit)*1e-10)
+      throw new Error('Rejected grid limit outside its fixed-anchor action level');
     if (!pending.placedAt) {
       const bestBid = book.bids[0]?.price, bestAsk = book.asks[0]?.price;
       const marketable = sign > 0
