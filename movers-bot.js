@@ -1,34 +1,34 @@
 'use strict';
 
-const { normalizeReferenceSnapshot, calculateAtr } = require('./hyperliquid-reference-api');
+const { normalizeReferenceSnapshot } = require('./hyperliquid-reference-api');
 const { roundDown } = require('./perps-grid-execution');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-top-crypto-movers-atr-v1',
-  name: 'Top crypto movers · fade 24h extremes',
+  id: 'polymarket-top-crypto-movers-dollar-exits-v2',
+  name: 'Top crypto movers · fixed net exits',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   leverage: 5,
   marginPerUnit: 125,
   notionalPerUnit: 625,
-  maxPositions: 40,
+  maxPositions: 20,
+  maxLongs: 10,
+  maxShorts: 10,
   gainersCount: 10,
   losersCount: 10,
   scanIntervalMs: 5000,
-  atrPeriod: 14,
-  atrTimeframe: '5m',
-  stopAtrMultiple: 1,
-  targetAtrMultiple: 2,
+  takeProfitNetUsd: 50,
+  stopLossNetUsd: 25,
   rankingWindow: '24h',
   rankingSource: 'Hyperliquid public perpetual markets',
   executionSource: 'Polymarket Perps public mark prices and order books',
   entryRules: 'Short the top 10 and long the bottom 10 eligible crypto perpetuals by 24h percentage change.',
-  positionRules: 'One open position per instrument. An open position stays open until its fixed ATR stop or target triggers; leaving the top-10 list does not close it.',
-  riskRules: 'One $125 initial-margin unit per entry ($625 target notional at 5×), shared cross-margin paper account, maximum 40 open units.',
-  exitRules: 'Fixed stop at 1× 14-period 5-minute ATR and take profit at 2× ATR from the Polymarket entry VWAP. Gross price-level reward:risk is 2:1 before fees and funding.',
+  positionRules: 'One open position per instrument. New entries are capped at 10 longs and 10 shorts; a position remains open until its per-position net P&L trigger fires.',
+  riskRules: 'One $125 initial-margin unit per entry ($625 target notional at 5×), shared cross-margin paper account, maximum 10 long and 10 short positions.',
+  exitRules: 'Close a position when estimated net P&L if closed now reaches +$50 or -$25, after paid fees, estimated exit taker fee, and funding. The actual book sweep can differ due to slippage.',
 });
 
-const HISTORY_RESET_REQUEST_ID = 'top-movers-atr14-5m-20261201-v1';
+const HISTORY_RESET_REQUEST_ID = 'top-movers-dollar-exits-20261202-v1';
 const MAX_MARK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
 const MAX_EVENTS = 250;
@@ -140,11 +140,6 @@ function parseFundingInterval(value) {
   return Number(match[1]) * multiplier;
 }
 
-function roundedPrice(value, decimals) {
-  const factor = 10 ** Math.max(0, Number(decimals) || 0);
-  return Math.round(value * factor) / factor;
-}
-
 function instrumentBase(instrument) {
   const base = String(instrument.base_asset || instrument.symbol || '').split('-')[0];
   return base.trim().toUpperCase();
@@ -231,8 +226,7 @@ class PerpsMoverBot {
     this.lastSavedAt = null;
     this.instrumentRows = [];
     this.executionRows = [];
-    this.atrCache = new Map();
-    this.atrFailures = new Map();
+    this.entryFailures = new Map();
     this.lastTickerRows = [];
     this.referenceAssets = new Map();
   }
@@ -252,8 +246,7 @@ class PerpsMoverBot {
     }
     for (const position of saved.positions) {
       if (!(Number(position.quantity) > 0) || !(Number(position.entryPrice) > 0)
-        || !['LONG', 'SHORT'].includes(position.direction)
-        || !(Number(position.stopPrice) > 0) || !(Number(position.takeProfitPrice) > 0)) {
+        || !['LONG', 'SHORT'].includes(position.direction)) {
         throw new Error('Invalid saved top-movers position');
       }
     }
@@ -279,6 +272,7 @@ class PerpsMoverBot {
     let floatingPnl = 0;
     let openNotional = 0;
     let initialMargin = 0;
+    let estimatedExitFees = 0;
     for (const position of this.state.positions) {
       if (!(position.quantity > 0) || !(position.mark > 0)) continue;
       const direction = position.direction === 'LONG' ? 1 : -1;
@@ -286,21 +280,43 @@ class PerpsMoverBot {
       const notional = position.quantity * position.mark;
       openNotional += notional;
       initialMargin += notional / STRATEGY.leverage;
+      const instrument = this.executionRows.find((row) => String(row.instrument_id) === String(position.instrumentId))
+        || {
+          instrument_type: 'perpetual',
+          category: position.category || 'crypto',
+          symbol: position.symbol,
+          fee_override: null,
+        };
+      estimatedExitFees += notional * feeRate(this.state, instrument, 'TAKER', now);
     }
     const known = stale.length === 0;
-    const equity = known ? this.state.account.cash + floatingPnl : null;
+    const equity = known ? this.state.account.cash + floatingPnl - estimatedExitFees : null;
+    const openLongCount = this.state.positions.filter((position) => position.direction === 'LONG').length;
+    const openShortCount = this.state.positions.filter((position) => position.direction === 'SHORT').length;
+    const availableSideSlots = Math.max(0, STRATEGY.maxLongs - openLongCount)
+      + Math.max(0, STRATEGY.maxShorts - openShortCount);
+    const availablePositionSlots = Math.max(0, STRATEGY.maxPositions - this.state.positions.length);
+    const feeReservePerUnit = STRATEGY.notionalPerUnit * 0.0005;
+    const affordableUnits = known
+      ? Math.max(0, Math.floor((equity - initialMargin) / (STRATEGY.marginPerUnit + feeReservePerUnit)))
+      : null;
     return {
       ...this.state.account,
       equityKnown: known,
       stalePositions: stale,
       floatingPnl: known ? floatingPnl : null,
+      estimatedExitFees: known ? estimatedExitFees : null,
       equity,
       openNotional,
       initialMargin,
       freeMargin: known ? equity - initialMargin : null,
       marginUtilization: known && equity > 0 ? initialMargin / equity : null,
       openPositionCount: this.state.positions.length,
-      availableUnits: known ? Math.max(0, Math.floor((equity - initialMargin) / STRATEGY.marginPerUnit)) : null,
+      openLongCount,
+      openShortCount,
+      availableUnits: known
+        ? Math.min(availablePositionSlots, availableSideSlots, affordableUnits)
+        : null,
     };
   }
 
@@ -442,31 +458,17 @@ class PerpsMoverBot {
     return this.state.positions.find((position) => String(position.instrumentId) === String(instrumentId));
   }
 
-  async entryMarket(candidate, candlePayload, rawBook = null) {
+  async entryMarket(candidate, rawBook = null) {
     const instrument = this.instrumentRows.find((row) => String(row.instrument_id) === String(candidate.instrumentId));
     const metadata = this.state.instruments[String(candidate.instrumentId)];
     if (!instrument || !metadata) return;
     if (this.positionFor(candidate.instrumentId)) return;
     if (this.state.positions.length >= STRATEGY.maxPositions) return;
+    const sameSideCount = this.state.positions.filter((position) => position.direction === candidate.direction).length;
+    const sideLimit = candidate.direction === 'LONG' ? STRATEGY.maxLongs : STRATEGY.maxShorts;
+    if (sameSideCount >= sideLimit) return;
     const account = this.account();
     if (!account.equityKnown || !(account.freeMargin > 0)) return;
-
-    let atr;
-    try {
-      const cached = this.atrCache.get(candidate.baseAsset);
-      if (cached && cached.until > this.clock()) atr = cached.atr;
-      else {
-        atr = calculateAtr(candlePayload, this.clock(), STRATEGY.atrPeriod);
-        this.atrCache.set(candidate.baseAsset, {
-          atr,
-          until: atr.candleEnd + 5 * 60 * 1000,
-        });
-      }
-    } catch (error) {
-      this.atrFailures.set(candidate.baseAsset, this.clock() + 60_000);
-      this.event('ENTRY_WAITING_ATR', `${candidate.symbol}: entry skipped: ${error.message}.`);
-      return;
-    }
 
     const book = normalizeBook(
       rawBook || await this.api.book(candidate.instrumentId),
@@ -502,14 +504,6 @@ class PerpsMoverBot {
         `${candidate.symbol}: shared cross-margin equity cannot fund the full $125 unit plus fees.`);
       return;
     }
-    const riskDistance = result.averagePrice * atr.percent;
-    const stopPrice = roundedPrice(result.averagePrice - sign * riskDistance, metadata.priceDecimals);
-    const targetPrice = roundedPrice(result.averagePrice + sign * riskDistance * STRATEGY.targetAtrMultiple, metadata.priceDecimals);
-    if (!(riskDistance > 0) || !(stopPrice > 0) || !(targetPrice > 0)) {
-      this.event('ENTRY_SKIPPED_ATR', `${candidate.symbol}: ATR stop or target was invalid.`);
-      return;
-    }
-
     this.state.execution.lastBooks[String(candidate.instrumentId)] = bookKey;
     this.state.account.cash -= fee;
     this.state.account.fees += fee;
@@ -538,27 +532,17 @@ class PerpsMoverBot {
       referenceMarkAtEntry: this.referenceAssets.get(candidate.baseAsset)?.mark ?? null,
       rankingSide: candidate.label,
       entryRank: candidate.rank,
-      atr: {
-        period: atr.period,
-        timeframe: atr.timeframe,
-        referenceValue: atr.value,
-        referenceClose: atr.referenceClose,
-        percent: atr.percent,
-        candleEnd: atr.candleEnd,
-        stopMultiple: STRATEGY.stopAtrMultiple,
-        targetMultiple: STRATEGY.targetAtrMultiple,
-        riskDistance,
-      },
-      stopPrice,
-      takeProfitPrice: targetPrice,
+      takeProfitNetUsd: STRATEGY.takeProfitNetUsd,
+      stopLossNetUsd: STRATEGY.stopLossNetUsd,
       exitTriggered: null,
       exitTriggerPrice: null,
+      exitTriggerNetPnl: null,
       exitTriggeredAt: null,
       exitNotional: 0,
       lastBookAt: book.timestamp,
       fundingQuote: null,
       lastFundingAt: 0,
-      lastDecision: 'Open; held until its fixed ATR stop or target triggers.',
+      lastDecision: 'Open; held until estimated net P&L reaches +$50 or -$25.',
     };
     const ticker = this.lastTickerRows.find((row) => String(row.instrument_id) === String(candidate.instrumentId));
     if (ticker) {
@@ -585,32 +569,51 @@ class PerpsMoverBot {
       rankingSide: position.rankingSide,
       rank: position.entryRank,
       changePercent: position.referenceChangePercent,
-      stopPrice,
-      takeProfitPrice: targetPrice,
+      takeProfitNetUsd: STRATEGY.takeProfitNetUsd,
+      stopLossNetUsd: STRATEGY.stopLossNetUsd,
     });
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
     this.event('POSITION_OPENED',
-      `${candidate.direction} ${candidate.symbol} from ${candidate.label} rank #${candidate.rank} (${candidate.changePercent.toFixed(2)}%); $${notional.toFixed(2)} notional, $${margin.toFixed(2)} margin, stop ${stopPrice}, target ${targetPrice}.`);
+      `${candidate.direction} ${candidate.symbol} from ${candidate.label} rank #${candidate.rank} (${candidate.changePercent.toFixed(2)}%); $${notional.toFixed(2)} notional, $${margin.toFixed(2)} margin; net exit thresholds +$${STRATEGY.takeProfitNetUsd}/-$${STRATEGY.stopLossNetUsd}.`);
+  }
+
+  positionNetPnlIfClosed(position) {
+    if (position.markStale || !(position.mark > 0) || !(position.quantity > 0)) return null;
+    const direction = position.direction === 'LONG' ? 1 : -1;
+    const instrument = this.executionRows.find((row) => String(row.instrument_id) === String(position.instrumentId))
+      || {
+        instrument_type: 'perpetual',
+        category: position.category || 'crypto',
+        symbol: position.symbol,
+        fee_override: null,
+      };
+    const estimatedExitFee = position.quantity * position.mark
+      * feeRate(this.state, instrument, 'TAKER', this.clock());
+    const floatingGross = direction * position.quantity * (position.mark - position.entryPrice);
+    return Number(position.realizedPnl || 0) + floatingGross
+      - Number(position.entryFee || 0) - Number(position.exitFees || 0)
+      + Number(position.fundingPnl || 0) - estimatedExitFee;
   }
 
   async processPositionExit(position) {
     if (position.markStale || !(position.mark > 0)) return;
     const direction = position.direction === 'LONG' ? 1 : -1;
     if (!position.exitTriggered) {
-      if ((direction > 0 && position.mark <= position.stopPrice)
-        || (direction < 0 && position.mark >= position.stopPrice)) {
+      const estimatedNetPnl = this.positionNetPnlIfClosed(position);
+      if (estimatedNetPnl <= -STRATEGY.stopLossNetUsd) {
         position.exitTriggered = 'STOP_LOSS';
-        position.exitTriggerPrice = position.stopPrice;
-      } else if ((direction > 0 && position.mark >= position.takeProfitPrice)
-        || (direction < 0 && position.mark <= position.takeProfitPrice)) {
+        position.exitTriggerPrice = position.mark;
+        position.exitTriggerNetPnl = estimatedNetPnl;
+      } else if (estimatedNetPnl >= STRATEGY.takeProfitNetUsd) {
         position.exitTriggered = 'TAKE_PROFIT';
-        position.exitTriggerPrice = position.takeProfitPrice;
+        position.exitTriggerPrice = position.mark;
+        position.exitTriggerNetPnl = estimatedNetPnl;
       }
       if (position.exitTriggered) {
         position.exitTriggeredAt = this.clock();
-        position.lastDecision = `${position.exitTriggered.replace('_', ' ')} triggered; sweeping fresh Polymarket depth until fully closed.`;
+        position.lastDecision = `${position.exitTriggered.replace('_', ' ')} triggered at estimated net P&L $${estimatedNetPnl.toFixed(2)}; sweeping fresh Polymarket depth until fully closed.`;
         this.event('EXIT_TRIGGERED',
-          `${position.symbol}: ${position.exitTriggered.replace('_', ' ')} triggered at ${position.exitTriggerPrice}; closing by book sweep.`);
+          `${position.symbol}: ${position.exitTriggered.replace('_', ' ')} triggered at estimated net P&L $${estimatedNetPnl.toFixed(2)}; closing by book sweep.`);
       }
     }
     if (!position.exitTriggered) return;
@@ -731,33 +734,34 @@ class PerpsMoverBot {
       const alreadyOpen = new Set(this.state.positions.map((position) => String(position.instrumentId)));
       const now = this.clock();
       const available = this.account();
+      const openLongs = this.state.positions.filter((position) => position.direction === 'LONG').length;
+      const openShorts = this.state.positions.filter((position) => position.direction === 'SHORT').length;
       const toOpen = available.equityKnown && available.freeMargin >= STRATEGY.marginPerUnit
         ? candidates.filter((candidate) => !alreadyOpen.has(String(candidate.instrumentId)))
           .filter((candidate) => this.state.positions.length < STRATEGY.maxPositions)
-          .filter((candidate) => (this.atrFailures.get(candidate.baseAsset) || 0) <= now)
+          .filter((candidate) => candidate.direction === 'LONG'
+            ? openLongs < STRATEGY.maxLongs : openShorts < STRATEGY.maxShorts)
+          .filter((candidate) => (this.entryFailures.get(candidate.baseAsset) || 0) <= now)
         : [];
       const prepared = await mapLimit(toOpen, 4, async (candidate) => {
-        const [candles, book] = await Promise.all([
-          this.referenceApi.candles(candidate.referenceCoin || candidate.baseAsset, this.clock()),
-          this.api.book(candidate.instrumentId),
-        ]);
-        return { candidate, candles, book };
+        const book = await this.api.book(candidate.instrumentId);
+        return { candidate, book };
       });
       for (const [index, item] of prepared.entries()) {
         if (item.error) {
           const candidate = toOpen[index];
           if (candidate) {
-            this.atrFailures.set(candidate.baseAsset, this.clock() + 60_000);
+            this.entryFailures.set(candidate.baseAsset, this.clock() + 60_000);
             this.event('ENTRY_DATA_UNAVAILABLE',
               `${candidate.symbol}: entry data unavailable; retrying after a short cooldown.`);
             errors.push(`${candidate.symbol} entry data: ${item.error.message}`);
           } else errors.push(`Candidate entry data: ${item.error.message}`);
           continue;
         }
-        const { candidate, candles, book } = item.value;
-        this.atrFailures.delete(candidate.baseAsset);
+        const { candidate, book } = item.value;
+        this.entryFailures.delete(candidate.baseAsset);
         try {
-          await this.entryMarket(candidate, candles, book);
+          await this.entryMarket(candidate, book);
         } catch (error) {
           errors.push(`${candidate.symbol} entry: ${error.message}`);
         }
@@ -776,7 +780,7 @@ class PerpsMoverBot {
       this.state.status = errors.length ? 'running_with_warnings' : 'running';
       this.state.statusMessage = errors.length
         ? errors.slice(0, 3).join(' · ')
-        : `Scanning ${this.state.rankings.eligibleCount} eligible crypto perps every ${Math.round(this.scanIntervalMs / 1000)}s; ${this.state.positions.length}/${STRATEGY.maxPositions} positions open.`;
+        : `Scanning ${this.state.rankings.eligibleCount} eligible crypto perps every ${Math.round(this.scanIntervalMs / 1000)}s; ${this.state.positions.length}/${STRATEGY.maxPositions} positions open (${this.state.positions.filter((position) => position.direction === 'LONG').length} long, ${this.state.positions.filter((position) => position.direction === 'SHORT').length} short).`;
     } catch (error) {
       this.state.status = 'waiting';
       this.state.statusMessage = error.message;
@@ -849,6 +853,9 @@ class PerpsMoverBot {
         movePercent: position.mark > 0
           ? direction * (position.mark / position.entryPrice - 1) * 100 : null,
         markAgeMs: Number.isFinite(position.markAt) ? Math.max(0, now - position.markAt) : null,
+        netPnlIfClosedNow: this.positionNetPnlIfClosed(position),
+        takeProfitNetUsd: STRATEGY.takeProfitNetUsd,
+        stopLossNetUsd: STRATEGY.stopLossNetUsd,
       };
     });
     return {

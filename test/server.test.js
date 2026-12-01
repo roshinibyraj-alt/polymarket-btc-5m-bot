@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-top-crypto-movers-atr-v1' },
+    strategy: { id: 'polymarket-top-crypto-movers-dollar-exits-v2' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -45,7 +45,7 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains movers, ATR exits, paper mode, and uses the state endpoint', async (t) => {
+test('dashboard explains movers, net dollar exits, side caps, paper mode, and state endpoint', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -54,8 +54,10 @@ test('dashboard explains movers, ATR exits, paper mode, and uses the state endpo
   assert.equal(response.status, 200);
   assert.match(html, /Crypto movers/);
   assert.match(html, /Bottom 10 by 24h change/);
-  assert.match(html, /1× ATR stop/);
-  assert.match(html, /2× ATR target/);
+  assert.match(html, /Take-profit threshold/);
+  assert.match(html, /Stop-loss threshold/);
+  assert.match(html, /maximum 10 longs and 10 shorts/);
+  assert.match(html, /Net P&amp;L if closed now/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.doesNotMatch(html, /BTC Edge Lab/);

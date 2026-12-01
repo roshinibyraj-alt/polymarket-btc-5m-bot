@@ -41,10 +41,10 @@ footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0
   <div id="status" class="status">Loading live paper state…</div>
 
   <section class="grid" aria-label="Account summary">
-    <article class="card"><div class="metric-label">Paper equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="submetric">Starting balance $5,000</div></article>
+    <article class="card"><div class="metric-label">Estimated net equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="submetric">Starting balance $5,000 · exit fees estimated</div></article>
     <article class="card"><div class="metric-label">Free margin</div><div id="free" class="metric">—</div><div id="marginMeta" class="submetric">Shared 5× cross margin</div></article>
-    <article class="card"><div class="metric-label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="submetric">Fees and funding shown separately</div></article>
-    <article class="card"><div class="metric-label">Open positions</div><div id="openCount" class="metric">—</div><div id="capacity" class="submetric">40 one-unit slots maximum</div></article>
+    <article class="card"><div class="metric-label">Realized gross P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="submetric">Fees and funding shown separately</div></article>
+    <article class="card"><div class="metric-label">Open positions</div><div id="openCount" class="metric">—</div><div id="capacity" class="submetric">10 longs · 10 shorts maximum</div></article>
   </section>
 
   <section class="section">
@@ -62,7 +62,7 @@ footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0
   </section>
 
   <section class="section">
-    <div class="section-head"><h2>Open positions</h2><span class="small">Positions stay open until their stop or target</span></div>
+    <div class="section-head"><h2>Open positions</h2><span class="small">Each closes at +$50 or -$25 estimated net P&amp;L</span></div>
     <div id="positions" class="positions"><div class="empty">No open positions yet</div></div>
   </section>
 
@@ -103,7 +103,7 @@ footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0
     set('positions',rows.map(function(p){
       var dir=p.direction==='SHORT'?'SHORT':'LONG';var markPnl=p.unrealizedPnl;
       return'<article class="card position '+dir+'"><div class="pos-top"><div><div class="pos-name">'+esc(p.symbol)+'</div><div class="small">'+esc(dir)+' · '+esc(p.rankingSide)+' rank #'+esc(p.entryRank)+' · '+pct(p.referenceChangePercent)+' at entry</div></div><div class="side '+(dir==='LONG'?'positive':'negative')+'">'+esc(dir)+'</div></div>'+
-      '<div class="levels"><div class="level"><span>Entry VWAP</span><b>'+price(p.entryPrice)+'</b></div><div class="level"><span>Current mark · P&amp;L</span><b>'+price(p.mark)+' · <i class="'+cls(markPnl)+'">'+signed(markPnl)+'</i></b></div><div class="level"><span>Stop · 1× ATR</span><b>'+price(p.stopPrice)+'</b></div><div class="level"><span>Target · 2× ATR</span><b>'+price(p.takeProfitPrice)+'</b></div><div class="level"><span>Qty · notional</span><b>'+qty(p.quantity)+' · '+money(p.notional)+'</b></div><div class="level"><span>Margin · ATR(14) 5m</span><b>'+money(p.initialMargin)+' · '+pct(Number(p.atr&&p.atr.percent)*100)+'</b></div></div>'+
+      '<div class="levels"><div class="level"><span>Entry VWAP</span><b>'+price(p.entryPrice)+'</b></div><div class="level"><span>Current mark · gross P&amp;L</span><b>'+price(p.mark)+' · <i class="'+cls(markPnl)+'">'+signed(markPnl)+'</i></b></div><div class="level"><span>Net P&amp;L if closed now</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.netPnlIfClosedNow)+'</b></div><div class="level"><span>Take-profit threshold</span><b>+ '+money(p.takeProfitNetUsd)+' net</b></div><div class="level"><span>Stop-loss threshold</span><b>− '+money(p.stopLossNetUsd)+' net</b></div><div class="level"><span>Qty · notional</span><b>'+qty(p.quantity)+' · '+money(p.notional)+'</b></div><div class="level"><span>Margin · 5×</span><b>'+money(p.initialMargin)+'</b></div></div>'+
       '<div class="submetric">'+(p.exitTriggered?'<span class="negative">'+esc(p.exitTriggered.replace('_',' '))+' active</span> · ':'')+'Opened '+esc(time(p.entryAt))+' · '+esc(p.lastDecision||'Held to fixed stop/target')+'</div></article>';
     }).join(''));
   }
@@ -119,17 +119,17 @@ footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0
     $('badgeText').textContent=s.mode==='PAPER ONLY'?'PAPER ONLY · '+status.toUpperCase():status.toUpperCase();
     $('status').textContent=(s.statusMessage||'No status message')+' · Paper only; no live orders.';
     $('equity').textContent=money(a.equity);$('equity').className='metric '+cls(Number(a.equity)-Number(a.startingCapital));
-    $('equityMeta').textContent='Start '+money(a.startingCapital)+' · floating '+signed(a.floatingPnl);
+    $('equityMeta').textContent='Start '+money(a.startingCapital)+' · floating '+signed(a.floatingPnl)+' · estimated exit fees '+money(a.estimatedExitFees);
     $('free').textContent=money(a.freeMargin);$('free').className='metric '+cls(a.freeMargin);
     $('marginMeta').textContent='Used '+money(a.initialMargin)+' · utilization '+(num(a.marginUtilization)?(Number(a.marginUtilization)*100).toFixed(1)+'%':'—');
     $('realized').textContent=signed(a.realizedPnl);$('realized').className='metric '+cls(a.realizedPnl);
     $('feesMeta').textContent='Fees '+money(a.fees)+' · funding '+signed(a.fundingPnl);
-    $('openCount').textContent=String(positions.length)+' / '+esc(st.maxPositions||40);$('capacity').textContent=String(a.availableUnits==null?'—':a.availableUnits)+' more $125 margin units available';
+    $('openCount').textContent=String(positions.length)+' / '+esc(st.maxPositions||20);$('capacity').textContent=String(a.openLongCount||0)+' / '+esc(st.maxLongs||10)+' longs · '+String(a.openShortCount||0)+' / '+esc(st.maxShorts||10)+' shorts · '+String(a.availableUnits==null?'—':a.availableUnits)+' new slots available';
     $('rankMeta').textContent=(rank.eligibleCount||0)+' eligible · scan every '+Math.round((st.scanIntervalMs||5000)/1000)+'s · '+esc(time(rank.asOf));
     renderRankings('gainers',rank.gainers,positions);renderRankings('losers',rank.losers,positions);renderPositions(positions);renderTrades(s.trades);
     $('tradeMeta').textContent=(s.trades||[]).length+' recent fills / outcomes';
-    set('rules','<div class="rule"><b>ENTRY</b>Short top 10 gainers; long bottom 10 by 24h change. The bottom group can be positive on an all-up day.</div><div class="rule"><b>SIZE</b>$125 initial margin each · $625 target notional at 5× · 40 slots max.</div><div class="rule"><b>EXIT</b>Fixed 1× ATR stop / 2× ATR target. Positions stay open when rankings change.</div><div class="rule"><b>REFERENCE</b>Hyperliquid 24h marks and 14 closed 5m candles. Symbols must match a Polymarket crypto perp.</div><div class="rule"><b>EXECUTION</b>Paper fills sweep fresh Polymarket books; current marks also come from Polymarket.</div><div class="rule"><b>REALISM</b>Fees deducted; funding estimated. Public snapshots cannot guarantee exchange queue or exact fills.</div>');
-    var reset=s.historyReset||{};set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(reset.requestId||'—')+' · '+(reset.archived?'Previous ledger archived':'No legacy ledger archive recorded')+' · archived trades '+esc(reset.previousTradeCount==null?'—':reset.previousTradeCount)+' · '+esc(reset.archiveName||'no archive file')+'</div>');
+    set('rules','<div class="rule"><b>ENTRY</b>Short top 10 gainers; long bottom 10 by 24h change. The bottom group can be positive on an all-up day.</div><div class="rule"><b>SIZE</b>$125 initial margin each · about $625 notional at 5× · maximum 10 longs and 10 shorts.</div><div class="rule"><b>EXIT</b>Each position closes at estimated net P&amp;L +$50 or −$25, including paid fees, estimated close fee and funding. Book-sweep slippage can change the final result.</div><div class="rule"><b>REFERENCE</b>Hyperliquid 24h changes determine rankings. Eligible matching Polymarket crypto perps are traded.</div><div class="rule"><b>EXECUTION</b>Paper fills sweep fresh Polymarket books; current marks also come from Polymarket.</div><div class="rule"><b>REALISM</b>Crypto taker fee is an estimate when no crypto row is published; funding is estimated. No live orders.</div>');
+    var reset=s.historyReset||{};set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(reset.requestId||'—')+' · '+(reset.archived?'Previous ledger archived':'No prior ledger archive recorded')+' · archived trade rows '+esc(reset.previousTradeCount==null?'—':reset.previousTradeCount)+' · prior open positions '+esc(reset.previousOpenPositionCount==null?'—':reset.previousOpenPositionCount)+' · '+esc(reset.archiveName||'no archive file')+'</div>');
     var events=Array.isArray(s.events)?s.events.slice(0,20):[];
     set('events',events.length?events.map(function(e){return'<div class="rank"><span class="rank-no">'+esc(time(e.timestamp))+'</span><div><div class="symbol">'+esc(e.type)+'</div><div class="rank-meta">'+esc(e.message)+'</div></div></div>'}).join(''):'<div class="empty">No recent events</div>');
     $('updated').textContent='Updated '+new Date(s.now||Date.now()).toLocaleString()+' · '+esc((s.persistence||{}).lastSavedAt?'saved '+time(s.persistence.lastSavedAt):'save status unavailable');

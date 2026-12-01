@@ -23,6 +23,8 @@ async function archivePreviousLedger(legacyPath) {
       archived: true,
       archiveName: path.basename(archivePath),
       previousTradeCount: Array.isArray(saved?.state?.trades) ? saved.state.trades.length : 0,
+      previousTradeCounter: Number(saved?.state?.tradeCounter) || 0,
+      previousOpenPositionCount: Array.isArray(saved?.state?.positions) ? saved.state.positions.length : 0,
       at: Date.now(),
     };
   } catch (error) {
@@ -32,6 +34,8 @@ async function archivePreviousLedger(legacyPath) {
         archived: false,
         archiveName: null,
         previousTradeCount: 0,
+        previousTradeCounter: 0,
+        previousOpenPositionCount: 0,
         at: Date.now(),
         note: 'No legacy ledger was present at reset time.',
       };
@@ -57,8 +61,8 @@ async function startApplication({
   const stateDir = railwayRuntime
     ? '/data'
     : (configuredPath ? path.dirname(configuredPath) : (env.BOT_STATE_DIR || path.join(__dirname, '.data')));
-  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v1.json'));
-  const legacyPath = path.join(stateDir, 'independent-btc-eth-grid-v2.json');
+  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v2.json'));
+  const legacyPath = path.join(stateDir, 'top-movers-paper-v1.json');
   let resetMetadata = null;
   if (!store && !fs.existsSync(resolvedStore.filePath)) {
     resetMetadata = await archivePreviousLedger(legacyPath);
