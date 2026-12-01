@@ -1,12 +1,12 @@
 {
-  "name": "polymarket-perps-btc-eth-grid",
+  "name": "polymarket-perps-crypto-movers-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Independent BTC/ETH compounding paper grid with post-only maker limits.",
+  "description": "Paper-only crypto movers strategy with ATR-based exits.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
-    "test": "node --test test/perps-grid.test.js"
+    "test": "node --test"
   },
   "engines": {
     "node": ">=22"

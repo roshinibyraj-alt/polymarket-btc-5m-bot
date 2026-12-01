@@ -2,46 +2,30 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { restoreOrResetLedger } = require('../index');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { archivePreviousLedger, startApplication } = require('../index');
 
-function makeStubBot() {
-  const calls = { restored: 0, flushed: 0, logs: [] };
-  return {
-    calls,
-    restoreLedger() {
-      calls.restored += 1;
-    },
-    async flushLedger() {
-      calls.flushed += 1;
-    },
-    log(message, details) {
-      calls.logs.push({ message, details });
-    },
-  };
-}
-
-test('startup restores history only for the current strategy id', async () => {
-  const bot = makeStubBot();
-  const status = await restoreOrResetLedger(
-    bot,
-    { snapshot: { strategy: { id: 'current-strategy' } } },
-    'current-strategy',
-  );
-  assert.equal(status, 'restored');
-  assert.equal(bot.calls.restored, 1);
-  assert.equal(bot.calls.flushed, 1);
-  assert.equal(bot.calls.logs.length, 0);
+test('first movers startup archives prior paper history without changing its source file', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'movers-index-'));
+  try {
+    const legacyPath = path.join(directory, 'independent-btc-eth-grid-v2.json');
+    const previous = JSON.stringify({ state: { trades: [{ id: 'one' }, { id: 'two' }] } });
+    await fs.writeFile(legacyPath, previous);
+    const marker = await archivePreviousLedger(legacyPath);
+    assert.equal(marker.archived, true);
+    assert.equal(marker.previousTradeCount, 2);
+    assert.equal(await fs.readFile(legacyPath, 'utf8'), previous);
+    assert.equal(await fs.readFile(path.join(directory, marker.archiveName), 'utf8'), previous);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
 
-test('startup clears old strategy history and flushes a fresh ledger', async () => {
-  const bot = makeStubBot();
-  const status = await restoreOrResetLedger(
-    bot,
-    { snapshot: { strategy: { id: 'previous-strategy' }, positions: [{ id: 'old-position' }] } },
-    'current-strategy',
+test('startup refuses live trading mode before creating a service', async () => {
+  await assert.rejects(
+    startApplication({ env: { LIVE_TRADING: 'true' }, listen: false }),
+    /paper-only; LIVE_TRADING must not be enabled/,
   );
-  assert.equal(status, 'reset');
-  assert.equal(bot.calls.restored, 0);
-  assert.equal(bot.calls.flushed, 1);
-  assert.equal(bot.calls.logs[0].details.type, 'LEDGER_RESET');
 });

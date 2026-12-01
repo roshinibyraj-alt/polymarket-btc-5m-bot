@@ -20,7 +20,7 @@ function startServer(bot, port, { listen = true } = {}) {
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (pathname === '/api/healthz') {
       const state = bot.snapshot();
-      const healthy = state.status !== 'persistence_error';
+      const healthy = ['running', 'running_with_warnings'].includes(state.status);
       sendJson(response, healthy ? 200 : 503, {
         ok: healthy,
         mode: state.mode,

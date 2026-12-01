@@ -4,64 +4,67 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const startServer = require('../server');
 
-test('state endpoint returns the current strategy with no cache', async t => {
-  const expected = { mode: 'DEMO ONLY', strategy: { id: 'btc-5m-combined-orderflow-accumulation' } };
+test('state endpoint returns the current paper strategy without caching', async (t) => {
+  const expected = {
+    mode: 'PAPER ONLY',
+    strategy: { id: 'polymarket-top-crypto-movers-atr-v1' },
+    status: 'running',
+  };
   const server = startServer({ snapshot: () => expected }, 0);
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/state?ts=123`);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/state`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), expected);
   assert.equal(response.headers.get('cache-control'), 'no-store');
 });
 
-test('dashboard state route serves the same live strategy snapshot', async t => {
-  const expected = { mode: 'DEMO ONLY', strategy: { id: 'btc-5m-combined-orderflow-accumulation' } };
-  const server = startServer({ snapshot: () => expected }, 0);
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
-  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/strategy/state`);
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), expected);
-  assert.equal(response.headers.get('cache-control'), 'no-store');
-});
-
-test('health endpoint reports the demo service without secrets', async t => {
-  const server = startServer({ snapshot: () => ({ mode: 'DEMO ONLY', status: 'scanning', now: 123 }) }, 0);
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+test('health endpoint reports a running paper service without secrets', async (t) => {
+  const server = startServer({
+    snapshot: () => ({ mode: 'PAPER ONLY', status: 'running', now: 123 }),
+  }, 0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/healthz`);
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true, mode: 'DEMO', status: 'scanning', now: 123 });
+  assert.deepEqual(await response.json(), {
+    ok: true, mode: 'PAPER ONLY', status: 'running', now: 123,
+  });
 });
 
-test('health endpoint reports strategy errors as unhealthy', async t => {
-  const server = startServer({ snapshot: () => ({ status: 'ERROR', now: 123 }) }, 0);
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
+  const server = startServer({
+    snapshot: () => ({ mode: 'PAPER ONLY', status: 'waiting', now: 123 }),
+  }, 0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/api/healthz`);
   assert.equal(response.status, 503);
-  assert.deepEqual(await response.json(), { ok: false, mode: 'DEMO', status: 'ERROR', now: 123 });
+  assert.deepEqual(await response.json(), {
+    ok: false, mode: 'PAPER ONLY', status: 'waiting', now: 123,
+  });
 });
 
-test('dashboard serves the paper edge experiment rather than the obsolete candle rules', async t => {
+test('dashboard explains movers, ATR exits, paper mode, and uses the state endpoint', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC Edge Lab/);
-  assert.match(html, /profitability is unproven/i);
+  assert.match(html, /Crypto movers/);
+  assert.match(html, /Bottom 10 by 24h change/);
+  assert.match(html, /1× ATR stop/);
+  assert.match(html, /2× ATR target/);
+  assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
-  assert.match(html, /PAPER ONLY/i);
-  assert.doesNotMatch(html, /BTC Candle Bot/);
+  assert.doesNotMatch(html, /BTC Edge Lab/);
 });
 
-test('unknown dashboard paths still return 404', async t => {
+test('unknown dashboard paths still return 404', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
-  await new Promise(resolve => server.once('listening', resolve));
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/not-a-route`);
   assert.equal(response.status, 404);
 });
