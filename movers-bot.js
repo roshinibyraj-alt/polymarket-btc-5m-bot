@@ -410,6 +410,7 @@ class PerpsMoverBot {
         baseAsset: base,
         category: instrument.category,
         changePercent: reference.changePercent,
+        referenceCoin: reference.coin,
         referenceMark: reference.mark,
         previousDayMark: reference.previousDayMark,
         polymarketMark: mark,
@@ -737,7 +738,7 @@ class PerpsMoverBot {
         : [];
       const prepared = await mapLimit(toOpen, 4, async (candidate) => {
         const [candles, book] = await Promise.all([
-          this.referenceApi.candles(candidate.baseAsset, this.clock()),
+          this.referenceApi.candles(candidate.referenceCoin || candidate.baseAsset, this.clock()),
           this.api.book(candidate.instrumentId),
         ]);
         return { candidate, candles, book };

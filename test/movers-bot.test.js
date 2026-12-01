@@ -122,11 +122,12 @@ function makeBotFixture() {
 test('reference snapshot ranks 24-hour changes and ATR ignores an open candle', () => {
   const now = 2_000_000_000_000;
   const snapshot = normalizeReferenceSnapshot([
-    { universe: [{ name: 'AAA' }, { name: 'BBB' }] },
+    { universe: [{ name: 'AAA' }, { name: 'kSHIB' }] },
     [{ markPx: '110', prevDayPx: '100' }, { markPx: '90', prevDayPx: '100' }],
   ], now);
   assert.ok(Math.abs(snapshot.get('AAA').changePercent - 10) < 1e-9);
-  assert.ok(Math.abs(snapshot.get('BBB').changePercent + 10) < 1e-9);
+  assert.ok(Math.abs(snapshot.get('KSHIB').changePercent + 10) < 1e-9);
+  assert.equal(snapshot.get('KSHIB').coin, 'kSHIB');
 
   const atr = calculateAtr(closedCandles(now, 2), now, 14);
   assert.equal(atr.value, 2);

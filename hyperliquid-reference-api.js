@@ -55,13 +55,15 @@ function normalizeReferenceSnapshot(payload, now = Date.now()) {
   const assets = new Map();
   payload[0].universe.forEach((asset, index) => {
     const context = payload[1][index] || {};
-    const symbol = String(asset?.name || '').trim().toUpperCase();
+    const coin = String(asset?.name || '').trim();
+    const symbol = coin.toUpperCase();
     const mark = Number(context.markPx);
     const previous = Number(context.prevDayPx);
     if (!symbol || !(mark > 0) || !(previous > 0)
       || !Number.isFinite(mark) || !Number.isFinite(previous)) return;
     assets.set(symbol, {
       symbol,
+      coin,
       mark,
       previousDayMark: previous,
       changePercent: (mark / previous - 1) * 100,
