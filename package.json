@@ -2,7 +2,7 @@
   "name": "polymarket-perps-trend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only 15-minute trend and 5-minute breakout strategy with ATR trailing exits.",
+  "description": "Paper-only trend and breakout strategy with uncapped closed-net-equity compounding.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

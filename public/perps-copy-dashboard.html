@@ -23,7 +23,7 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,5vw,30px);letter-spacing:-.6px}.sub{
 .rules{display:grid;grid-template-columns:1fr;gap:7px;margin-top:9px}.rule{background:var(--panel2);padding:9px;border-radius:8px;font-size:10px;color:var(--muted)}.rule b{display:block;color:var(--text);font:800 9px var(--mono);margin-bottom:4px}
 details{margin-top:10px}summary{cursor:pointer;color:var(--muted);font:800 9px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:5px 0}.event{background:var(--panel2);padding:8px;border-radius:7px;margin-top:6px}.event b{font:800 8px var(--mono);color:var(--blue)}.event span{display:block;font-size:10px;color:var(--muted);margin-top:3px}
 footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 4px}
-@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.two{grid-template-columns:1fr 1fr}.signal-list,.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.two{grid-template-columns:1fr 1fr}.signal-list,.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -37,8 +37,9 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
   <section class="grid" aria-label="Paper account">
     <article class="card"><div class="label">Estimated net equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="meta">Starting at $5,000</div></article>
     <article class="card"><div class="label">Free margin</div><div id="free" class="metric">—</div><div id="marginMeta" class="meta">Shared 5× cross margin</div></article>
-    <article class="card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="meta">Fees and funding included below</div></article>
+    <article class="card"><div class="label">Realized gross P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="meta">Fees and funding shown below</div></article>
     <article class="card"><div class="label">Open positions</div><div id="openCount" class="metric">—</div><div id="capacity" class="meta">Max 10 long · 10 short</div></article>
+    <article class="card"><div class="label">Closed net sizing equity</div><div id="closedEquity" class="metric">—</div><div id="sizingMeta" class="meta">1.00× · next unit $625 notional / $125 margin</div></article>
   </section>
 
   <section class="section">
@@ -141,6 +142,8 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     $('marginMeta').textContent='Used '+money(a.initialMargin)+' · utilization '+(num(a.marginUtilization)?(Number(a.marginUtilization)*100).toFixed(1)+'%':'—');
     $('realized').textContent=signed(a.realizedPnl);$('realized').className='metric '+cls(a.realizedPnl);
     $('feesMeta').textContent='Fees '+money(a.fees)+' · funding '+signed(a.fundingPnl);
+    $('closedEquity').textContent=money(a.closedNetEquity);$('closedEquity').className='metric '+cls(a.closedNetPnl);
+    $('sizingMeta').textContent=(num(a.sizeMultiplier)?Number(a.sizeMultiplier).toFixed(4)+'×':'—')+' · next unit '+money(a.notionalPerUnit)+' notional / '+money(a.marginPerUnit)+' margin';
     $('openCount').textContent=String(positions.length)+' / '+esc(st.maxPositions||20);
     $('capacity').textContent=String(a.openLongCount||0)+' / '+esc(st.maxLongs||10)+' long · '+String(a.openShortCount||0)+' / '+esc(st.maxShorts||10)+' short · '+String(a.availableUnits==null?'—':a.availableUnits)+' slots free';
     $('signalMeta').textContent=(t.eligibleCount||0)+' eligible · '+(t.readyCount||0)+' ready · scan '+Math.round((st.scanIntervalMs||5000)/1000)+'s';
@@ -150,7 +153,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     $('riskMeta').textContent='Open stop risk '+money(a.openStopRiskUsd)+' / '+money(a.maxOpenStopRiskUsd)+' · '+money(a.availableStopRiskUsd)+' remaining';
     renderSignals(t);renderWaiting(t.waiting);renderPositions(positions);renderTrades(s.trades);
     $('tradeMeta').textContent=(s.trades||[]).length+' recent fills / outcomes';
-    set('rules','<div class="rule"><b>15M DIRECTION</b>EMA20 above EMA50 and rising for longs; below and falling for shorts. Closed candles only.</div><div class="rule"><b>5M ENTRY</b>One position per market after a closed candle breaks the prior 5-bar high/low. Skip if price retraces or is more than 0.5 ATR extended.</div><div class="rule"><b>INITIAL STOP</b>1.5 × 5m ATR, capped at $25 estimated net risk per position.</div><div class="rule"><b>PROTECT WINNERS</b>At +1R net, move the stop to fee-adjusted breakeven and trail by 1 ATR. Exit on a closed 5m close through EMA20. No fixed take-profit.</div><div class="rule"><b>SIZE &amp; PORTFOLIO</b>$125 initial margin · about $625 notional at 5× · 10 longs and 10 shorts maximum · $250 shared stop-risk ceiling.</div><div class="rule"><b>PRICE SOURCES</b>Hyperliquid supplies trend candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees and funding.</div>');
+    set('rules','<div class="rule"><b>15M DIRECTION</b>EMA20 above EMA50 and rising for longs; below and falling for shorts. Closed candles only.</div><div class="rule"><b>5M ENTRY</b>One position per market after a closed candle breaks the prior 5-bar high/low. Skip if price retraces or is more than 0.5 ATR extended.</div><div class="rule"><b>COMPOUNDING</b>After a position fully closes, next unit = $625 × (closed net equity ÷ $5,000). Includes all fees and funding; ignores open P&amp;L. No size cap or floor.</div><div class="rule"><b>ATR STOPS</b>Initial stop at 1.5 × 5m ATR. Base risk limits are $25 per position and $250 total at $5,000; both scale by the same uncapped multiplier.</div><div class="rule"><b>PROTECT WINNERS</b>At +1R net, move the stop to fee-adjusted breakeven and trail by 1 ATR. Exit on a closed 5m close through EMA20. No fixed take-profit.</div><div class="rule"><b>CROSS MARGIN &amp; CAPACITY</b>5× shared cross margin; $125 initial margin / $625 notional at the $5,000 base. Maximum 10 longs and 10 shorts.</div><div class="rule"><b>PRICE SOURCES</b>Hyperliquid supplies trend candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees and funding.</div>');
     var r=s.historyReset||{};
     set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(r.requestId||'—')+' · '+(r.archived?'previous ledger archived':'no prior ledger archived')+' · previous trades '+esc(r.previousTradeCount==null?'—':r.previousTradeCount)+' · previous open positions '+esc(r.previousOpenPositionCount==null?'—':r.previousOpenPositionCount)+' · prior cash '+money(r.previousCash)+' · '+esc(r.archiveName||'no archive file')+'</div>');
     var events=Array.isArray(s.events)?s.events.slice(0,16):[];

@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-15m-trend-5m-breakout-atr-trail-v1' },
+    strategy: { id: 'polymarket-15m-trend-5m-breakout-atr-compound-v2' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -57,7 +57,9 @@ test('dashboard explains 15m trend, 5m breakout, ATR exits, risk caps, paper mod
   assert.match(html, /15-minute trend filter/);
   assert.match(html, /closed candle breaks the prior 5-bar/);
   assert.match(html, /1\.5 × 5m ATR/);
-  assert.match(html, /\$250 shared stop-risk ceiling/);
+  assert.match(html, /Closed net sizing equity/);
+  assert.match(html, /no size cap or floor/i);
+  assert.match(html, /shared cross margin/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.doesNotMatch(html, /Top gainers|Bottom 10 by 24h change|fixed net P&amp;L/);
