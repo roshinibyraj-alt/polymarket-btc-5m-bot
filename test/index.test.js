@@ -60,14 +60,14 @@ test('trend strategy reset archives the active v2 ledger and counts archived ope
   }
 });
 
-test('trend startup archives active history, writes a fresh v3 ledger, and serves the new dashboard', async () => {
+test('compounding startup archives active history, writes a fresh v4 ledger, and serves the new dashboard', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-app-start-'));
-  const previousPath = path.join(directory, 'top-movers-paper-v2.json');
+  const previousPath = path.join(directory, 'top-movers-paper-v3.json');
   const previous = JSON.stringify({
     version: 1,
     savedAt: 'before-reset',
     state: {
-      strategyId: 'polymarket-top-crypto-movers-dollar-exits-v2',
+      strategyId: 'polymarket-15m-trend-5m-breakout-atr-trail-v1',
       trades: [{ id: 'previous-trade' }],
       tradeCounter: 42,
       positions: Array.from({ length: 20 }, (_, index) => ({ id: `old-${index}` })),
@@ -102,8 +102,9 @@ test('trend startup archives active history, writes a fresh v3 ledger, and serve
     }
 
     const state = application.bot.snapshot();
-    assert.equal(state.strategyId, 'polymarket-15m-trend-5m-breakout-atr-trail-v1');
+    assert.equal(state.strategyId, 'polymarket-15m-trend-5m-breakout-atr-compound-v2');
     assert.equal(state.account.startingCapital, 5000);
+    assert.equal(state.account.closedNetEquity, 5000);
     assert.equal(state.positions.length, 0);
     assert.equal(state.trades.length, 0);
     assert.equal(state.historyReset.archived, true);
@@ -117,12 +118,12 @@ test('trend startup archives active history, writes a fresh v3 ledger, and serve
     assert.equal(health.status, 200);
     const snapshot = await fetch(`http://127.0.0.1:${address.port}/api/state`);
     assert.equal(snapshot.status, 200);
-    assert.equal((await snapshot.json()).strategy.id, 'polymarket-15m-trend-5m-breakout-atr-trail-v1');
+    assert.equal((await snapshot.json()).strategy.id, 'polymarket-15m-trend-5m-breakout-atr-compound-v2');
     const page = await fetch(`http://127.0.0.1:${address.port}/`);
     assert.match(await page.text(), /Trend Desk/);
 
-    const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v3.json'), 'utf8'));
-    assert.equal(saved.state.strategyId, 'polymarket-15m-trend-5m-breakout-atr-trail-v1');
+    const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v4.json'), 'utf8'));
+    assert.equal(saved.state.strategyId, 'polymarket-15m-trend-5m-breakout-atr-compound-v2');
   } finally {
     if (application) {
       await application.bot.stopAndFlush();

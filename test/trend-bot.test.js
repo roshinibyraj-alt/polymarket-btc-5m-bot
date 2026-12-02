@@ -121,6 +121,7 @@ test('closed 15m trend and 5m breakout open one correctly sized long and short',
   assert.equal(bot.state.positions.length, 2);
   const long = bot.state.positions.find((position) => position.symbol === 'AAA-USD');
   const short = bot.state.positions.find((position) => position.symbol === 'BBB-USD');
+  assert.equal(STRATEGY.marginMode, 'CROSS');
   assert.equal(long.direction, 'LONG');
   assert.equal(short.direction, 'SHORT');
   assert.equal(long.ema20_15m > long.ema50_15m, true);
@@ -132,8 +133,53 @@ test('closed 15m trend and 5m breakout open one correctly sized long and short',
   assert.ok(long.initialRiskUsd <= STRATEGY.maxRiskPerPositionUsd);
   assert.ok(short.initialRiskUsd <= STRATEGY.maxRiskPerPositionUsd);
   assert.equal(bot.snapshot().account.openStopRiskUsd <= STRATEGY.maxOpenRiskUsd, true);
+  assert.equal(bot.snapshot().account.marginMode, 'CROSS');
+  assert.ok(Math.abs(long.entryNotional - 625) < 1);
+  assert.ok(Math.abs(short.margin - 125) < 1);
   assert.equal(bot.state.trend.longSignalCount, 1);
   assert.equal(bot.state.trend.shortSignalCount, 1);
+});
+
+test('compounding scales notional, margin and risk directly from closed net equity without bounds', async () => {
+  const { bot } = makeFixture();
+  await bot.initialize();
+  const cases = [
+    { equity: 5500, multiplier: 1.1, notional: 687.5, margin: 137.5, perPositionRisk: 27.5, totalRisk: 275 },
+    { equity: 4500, multiplier: 0.9, notional: 562.5, margin: 112.5, perPositionRisk: 22.5, totalRisk: 225 },
+    { equity: 30000, multiplier: 6, notional: 3750, margin: 750, perPositionRisk: 150, totalRisk: 1500 },
+    { equity: 1000, multiplier: 0.2, notional: 125, margin: 25, perPositionRisk: 5, totalRisk: 50 },
+  ];
+  for (const item of cases) {
+    bot.state.account.closedNetEquity = item.equity;
+    const sizing = bot.sizingTerms();
+    assert.equal(sizing.sizeMultiplier, item.multiplier);
+    assert.ok(Math.abs(sizing.notionalPerUnit - item.notional) < 1e-9);
+    assert.ok(Math.abs(sizing.marginPerUnit - item.margin) < 1e-9);
+    assert.ok(Math.abs(sizing.maxRiskPerPositionUsd - item.perPositionRisk) < 1e-9);
+    assert.ok(Math.abs(sizing.maxOpenStopRiskUsd - item.totalRisk) < 1e-9);
+  }
+  bot.state.account.closedNetEquity = 0;
+  assert.equal(bot.sizingTerms().sizeMultiplier, 0);
+  assert.equal(bot.sizingTerms().notionalPerUnit, 0);
+});
+
+test('new entries use the updated closed-equity unit while positions remain shared cross-margin', async () => {
+  const { bot } = makeFixture();
+  await bot.initialize();
+  bot.state.account.closedNetPnl = 500;
+  bot.state.account.closedNetEquity = 5500;
+  bot.state.account.cash = 5500;
+  await bot.tick();
+
+  assert.equal(bot.state.positions.length, 2);
+  for (const position of bot.state.positions) {
+    assert.ok(Math.abs(position.entryNotional - 687.5) < 1);
+    assert.ok(Math.abs(position.margin - 137.5) < 0.2);
+  }
+  const account = bot.snapshot().account;
+  assert.equal(account.sizeMultiplier, 1.1);
+  assert.equal(account.marginMode, 'CROSS');
+  assert.ok(Math.abs(account.maxOpenStopRiskUsd - 275) < 1e-9);
 });
 
 test('the 5m trend bot does not rank entries by 24-hour gainers or losers', async () => {
@@ -157,6 +203,11 @@ test('stop moves through fee-adjusted breakeven and trailing exit closes on fres
   await bot.tick();
   assert.equal(position.breakevenActivated, true);
   assert.ok(position.stopPrice > initialEntry);
+  assert.equal(bot.state.account.closedNetEquity, STRATEGY.startingCapital,
+    'unrealized gains must not change the compounding base');
+  position.fundingPnl = 1.23;
+  bot.state.account.fundingPnl = 1.23;
+  bot.state.account.cash += 1.23;
 
   clock.prices.AAA = position.stopPrice - 0.05;
   clock.advance();
@@ -164,6 +215,13 @@ test('stop moves through fee-adjusted breakeven and trailing exit closes on fres
   assert.equal(bot.state.positions.some((item) => item.id === position.id), false);
   assert.ok(bot.state.trades.some((trade) => trade.id === `${position.id}-closed`
     && trade.exitReason === 'TRAILING_STOP'));
+  const closed = bot.state.trades.find((trade) => trade.id === `${position.id}-closed`);
+  assert.ok(Math.abs(closed.netPnl - (closed.grossPnl - closed.fees + closed.fundingPnl)) < 1e-9);
+  assert.equal(closed.fundingPnl, 1.23);
+  assert.equal(bot.state.account.closedNetPnl, closed.netPnl);
+  assert.equal(bot.state.account.closedNetEquity, STRATEGY.startingCapital + closed.netPnl);
+  assert.equal(bot.sizingTerms().sizeMultiplier,
+    bot.state.account.closedNetEquity / STRATEGY.startingCapital);
 });
 
 test('fresh paper store restores the trend strategy ledger without changing its schema', async () => {

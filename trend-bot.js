@@ -5,11 +5,12 @@ const { normalizeBook, sweepDepth, feeRate } = require('./movers-bot');
 const { calculateTrendSignal, TIMEFRAMES } = require('./trend-signals');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-15m-trend-5m-breakout-atr-trail-v1',
-  name: '15m Trend · 5m Breakout',
+  id: 'polymarket-15m-trend-5m-breakout-atr-compound-v2',
+  name: '15m Trend · 5m Breakout · Compounding',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   leverage: 5,
+  marginMode: 'CROSS',
   marginPerUnit: 125,
   notionalPerUnit: 625,
   maxPositions: 20,
@@ -28,16 +29,15 @@ const STRATEGY = Object.freeze({
   maxChaseAtr: 0.5,
   maxRiskPerPositionUsd: 25,
   maxOpenRiskUsd: 250,
-  maxOpenRiskPercent: 0.05,
   rankingSource: 'Hyperliquid public perpetual-market candles and reference prices',
   executionSource: 'Polymarket Perps public mark prices and order books',
   entryRules: '15m EMA20/EMA50 and EMA20 slope define trend. Enter in that direction only after a closed 5m candle breaks the prior 5-bar high/low; skip if the reference price retraces or is more than 0.5 ATR past the breakout.',
-  positionRules: 'One open position per instrument; $125 initial-margin unit, about $625 notional at 5×; maximum 10 longs and 10 shorts.',
+  positionRules: 'One open position per instrument. Base unit is $125 initial margin / about $625 notional at 5× when closed net equity is $5,000; unit size scales directly with closed net equity without a cap or floor. Maximum 10 longs and 10 shorts.',
   exitRules: 'Initial stop at 1.5× 5m ATR; at +1R net, move to fee-adjusted breakeven and trail by 1× ATR. Exit on a closed 5m candle through EMA20. No fixed take-profit; let the trailing stop protect trend gains.',
-  riskRules: 'Estimated initial stop risk is limited to $25 per position and $250 across all open positions. Shared cross-margin paper account.',
+  riskRules: 'Base estimated initial stop risk is $25 per position and $250 across all open positions at $5,000 closed net equity; both limits scale proportionally without a cap or floor. Shared cross-margin paper account.',
 });
 
-const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-trend-5m-breakout-atr-reset-20261202-v1';
+const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-trend-5m-breakout-compound-reset-20261202-v1';
 const MAX_MARK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
 const MAX_REFERENCE_AGE_MS = 15_000;
@@ -60,6 +60,8 @@ function initialState(now = Date.now(), historyReset = null) {
       startingCapital: STRATEGY.startingCapital,
       cash: STRATEGY.startingCapital,
       realizedPnl: 0,
+      closedNetPnl: 0,
+      closedNetEquity: STRATEGY.startingCapital,
       fees: 0,
       fundingPnl: 0,
       peakEquity: STRATEGY.startingCapital,
@@ -88,6 +90,7 @@ function initialState(now = Date.now(), historyReset = null) {
       mode: 'PAPER ONLY',
       latencyMs: null,
       leverage: STRATEGY.leverage,
+      marginMode: STRATEGY.marginMode,
       feeSchedule: [],
       feeEstimates: {},
       feesUpdatedAt: null,
@@ -185,7 +188,8 @@ class PerpsTrendBot {
       || !Array.isArray(saved.positions) || !Array.isArray(saved.trades)
       || !Array.isArray(saved.events) || !saved.account
       || Number(saved.account.startingCapital) !== STRATEGY.startingCapital
-      || !Number.isFinite(Number(saved.account.cash))) {
+      || !Number.isFinite(Number(saved.account.cash))
+      || !Number.isFinite(Number(saved.account.closedNetEquity))) {
       throw new Error('Trend paper ledger mismatch; refusing to import unrelated history.');
     }
     for (const position of saved.positions) {
@@ -235,6 +239,21 @@ class PerpsTrendBot {
     return remainingMoveToStop * position.quantity + stopFee;
   }
 
+  sizingTerms() {
+    const closedNetEquity = Number(this.state.account.closedNetEquity);
+    const sizeMultiplier = Number.isFinite(closedNetEquity)
+      ? Math.max(0, closedNetEquity / STRATEGY.startingCapital) : 0;
+    return {
+      closedNetEquity,
+      sizeMultiplier,
+      notionalPerUnit: STRATEGY.notionalPerUnit * sizeMultiplier,
+      marginPerUnit: STRATEGY.marginPerUnit * sizeMultiplier,
+      maxRiskPerPositionUsd: STRATEGY.maxRiskPerPositionUsd * sizeMultiplier,
+      maxOpenStopRiskUsd: STRATEGY.maxOpenRiskUsd * sizeMultiplier,
+      marginMode: STRATEGY.marginMode,
+    };
+  }
+
   account() {
     const now = this.clock();
     const stale = this.state.positions.filter((position) => position.quantity > 0
@@ -263,16 +282,15 @@ class PerpsTrendBot {
     const availableSideSlots = Math.max(0, STRATEGY.maxLongs - openLongCount)
       + Math.max(0, STRATEGY.maxShorts - openShortCount);
     const availablePositionSlots = Math.max(0, STRATEGY.maxPositions - this.state.positions.length);
-    const feeReservePerUnit = STRATEGY.notionalPerUnit * FEE_FALLBACK;
-    const affordableUnits = known
-      ? Math.max(0, Math.floor((equity - initialMargin)
-        / (STRATEGY.marginPerUnit + feeReservePerUnit)))
+    const sizing = this.sizingTerms();
+    const feeReservePerUnit = sizing.notionalPerUnit * FEE_FALLBACK;
+    const unitCapitalRequirement = sizing.marginPerUnit + feeReservePerUnit;
+    const affordableUnits = known && unitCapitalRequirement > 0
+      ? Math.max(0, Math.floor((equity - initialMargin) / unitCapitalRequirement))
       : null;
-    const maxOpenStopRiskUsd = known
-      ? Math.min(STRATEGY.maxOpenRiskUsd, Math.max(0, equity * STRATEGY.maxOpenRiskPercent))
-      : STRATEGY.maxOpenRiskUsd;
     return {
       ...this.state.account,
+      ...sizing,
       equityKnown: known,
       stalePositions: stale,
       floatingPnl: known ? floatingPnl : null,
@@ -286,8 +304,7 @@ class PerpsTrendBot {
       openLongCount,
       openShortCount,
       openStopRiskUsd,
-      maxOpenStopRiskUsd,
-      availableStopRiskUsd: Math.max(0, maxOpenStopRiskUsd - openStopRiskUsd),
+      availableStopRiskUsd: Math.max(0, sizing.maxOpenStopRiskUsd - openStopRiskUsd),
       availableUnits: known
         ? Math.min(availablePositionSlots, availableSideSlots, affordableUnits)
         : null,
@@ -637,10 +654,13 @@ class PerpsTrendBot {
         netPnl: closed.netPnl,
         exitReason: closed.exitReason,
       });
+      this.state.account.closedNetPnl += closed.netPnl;
+      this.state.account.closedNetEquity += closed.netPnl;
       this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
       this.state.positions = this.state.positions.filter((item) => item.id !== position.id);
+      const nextSizing = this.sizingTerms();
       this.event('POSITION_CLOSED',
-        `${position.direction} ${position.symbol} closed by ${position.exitTriggered.replaceAll('_', ' ')}; net P&L ${closed.netPnl >= 0 ? '+' : ''}$${closed.netPnl.toFixed(2)} after fees and funding.`);
+        `${position.direction} ${position.symbol} closed by ${position.exitTriggered.replaceAll('_', ' ')}; net P&L ${closed.netPnl >= 0 ? '+' : ''}$${closed.netPnl.toFixed(2)} after fees and funding. Closed net equity $${nextSizing.closedNetEquity.toFixed(2)}; next unit ${nextSizing.sizeMultiplier.toFixed(4)}×.`);
     } else {
       position.lastDecision = `Exit triggered; ${position.quantity.toFixed(metadata.quantityDecimals)} units remain after a partial book fill.`;
       this.event('EXIT_PARTIAL_FILL',
@@ -656,6 +676,12 @@ class PerpsTrendBot {
     if (!(candidate.fiveMinute?.atrPercent > 0)
       || this.clock() - candidate.signalAt > MAX_SIGNAL_AGE_MS) return false;
 
+    const sizing = this.sizingTerms();
+    if (!(sizing.notionalPerUnit > 0)) {
+      this.event('ENTRY_SKIPPED_SIZE',
+        `${candidate.symbol}: closed net equity is not positive; no compounding unit is available.`);
+      return false;
+    }
     const book = normalizeBook(await this.api.book(candidate.instrumentId),
       candidate.instrumentId, this.clock());
     const bookKey = `${book.sequence ?? ''}:${book.timestamp}`;
@@ -668,7 +694,7 @@ class PerpsTrendBot {
     const referencePrice = levels[0]?.price;
     if (!(referencePrice > 0)) return false;
     const requestedQuantity = Math.floor(
-      (STRATEGY.notionalPerUnit / referencePrice)
+      (sizing.notionalPerUnit / referencePrice)
       / (10 ** -metadata.quantityDecimals),
     ) * (10 ** -metadata.quantityDecimals);
     if (!(requestedQuantity > 0)) return false;
@@ -676,7 +702,7 @@ class PerpsTrendBot {
     if (!result.complete || !(result.filledQuantity > 0)) {
       this.state.execution.lastBooks[String(candidate.instrumentId)] = bookKey;
       this.event('ENTRY_SKIPPED_DEPTH',
-        `${candidate.symbol}: the full $${STRATEGY.notionalPerUnit} unit did not fit the current book.`);
+        `${candidate.symbol}: the full $${sizing.notionalPerUnit.toFixed(2)} compounding unit did not fit the current book.`);
       return false;
     }
     const notional = result.notional;
@@ -687,7 +713,7 @@ class PerpsTrendBot {
       || latestAccount.freeMargin < margin + fee) {
       this.state.execution.lastBooks[String(candidate.instrumentId)] = bookKey;
       this.event('ENTRY_SKIPPED_MARGIN',
-        `${candidate.symbol}: shared cross-margin equity cannot fund the full $125 unit plus fees.`);
+        `${candidate.symbol}: shared cross-margin equity cannot fund the full $${sizing.marginPerUnit.toFixed(2)} margin unit plus fees.`);
       return false;
     }
 
@@ -704,15 +730,12 @@ class PerpsTrendBot {
     const estimatedStopFee = result.filledQuantity * stopPrice
       * this.takerRate(instrument, this.clock());
     const initialRiskUsd = result.filledQuantity * stopDistance + fee + estimatedStopFee;
-    const riskBudget = Math.min(
-      STRATEGY.maxOpenRiskUsd,
-      Math.max(0, latestAccount.equity * STRATEGY.maxOpenRiskPercent),
-    );
-    if (initialRiskUsd > STRATEGY.maxRiskPerPositionUsd
+    const riskBudget = latestAccount.maxOpenStopRiskUsd;
+    if (initialRiskUsd > latestAccount.maxRiskPerPositionUsd
       || latestAccount.openStopRiskUsd + initialRiskUsd > riskBudget) {
       this.state.execution.lastBooks[String(candidate.instrumentId)] = bookKey;
       this.event('ENTRY_SKIPPED_RISK',
-        `${candidate.symbol}: estimated ATR-stop risk $${initialRiskUsd.toFixed(2)} exceeds the per-position or shared risk budget.`);
+        `${candidate.symbol}: estimated ATR-stop risk $${initialRiskUsd.toFixed(2)} exceeds the scaled per-position or shared risk budget.`);
       return false;
     }
 
@@ -796,7 +819,7 @@ class PerpsTrendBot {
     });
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
     this.event('POSITION_OPENED',
-      `${candidate.direction} ${candidate.symbol} after a closed 5m breakout aligned with the 15m trend; $${notional.toFixed(2)} notional, $${margin.toFixed(2)} margin, $${initialRiskUsd.toFixed(2)} estimated stop risk.`);
+      `${candidate.direction} ${candidate.symbol} after a closed 5m breakout aligned with the 15m trend; $${notional.toFixed(2)} notional at ${latestAccount.sizeMultiplier.toFixed(4)}× size, $${margin.toFixed(2)} shared cross-margin, $${initialRiskUsd.toFixed(2)} estimated stop risk.`);
     return true;
   }
 
@@ -871,7 +894,8 @@ class PerpsTrendBot {
         if (this.state.positions.length >= STRATEGY.maxPositions
           || (candidate.direction === 'LONG' && openLongs >= STRATEGY.maxLongs)
           || (candidate.direction === 'SHORT' && openShorts >= STRATEGY.maxShorts)
-          || !account.equityKnown || account.freeMargin < STRATEGY.marginPerUnit) continue;
+          || !account.equityKnown || !(account.notionalPerUnit > 0)
+          || account.freeMargin < account.marginPerUnit) continue;
         this.state.lastEntrySignalByInstrument[String(candidate.instrumentId)] = candidate.signalAt;
         try {
           await this.entryMarket(candidate);
