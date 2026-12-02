@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-perps-crypto-movers-paper",
+  "name": "polymarket-perps-trend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only crypto movers strategy with ATR-based exits.",
+  "description": "Paper-only 15-minute trend and 5-minute breakout strategy with ATR trailing exits.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

@@ -2,6 +2,10 @@
 
 const DEFAULT_URL = 'https://api.hyperliquid.xyz/info';
 const CANDLE_INTERVAL_MS = 5 * 60 * 1000;
+const CANDLE_INTERVALS = Object.freeze({
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+});
 
 class HyperliquidReferenceApi {
   constructor({ url = DEFAULT_URL, fetchImpl = globalThis.fetch, timeoutMs = 10000 } = {}) {
@@ -35,13 +39,17 @@ class HyperliquidReferenceApi {
     return this.post({ type: 'metaAndAssetCtxs' });
   }
 
-  candles(coin, now = Date.now()) {
+  candles(coin, interval = '5m', now = Date.now(), count = null) {
+    const intervalMs = CANDLE_INTERVALS[interval];
+    if (!intervalMs) throw new Error(`Unsupported Hyperliquid candle interval: ${interval}`);
+    const candleCount = Number.isInteger(count) && count > 0
+      ? count : interval === '15m' ? 55 : 30;
     return this.post({
       type: 'candleSnapshot',
       req: {
         coin: String(coin),
-        interval: '5m',
-        startTime: now - CANDLE_INTERVAL_MS * 22,
+        interval,
+        startTime: now - intervalMs * candleCount,
         endTime: now,
       },
     });
@@ -122,6 +130,7 @@ module.exports = {
   HyperliquidReferenceApi,
   DEFAULT_URL,
   CANDLE_INTERVAL_MS,
+  CANDLE_INTERVALS,
   normalizeReferenceSnapshot,
   calculateAtr,
 };

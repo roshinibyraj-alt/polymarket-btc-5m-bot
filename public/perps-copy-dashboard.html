@@ -3,67 +3,65 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#090b10">
-<title>Crypto Movers · Paper Bot</title>
+<meta name="theme-color" content="#050607">
+<title>Trend Desk · Paper Perps</title>
 <style>
-:root{color-scheme:dark;--bg:#090b10;--panel:#11151d;--panel2:#171d27;--line:#252d3a;--text:#f3f5f8;--muted:#9aa5b5;--green:#54d6a0;--red:#ff7282;--amber:#ffc66e;--blue:#8eb7ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(14px,env(safe-area-inset-top)) 14px max(28px,env(safe-area-inset-bottom))}
-main{max-width:1240px;margin:0 auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 2px 18px;border-bottom:1px solid var(--line)}
-h1,h2,p{margin:0}h1{font-size:clamp(22px,5vw,30px);letter-spacing:-.5px}.sub{color:var(--muted);font-size:12px;margin-top:4px}
-.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #287d5c;background:#10261f;color:var(--green);font:700 10px var(--mono);letter-spacing:.7px;padding:7px 9px;border-radius:999px;white-space:nowrap}
-.dot{width:7px;height:7px;background:currentColor;border-radius:50%}.badge.wait{color:var(--amber);border-color:#73572d;background:#2a2113}.badge.bad{color:var(--red);border-color:#713641;background:#2a1519}
-.status{margin-top:12px;padding:11px 13px;background:var(--panel);border:1px solid var(--line);border-radius:11px;color:var(--muted);font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:14px}
-.metric-label,.eyebrow{color:var(--muted);font:700 10px var(--mono);letter-spacing:.8px;text-transform:uppercase}.metric{font:700 clamp(21px,6vw,30px)/1.15 var(--mono);margin-top:7px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.submetric{color:var(--muted);font-size:11px;margin-top:5px}
-.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
-.section{margin-top:14px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 8px}.section-head h2{font-size:16px;letter-spacing:-.2px}.small{font-size:11px;color:var(--muted)}
-.boards{display:grid;grid-template-columns:1fr;gap:12px}.board-title{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.board-title h2{font-size:15px}.board-title .hint{font-size:10px;color:var(--muted);font-family:var(--mono)}
-.rank-list{display:grid;gap:6px}.rank{display:grid;grid-template-columns:27px minmax(65px,1fr) auto;align-items:center;gap:8px;padding:8px 9px;background:var(--panel2);border-radius:8px;min-width:0}
-.rank-no{font:11px var(--mono);color:var(--muted)}.symbol{font:700 12px var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rank-meta{font-size:10px;color:var(--muted);margin-top:2px}.change{font:700 12px var(--mono);text-align:right;white-space:nowrap}.tag{display:inline-block;font:700 9px var(--mono);letter-spacing:.3px;padding:3px 5px;border-radius:5px;background:#252d3a;color:var(--muted);margin-left:5px}.tag.open{background:#1a2b45;color:var(--blue)}
-.positions{display:grid;grid-template-columns:1fr;gap:10px}.position{border-left:3px solid var(--green)}.position.SHORT{border-left-color:var(--red)}.pos-top{display:flex;justify-content:space-between;gap:8px}.pos-name{font:700 15px var(--mono)}.side{font:700 10px var(--mono);letter-spacing:.6px}.levels{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.level{background:var(--panel2);padding:8px;border-radius:8px}.level span{display:block;color:var(--muted);font:9px var(--mono);text-transform:uppercase;letter-spacing:.5px}.level b{display:block;font:600 12px var(--mono);margin-top:4px;overflow-wrap:anywhere}
-.table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:11px;min-width:570px}.table th,.table td{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:700 9px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.5px}.table td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
-.empty{padding:20px;text-align:center;border:1px dashed var(--line);border-radius:9px;color:var(--muted);font-size:12px}
-details{margin-top:10px}summary{cursor:pointer;color:var(--muted);font:700 10px var(--mono);text-transform:uppercase;letter-spacing:.6px;padding:6px 0}
-.rule-grid{display:grid;grid-template-columns:1fr;gap:8px;margin-top:9px}.rule{background:var(--panel2);padding:10px;border-radius:8px;font-size:11px;color:var(--muted)}.rule b{display:block;color:var(--text);font:700 10px var(--mono);margin-bottom:4px}
-footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0 4px}
-@media(min-width:720px){body{padding-left:22px;padding-right:22px}.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}.boards{grid-template-columns:1fr 1fr}.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rule-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+:root{color-scheme:dark;--bg:#050607;--panel:#101214;--panel2:#171a1d;--line:#282d31;--text:#f4f6f7;--muted:#9ba5aa;--green:#55d69c;--red:#ff7280;--amber:#ffd166;--blue:#80bfff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(26px,env(safe-area-inset-bottom))}
+main{max-width:1180px;margin:0 auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 16px;border-bottom:1px solid var(--line)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,5vw,30px);letter-spacing:-.6px}.sub{font-size:12px;color:var(--muted);margin-top:4px}
+.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #287d5c;background:#10221b;color:var(--green);font:800 10px var(--mono);letter-spacing:.06em;padding:7px 9px;border-radius:999px;white-space:nowrap}.dot{width:7px;height:7px;background:currentColor;border-radius:50%}.badge.wait{color:var(--amber);border-color:#705b2e;background:#282113}.badge.bad{color:var(--red);border-color:#713641;background:#2b1519}
+.status{margin-top:12px;padding:11px 13px;background:#0d1012;border:1px solid var(--line);border-radius:11px;color:var(--muted);font-size:12px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:11px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}
+.label,.eyebrow{color:var(--muted);font:800 9px var(--mono);letter-spacing:.08em;text-transform:uppercase}.metric{font:750 clamp(20px,5.8vw,29px)/1.15 var(--mono);margin-top:7px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.meta{color:var(--muted);font-size:10px;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:13px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 8px}.section-head h2{font-size:15px;letter-spacing:-.2px}.small{font-size:10px;color:var(--muted)}
+.two{display:grid;grid-template-columns:1fr;gap:10px}.frame{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:13px}.chip{font:800 9px var(--mono);padding:4px 7px;border-radius:999px;background:#1c242a;color:var(--muted);white-space:nowrap}.chip.UP,.chip.LONG{background:#113025;color:var(--green)}.chip.DOWN,.chip.SHORT{background:#30191c;color:var(--red)}.chip.WAIT{background:#302814;color:var(--amber)}
+.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.stat{background:var(--panel2);border-radius:8px;padding:8px;min-width:0}.stat span{display:block;color:var(--muted);font:8px var(--mono);letter-spacing:.05em;text-transform:uppercase}.stat b{display:block;font:650 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.signal-list,.positions{display:grid;grid-template-columns:1fr;gap:8px}.signal,.position{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:11px;min-width:0}.signal{border-left:3px solid var(--blue)}.signal.LONG,.position.LONG{border-left:3px solid var(--green)}.signal.SHORT,.position.SHORT{border-left:3px solid var(--red)}.signal-top,.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:750 13px var(--mono)}.reason{color:var(--muted);font-size:10px;margin-top:4px}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.detail div{background:var(--panel2);padding:7px;border-radius:7px;min-width:0}.detail span{display:block;color:var(--muted);font:8px var(--mono);text-transform:uppercase;letter-spacing:.04em}.detail b{display:block;font:650 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.empty{padding:16px;text-align:center;border:1px dashed var(--line);border-radius:9px;color:var(--muted);font-size:11px}
+.table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:10px;min-width:620px}.table th,.table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:800 8px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.table td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
+.rules{display:grid;grid-template-columns:1fr;gap:7px;margin-top:9px}.rule{background:var(--panel2);padding:9px;border-radius:8px;font-size:10px;color:var(--muted)}.rule b{display:block;color:var(--text);font:800 9px var(--mono);margin-bottom:4px}
+details{margin-top:10px}summary{cursor:pointer;color:var(--muted);font:800 9px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:5px 0}.event{background:var(--panel2);padding:8px;border-radius:7px;margin-top:6px}.event b{font:800 8px var(--mono);color:var(--blue)}.event span{display:block;font-size:10px;color:var(--muted);margin-top:3px}
+footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 4px}
+@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:11px}.two{grid-template-columns:1fr 1fr}.signal-list,.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div>
-      <h1>Crypto movers</h1>
-      <p class="sub">Fade 24-hour extremes · fixed ATR exits · shared cross-margin paper account</p>
-    </div>
-    <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">Connecting</span></span>
+    <div><h1>Trend Desk</h1><p class="sub">15m direction · 5m breakout · ATR-managed exits</p></div>
+    <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
-  <div id="status" class="status">Loading live paper state…</div>
+  <div id="status" class="status">Loading paper account…</div>
 
-  <section class="grid" aria-label="Account summary">
-    <article class="card"><div class="metric-label">Estimated net equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="submetric">Starting balance $5,000 · exit fees estimated</div></article>
-    <article class="card"><div class="metric-label">Free margin</div><div id="free" class="metric">—</div><div id="marginMeta" class="submetric">Shared 5× cross margin</div></article>
-    <article class="card"><div class="metric-label">Realized gross P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="submetric">Fees and funding shown separately</div></article>
-    <article class="card"><div class="metric-label">Open positions</div><div id="openCount" class="metric">—</div><div id="capacity" class="submetric">10 longs · 10 shorts maximum</div></article>
+  <section class="grid" aria-label="Paper account">
+    <article class="card"><div class="label">Estimated net equity</div><div id="equity" class="metric">—</div><div id="equityMeta" class="meta">Starting at $5,000</div></article>
+    <article class="card"><div class="label">Free margin</div><div id="free" class="metric">—</div><div id="marginMeta" class="meta">Shared 5× cross margin</div></article>
+    <article class="card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="feesMeta" class="meta">Fees and funding included below</div></article>
+    <article class="card"><div class="label">Open positions</div><div id="openCount" class="metric">—</div><div id="capacity" class="meta">Max 10 long · 10 short</div></article>
   </section>
 
   <section class="section">
-    <div class="section-head"><h2>Current 24-hour rankings</h2><span id="rankMeta" class="small">Waiting for first scan</span></div>
-    <div class="boards">
-      <article class="card">
-        <div class="board-title"><h2 class="negative">Top gainers → SHORT</h2><span class="hint">10 candidates</span></div>
-        <div id="gainers" class="rank-list"><div class="empty">Waiting for reference prices</div></div>
+    <div class="section-head"><h2>Signal engine</h2><span id="signalMeta" class="small">Waiting for closed candles</span></div>
+    <div class="two">
+      <article class="frame">
+        <div class="frame-top"><h3>15-minute trend filter</h3><span class="chip">EMA20 / EMA50</span></div>
+        <div class="reason">Longs only when EMA20 is above EMA50 and rising. Shorts only when it is below EMA50 and falling.</div>
+        <div class="stats"><div class="stat"><span>Symbols ready</span><b id="readyCount">—</b></div><div class="stat"><span>Reference source</span><b>Hyperliquid</b></div></div>
       </article>
-      <article class="card">
-        <div class="board-title"><h2 class="positive">Bottom 10 by 24h change → LONG</h2><span class="hint">weakest relative performers</span></div>
-        <div id="losers" class="rank-list"><div class="empty">Waiting for reference prices</div></div>
+      <article class="frame">
+        <div class="frame-top"><h3>5-minute entry &amp; exit</h3><span class="chip">5-bar break · ATR14</span></div>
+        <div class="reason">Enter after a closed 5m candle breaks the previous 5-bar high/low, only in the 15m trend direction.</div>
+        <div class="stats"><div class="stat"><span>Eligible long entries</span><b id="longSignals">—</b></div><div class="stat"><span>Eligible short entries</span><b id="shortSignals">—</b></div></div>
       </article>
     </div>
+    <div id="signals" class="signal-list" style="margin-top:9px"><div class="empty">Waiting for enough closed 5m and 15m candles.</div></div>
+    <details><summary>Watchlist · why symbols are waiting</summary><div id="waitingSignals" class="signal-list" style="margin-top:8px"></div></details>
   </section>
 
   <section class="section">
-    <div class="section-head"><h2>Open positions</h2><span class="small">Each closes at +$50 or -$25 estimated net P&amp;L</span></div>
-    <div id="positions" class="positions"><div class="empty">No open positions yet</div></div>
+    <div class="section-head"><h2>Open positions</h2><span id="riskMeta" class="small">Shared stop-risk budget</span></div>
+    <div id="positions" class="positions"><div class="empty">No trend entries yet. The bot waits for aligned closed-candle signals.</div></div>
   </section>
 
   <section class="section card">
@@ -72,9 +70,9 @@ footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0
   </section>
 
   <section class="section card">
-    <h2 style="font-size:15px">How this bot trades</h2>
-    <div id="rules" class="rule-grid"></div>
-    <details><summary>Reset and event details</summary><div id="resetInfo" class="rule"></div><div id="events" style="margin-top:8px"></div></details>
+    <h2 style="font-size:14px">Rules in plain English</h2>
+    <div id="rules" class="rules"></div>
+    <details><summary>Reset archive and event log</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>
   </section>
   <footer id="updated">Waiting for server</footer>
 </main>
@@ -85,55 +83,81 @@ footer{color:var(--muted);font:10px var(--mono);text-align:center;padding:18px 0
   var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
   var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
   var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':'')+money(n)};
-  var price=function(v){if(!num(v))return'—';return'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:Number(v)<10?5:2})};
+  var price=function(v){if(!num(v))return'—';return'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:Number(v)<10?6:3})};
   var pct=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':'')+n.toFixed(2)+'%'};
   var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:6}):'—'};
   var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
   var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch(e){return'—'}};
   var set=function(id,html){if($(id))$(id).innerHTML=html};
-  function renderRankings(id,rows,positions){
-    rows=Array.isArray(rows)?rows:[];
-    if(!rows.length){set(id,'<div class="empty">No eligible markets in this ranking</div>');return}
-    var active={};(positions||[]).forEach(function(p){active[String(p.instrumentId)]=p});
-    set(id,rows.map(function(r){var p=active[String(r.instrumentId)];return'<div class="rank"><span class="rank-no">#'+esc(r.rank)+'</span><div><div class="symbol">'+esc(r.symbol)+'</div><div class="rank-meta">Polymarket '+price(r.polymarketMark)+(p?'<span class="tag open">POSITION OPEN</span>':'')+'</div></div><div class="change '+cls(r.changePercent)+'">'+pct(r.changePercent)+'</div></div>'}).join(''));
-  }
-  function renderPositions(rows){
-    rows=Array.isArray(rows)?rows:[];
-    if(!rows.length){set('positions','<div class="empty">No open positions yet. New entries are checked on each ranking scan.</div>');return}
-    set('positions',rows.map(function(p){
-      var dir=p.direction==='SHORT'?'SHORT':'LONG';var markPnl=p.unrealizedPnl;
-      return'<article class="card position '+dir+'"><div class="pos-top"><div><div class="pos-name">'+esc(p.symbol)+'</div><div class="small">'+esc(dir)+' · '+esc(p.rankingSide)+' rank #'+esc(p.entryRank)+' · '+pct(p.referenceChangePercent)+' at entry</div></div><div class="side '+(dir==='LONG'?'positive':'negative')+'">'+esc(dir)+'</div></div>'+
-      '<div class="levels"><div class="level"><span>Entry VWAP</span><b>'+price(p.entryPrice)+'</b></div><div class="level"><span>Current mark · gross P&amp;L</span><b>'+price(p.mark)+' · <i class="'+cls(markPnl)+'">'+signed(markPnl)+'</i></b></div><div class="level"><span>Net P&amp;L if closed now</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.netPnlIfClosedNow)+'</b></div><div class="level"><span>Take-profit threshold</span><b>+ '+money(p.takeProfitNetUsd)+' net</b></div><div class="level"><span>Stop-loss threshold</span><b>− '+money(p.stopLossNetUsd)+' net</b></div><div class="level"><span>Qty · notional</span><b>'+qty(p.quantity)+' · '+money(p.notional)+'</b></div><div class="level"><span>Margin · 5×</span><b>'+money(p.initialMargin)+'</b></div></div>'+
-      '<div class="submetric">'+(p.exitTriggered?'<span class="negative">'+esc(p.exitTriggered.replace('_',' '))+' active</span> · ':'')+'Opened '+esc(time(p.entryAt))+' · '+esc(p.lastDecision||'Held to fixed stop/target')+'</div></article>';
+
+  function renderSignals(t){
+    var rows=[].concat(t.longSignals||[],t.shortSignals||[]).slice(0,20);
+    if(!rows.length){set('signals','<div class="empty">No qualifying breakout right now. The bot waits instead of fading daily gainers or losers.</div>');return}
+    set('signals',rows.map(function(s){
+      var f=s.fiveMinute||{},q=s.fifteenMinute||{};
+      return'<article class="signal '+esc(s.direction)+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(s.direction)+'</div><div class="reason">'+esc(s.reason)+'</div></div><span class="chip '+esc(s.direction)+'">READY</span></div>'+
+      '<div class="detail"><div><span>15m EMA20 / EMA50</span><b>'+price(q.ema20)+' / '+price(q.ema50)+'</b></div><div><span>5m close / breakout</span><b>'+price(f.close)+' / '+price(s.direction==='LONG'?f.breakoutHigh:f.breakoutLow)+'</b></div><div><span>5m ATR14</span><b>'+price(f.atr)+' · '+pct(f.atrPercent*100)+'</b></div><div><span>Hyperliquid ref</span><b>'+price(s.referenceMark)+'</b></div><div><span>Polymarket mark</span><b>'+price(s.polymarketMark)+'</b></div><div><span>Signal candle closed</span><b>'+esc(time(s.signalAt))+'</b></div></div></article>';
     }).join(''));
   }
-  function renderTrades(rows){
-    rows=Array.isArray(rows)?rows.slice(0,25):[];
-    if(!rows.length){set('trades','<div class="empty">No fills recorded</div>');return}
-    set('trades','<table class="table"><thead><tr><th>Time</th><th>Market</th><th>Action</th><th>Side / reason</th><th class="num">Price</th><th class="num">Net / fee</th></tr></thead><tbody>'+
-      rows.map(function(t){var value=t.netPnl!=null?t.netPnl:(t.fee!=null?-Number(t.fee):null);return'<tr><td>'+esc(time(t.timestamp))+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.action)+'</td><td>'+esc(t.direction||t.exitReason||'—')+'</td><td class="num">'+price(t.price||t.exitPrice)+'</td><td class="num '+cls(value)+'">'+(t.action==='CLOSED'?signed(t.netPnl):money(t.fee))+'</td></tr>'}).join('')+'</tbody></table>');
+
+  function renderWaiting(rows){
+    rows=Array.isArray(rows)?rows.slice(0,16):[];
+    if(!rows.length){set('waitingSignals','<div class="empty">No waiting symbols.</div>');return}
+    set('waitingSignals',rows.map(function(s){
+      var q=s.fifteenMinute||{},status=s.status||'WAIT';
+      var side=s.direction||s.trend||'WAIT';
+      return'<article class="signal"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(side)+'</div><div class="reason">'+esc(s.reason||'Waiting for closed-candle data.')+'</div></div><span class="chip WAIT">'+esc(status.replaceAll('_',' '))+'</span></div>'+
+      '<div class="detail"><div><span>15m EMA20 / EMA50</span><b>'+price(q.ema20)+' / '+price(q.ema50)+'</b></div><div><span>Reference / Polymarket</span><b>'+price(s.referenceMark)+' / '+price(s.polymarketMark)+'</b></div></div></article>';
+    }).join(''));
   }
+
+  function renderPositions(rows){
+    rows=Array.isArray(rows)?rows:[];
+    if(!rows.length){set('positions','<div class="empty">No open positions. The engine waits for a fresh, aligned 15m trend and 5m breakout.</div>');return}
+    set('positions',rows.map(function(p){
+      var dir=p.direction==='SHORT'?'SHORT':'LONG';
+      return'<article class="position '+dir+'"><div class="pos-top"><div><div class="symbol">'+esc(p.symbol)+'</div><div class="reason">'+esc(dir)+' · opened '+esc(time(p.entryAt))+'</div></div><span class="chip '+dir+'">'+esc(dir)+'</span></div>'+
+      '<div class="detail"><div><span>Entry / mark</span><b>'+price(p.entryPrice)+' / '+price(p.mark)+'</b></div><div><span>Net if closed now</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.netPnlIfClosedNow)+'</b></div><div><span>Stop price</span><b>'+price(p.stopPrice)+(p.breakevenActivated?' · protected':'')+'</b></div><div><span>Initial risk / current risk</span><b>'+money(p.initialRiskUsd)+' / '+money(p.stopRiskUsd)+'</b></div><div><span>5m ATR · quantity</span><b>'+price(p.atr5m)+' · '+qty(p.quantity)+'</b></div><div><span>Notional · 5× margin</span><b>'+money(p.notional)+' · '+money(p.initialMargin)+'</b></div><div><span>15m EMA20 / EMA50</span><b>'+price(p.ema20_15m)+' / '+price(p.ema50_15m)+'</b></div><div><span>Fees · funding</span><b>'+money(p.entryFee+Number(p.exitFees||0))+' · '+signed(p.fundingPnl)+'</b></div></div>'+
+      '<div class="reason">'+(p.exitTriggered?'<span class="negative">'+esc(p.exitTriggered.replaceAll('_',' '))+' active · </span>':'')+esc(p.lastDecision||'Stop and trailing rules active.')+'</div></article>';
+    }).join(''));
+  }
+
+  function renderTrades(rows){
+    rows=Array.isArray(rows)?rows.slice(0,30):[];
+    if(!rows.length){set('trades','<div class="empty">No fills recorded</div>');return}
+    set('trades','<table class="table"><thead><tr><th>Time</th><th>Market</th><th>Action</th><th>Side / exit</th><th>Price</th><th>Qty</th><th>Net / fee</th></tr></thead><tbody>'+
+      rows.map(function(t){var value=t.action==='CLOSED'?t.netPnl:(t.netPnl!=null?t.netPnl:(t.fee!=null?-Number(t.fee):null));return'<tr><td>'+esc(time(t.timestamp))+'</td><td>'+esc(t.symbol)+'</td><td>'+esc(t.action)+'</td><td>'+esc(t.direction||t.exitReason||'—')+'</td><td class="num">'+price(t.price||t.exitPrice)+'</td><td class="num">'+qty(t.quantity)+'</td><td class="num '+cls(value)+'">'+signed(value)+'</td></tr>'}).join('')+'</tbody></table>');
+  }
+
   function render(s){
-    var a=s.account||{},st=s.strategy||{},positions=s.positions||[],rank=s.rankings||{};
-    var status=s.status||'unknown';var badge=$('badge');badge.className='badge '+(status==='running'?'':status.indexOf('warning')>=0?'wait':'bad');
-    $('badgeText').textContent=s.mode==='PAPER ONLY'?'PAPER ONLY · '+status.toUpperCase():status.toUpperCase();
-    $('status').textContent=(s.statusMessage||'No status message')+' · Paper only; no live orders.';
+    var a=s.account||{},st=s.strategy||{},t=s.trend||{},positions=s.positions||[];
+    var status=s.status||'unknown',badge=$('badge');
+    badge.className='badge '+(status==='running'?'':status.indexOf('warning')>=0?'wait':'bad');
+    $('badgeText').textContent=(s.mode==='PAPER ONLY'?'PAPER ONLY · ':'')+status.toUpperCase();
+    $('status').textContent=(s.statusMessage||'No status message')+' · Paper simulation only; no live orders.';
     $('equity').textContent=money(a.equity);$('equity').className='metric '+cls(Number(a.equity)-Number(a.startingCapital));
-    $('equityMeta').textContent='Start '+money(a.startingCapital)+' · floating '+signed(a.floatingPnl)+' · estimated exit fees '+money(a.estimatedExitFees);
+    $('equityMeta').textContent='Start '+money(a.startingCapital)+' · floating '+signed(a.floatingPnl)+' · est. exit fees '+money(a.estimatedExitFees);
     $('free').textContent=money(a.freeMargin);$('free').className='metric '+cls(a.freeMargin);
     $('marginMeta').textContent='Used '+money(a.initialMargin)+' · utilization '+(num(a.marginUtilization)?(Number(a.marginUtilization)*100).toFixed(1)+'%':'—');
     $('realized').textContent=signed(a.realizedPnl);$('realized').className='metric '+cls(a.realizedPnl);
     $('feesMeta').textContent='Fees '+money(a.fees)+' · funding '+signed(a.fundingPnl);
-    $('openCount').textContent=String(positions.length)+' / '+esc(st.maxPositions||20);$('capacity').textContent=String(a.openLongCount||0)+' / '+esc(st.maxLongs||10)+' longs · '+String(a.openShortCount||0)+' / '+esc(st.maxShorts||10)+' shorts · '+String(a.availableUnits==null?'—':a.availableUnits)+' new slots available';
-    $('rankMeta').textContent=(rank.eligibleCount||0)+' eligible · scan every '+Math.round((st.scanIntervalMs||5000)/1000)+'s · '+esc(time(rank.asOf));
-    renderRankings('gainers',rank.gainers,positions);renderRankings('losers',rank.losers,positions);renderPositions(positions);renderTrades(s.trades);
+    $('openCount').textContent=String(positions.length)+' / '+esc(st.maxPositions||20);
+    $('capacity').textContent=String(a.openLongCount||0)+' / '+esc(st.maxLongs||10)+' long · '+String(a.openShortCount||0)+' / '+esc(st.maxShorts||10)+' short · '+String(a.availableUnits==null?'—':a.availableUnits)+' slots free';
+    $('signalMeta').textContent=(t.eligibleCount||0)+' eligible · '+(t.readyCount||0)+' ready · scan '+Math.round((st.scanIntervalMs||5000)/1000)+'s';
+    $('readyCount').textContent=(t.readyCount||0)+' / '+(t.eligibleCount||0);
+    $('longSignals').textContent=String(t.longSignalCount||0);
+    $('shortSignals').textContent=String(t.shortSignalCount||0);
+    $('riskMeta').textContent='Open stop risk '+money(a.openStopRiskUsd)+' / '+money(a.maxOpenStopRiskUsd)+' · '+money(a.availableStopRiskUsd)+' remaining';
+    renderSignals(t);renderWaiting(t.waiting);renderPositions(positions);renderTrades(s.trades);
     $('tradeMeta').textContent=(s.trades||[]).length+' recent fills / outcomes';
-    set('rules','<div class="rule"><b>ENTRY</b>Short top 10 gainers; long bottom 10 by 24h change. The bottom group can be positive on an all-up day.</div><div class="rule"><b>SIZE</b>$125 initial margin each · about $625 notional at 5× · maximum 10 longs and 10 shorts.</div><div class="rule"><b>EXIT</b>Each position closes at estimated net P&amp;L +$50 or −$25, including paid fees, estimated close fee and funding. Book-sweep slippage can change the final result.</div><div class="rule"><b>REFERENCE</b>Hyperliquid 24h changes determine rankings. Eligible matching Polymarket crypto perps are traded.</div><div class="rule"><b>EXECUTION</b>Paper fills sweep fresh Polymarket books; current marks also come from Polymarket.</div><div class="rule"><b>REALISM</b>Crypto taker fee is an estimate when no crypto row is published; funding is estimated. No live orders.</div>');
-    var reset=s.historyReset||{};set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(reset.requestId||'—')+' · '+(reset.archived?'Previous ledger archived':'No prior ledger archive recorded')+' · archived trade rows '+esc(reset.previousTradeCount==null?'—':reset.previousTradeCount)+' · prior open positions '+esc(reset.previousOpenPositionCount==null?'—':reset.previousOpenPositionCount)+' · '+esc(reset.archiveName||'no archive file')+'</div>');
-    var events=Array.isArray(s.events)?s.events.slice(0,20):[];
-    set('events',events.length?events.map(function(e){return'<div class="rank"><span class="rank-no">'+esc(time(e.timestamp))+'</span><div><div class="symbol">'+esc(e.type)+'</div><div class="rank-meta">'+esc(e.message)+'</div></div></div>'}).join(''):'<div class="empty">No recent events</div>');
+    set('rules','<div class="rule"><b>15M DIRECTION</b>EMA20 above EMA50 and rising for longs; below and falling for shorts. Closed candles only.</div><div class="rule"><b>5M ENTRY</b>One position per market after a closed candle breaks the prior 5-bar high/low. Skip if price retraces or is more than 0.5 ATR extended.</div><div class="rule"><b>INITIAL STOP</b>1.5 × 5m ATR, capped at $25 estimated net risk per position.</div><div class="rule"><b>PROTECT WINNERS</b>At +1R net, move the stop to fee-adjusted breakeven and trail by 1 ATR. Exit on a closed 5m close through EMA20. No fixed take-profit.</div><div class="rule"><b>SIZE &amp; PORTFOLIO</b>$125 initial margin · about $625 notional at 5× · 10 longs and 10 shorts maximum · $250 shared stop-risk ceiling.</div><div class="rule"><b>PRICE SOURCES</b>Hyperliquid supplies trend candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees and funding.</div>');
+    var r=s.historyReset||{};
+    set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(r.requestId||'—')+' · '+(r.archived?'previous ledger archived':'no prior ledger archived')+' · previous trades '+esc(r.previousTradeCount==null?'—':r.previousTradeCount)+' · previous open positions '+esc(r.previousOpenPositionCount==null?'—':r.previousOpenPositionCount)+' · prior cash '+money(r.previousCash)+' · '+esc(r.archiveName||'no archive file')+'</div>');
+    var events=Array.isArray(s.events)?s.events.slice(0,16):[];
+    set('events',events.length?events.map(function(e){return'<div class="event"><b>'+esc(time(e.timestamp))+' · '+esc(e.type)+'</b><span>'+esc(e.message)+'</span></div>'}).join(''):'<div class="empty">No recent events</div>');
     $('updated').textContent='Updated '+new Date(s.now||Date.now()).toLocaleString()+' · '+esc((s.persistence||{}).lastSavedAt?'saved '+time(s.persistence.lastSavedAt):'save status unavailable');
   }
+
   async function load(){
     try{var r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('State endpoint returned HTTP '+r.status);render(await r.json())}
     catch(e){$('badge').className='badge bad';$('badgeText').textContent='OFFLINE';$('status').textContent='Cannot refresh paper state: '+e.message}
