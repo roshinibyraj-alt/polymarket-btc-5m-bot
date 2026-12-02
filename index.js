@@ -5,16 +5,17 @@ const path = require('node:path');
 const { PerpsPublicApi } = require('./perps-public-api');
 const { PerpsPaperStore } = require('./perps-paper-store');
 const { HyperliquidReferenceApi } = require('./hyperliquid-reference-api');
-const { PerpsMoverBot, HISTORY_RESET_REQUEST_ID } = require('./movers-bot');
+const { PerpsTrendBot, STRATEGY, HISTORY_RESET_REQUEST_ID } = require('./trend-bot');
 const startServer = require('./server');
 
-async function archivePreviousLedger(legacyPath) {
+async function archivePreviousLedger(previousPath) {
   try {
-    const contents = await fs.promises.readFile(legacyPath, 'utf8');
+    const contents = await fs.promises.readFile(previousPath, 'utf8');
     const saved = JSON.parse(contents);
-    const archivePath = `${legacyPath}.archive-${HISTORY_RESET_REQUEST_ID}`;
+    const oldState = saved?.state || saved;
+    const archivePath = `${previousPath}.archive-${HISTORY_RESET_REQUEST_ID}`;
     try {
-      await fs.promises.copyFile(legacyPath, archivePath, fs.constants.COPYFILE_EXCL);
+      await fs.promises.copyFile(previousPath, archivePath, fs.constants.COPYFILE_EXCL);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
@@ -22,9 +23,11 @@ async function archivePreviousLedger(legacyPath) {
       requestId: HISTORY_RESET_REQUEST_ID,
       archived: true,
       archiveName: path.basename(archivePath),
-      previousTradeCount: Array.isArray(saved?.state?.trades) ? saved.state.trades.length : 0,
-      previousTradeCounter: Number(saved?.state?.tradeCounter) || 0,
-      previousOpenPositionCount: Array.isArray(saved?.state?.positions) ? saved.state.positions.length : 0,
+      previousStrategyId: oldState?.strategyId || null,
+      previousTradeCount: Array.isArray(oldState?.trades) ? oldState.trades.length : 0,
+      previousTradeCounter: Number(oldState?.tradeCounter) || 0,
+      previousOpenPositionCount: Array.isArray(oldState?.positions) ? oldState.positions.length : 0,
+      previousCash: Number(oldState?.account?.cash) || 0,
       at: Date.now(),
     };
   } catch (error) {
@@ -36,6 +39,7 @@ async function archivePreviousLedger(legacyPath) {
         previousTradeCount: 0,
         previousTradeCounter: 0,
         previousOpenPositionCount: 0,
+        previousCash: null,
         at: Date.now(),
         note: 'No legacy ledger was present at reset time.',
       };
@@ -48,6 +52,7 @@ async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
   api = null,
+  referenceApi = null,
   store = null,
   bot = null,
   listen = true,
@@ -61,19 +66,25 @@ async function startApplication({
   const stateDir = railwayRuntime
     ? '/data'
     : (configuredPath ? path.dirname(configuredPath) : (env.BOT_STATE_DIR || path.join(__dirname, '.data')));
-  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v2.json'));
-  const legacyPath = path.join(stateDir, 'top-movers-paper-v1.json');
+  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v3.json'));
+  const priorLedgerPaths = [
+    path.join(stateDir, 'top-movers-paper-v2.json'),
+    path.join(stateDir, 'top-movers-paper-v1.json'),
+  ];
   let resetMetadata = null;
   if (!store && !fs.existsSync(resolvedStore.filePath)) {
-    resetMetadata = await archivePreviousLedger(legacyPath);
+    const priorPath = priorLedgerPaths.find((filePath) => fs.existsSync(filePath));
+    resetMetadata = await archivePreviousLedger(
+      priorPath || priorLedgerPaths[0],
+    );
   }
   if (railwayRuntime && !fs.existsSync(path.dirname(resolvedStore.filePath))) {
     throw new Error(`Perps paper-history storage is unavailable at ${path.dirname(resolvedStore.filePath)}.`);
   }
 
-  const resolvedBot = bot || new PerpsMoverBot({
+  const resolvedBot = bot || new PerpsTrendBot({
     api: api || new PerpsPublicApi(),
-    referenceApi: new HyperliquidReferenceApi(),
+    referenceApi: referenceApi || new HyperliquidReferenceApi(),
     store: resolvedStore,
     historyReset: resetMetadata,
   });
@@ -81,7 +92,7 @@ async function startApplication({
   resolvedBot.start();
   const server = startServer(resolvedBot, port, { listen });
 
-  console.log('MODE: PAPER ONLY — top-crypto-movers strategy; no signing or real order placement.');
+  console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
   console.log(`[paper-state] using separate ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
