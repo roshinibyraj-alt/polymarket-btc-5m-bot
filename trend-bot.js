@@ -2,11 +2,11 @@
 
 const { normalizeReferenceSnapshot } = require('./hyperliquid-reference-api');
 const { normalizeBook, sweepDepth, feeRate } = require('./movers-bot');
-const { calculateTrendSignal, TIMEFRAMES } = require('./trend-signals');
+const { calculateTrendSignal, TIMEFRAMES, SWING_CONFIRM_BARS } = require('./swing-signals');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-15m-trend-5m-breakout-atr-compound-v2',
-  name: '15m Trend · 5m Breakout · Compounding',
+  id: 'polymarket-15m-structure-5m-swing-rejection-compound-v3',
+  name: '15m Swing Structure · 5m Rejection · Compounding',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   leverage: 5,
@@ -19,25 +19,20 @@ const STRATEGY = Object.freeze({
   scanIntervalMs: 5000,
   trendTimeframe: '15m',
   entryTimeframe: '5m',
-  fastEma: 20,
-  slowEma: 50,
-  breakoutLookbackBars: 5,
   atrPeriod: 14,
-  initialStopAtr: 1.5,
-  trailStopAtr: 1,
-  breakevenAtR: 1,
-  maxChaseAtr: 0.5,
+  swingConfirmBars: SWING_CONFIRM_BARS,
+  stopBufferAtr: 0.1,
   maxRiskPerPositionUsd: 25,
   maxOpenRiskUsd: 250,
   rankingSource: 'Hyperliquid public perpetual-market candles and reference prices',
   executionSource: 'Polymarket Perps public mark prices and order books',
-  entryRules: '15m EMA20/EMA50 and EMA20 slope define trend. Enter in that direction only after a closed 5m candle breaks the prior 5-bar high/low; skip if the reference price retraces or is more than 0.5 ATR past the breakout.',
+  entryRules: 'Confirmed 15m swing structure defines the initial trend bias: higher highs and higher lows for longs, lower highs and lower lows for shorts. Use confirmed 5m swing highs/lows as range edges; enter only after a completed 5m candle wicks through an edge and closes back inside.',
   positionRules: 'One open position per instrument. Base unit is $125 initial margin / about $625 notional at 5× when closed net equity is $5,000; unit size scales directly with closed net equity without a cap or floor. Maximum 10 longs and 10 shorts.',
-  exitRules: 'Initial stop at 1.5× 5m ATR; at +1R net, move to fee-adjusted breakeven and trail by 1× ATR. Exit on a closed 5m candle through EMA20. No fixed take-profit; let the trailing stop protect trend gains.',
+  exitRules: 'Stop 0.1× 5m ATR beyond the rejection wick. Lock the opposite confirmed 5m swing as the target at entry. Close when that target is touched, then wait for the opposite rejection before reversing. After a stop, wait for a fresh rejection while the original 15m bias remains valid.',
   riskRules: 'Base estimated initial stop risk is $25 per position and $250 across all open positions at $5,000 closed net equity; both limits scale proportionally without a cap or floor. Shared cross-margin paper account.',
 });
 
-const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-trend-5m-breakout-compound-reset-20261202-v1';
+const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-structure-5m-swing-rejection-reset-20261203-v1';
 const MAX_MARK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
 const MAX_REFERENCE_AGE_MS = 15_000;
@@ -55,7 +50,7 @@ function initialState(now = Date.now(), historyReset = null) {
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Loading closed 15m and 5m candle history.',
+    statusMessage: 'Loading 15m swing structure and confirmed 5m swing levels.',
     account: {
       startingCapital: STRATEGY.startingCapital,
       cash: STRATEGY.startingCapital,
@@ -98,6 +93,7 @@ function initialState(now = Date.now(), historyReset = null) {
       fundingNote: 'Funding is estimated at published settlement times using the last available rate and mark.',
     },
     lastEntrySignalByInstrument: {},
+    entryIntentByInstrument: {},
     historyReset: historyReset || {
       requestId: HISTORY_RESET_REQUEST_ID,
       archived: false,
@@ -442,9 +438,10 @@ class PerpsTrendBot {
       && this.referenceAsOf <= now + 2000 && now - this.referenceAsOf <= MAX_REFERENCE_AGE_MS;
     for (const instrument of this.instrumentRows) {
       const baseAsset = instrumentBase(instrument);
+      const instrumentId = String(instrument.instrument_id);
       const reference = this.referenceAssets.get(baseAsset);
       const ticker = this.lastTickerRows.find((row) =>
-        String(row.instrument_id) === String(instrument.instrument_id));
+        String(row.instrument_id) === instrumentId);
       const mark = Number(ticker?.mark_price);
       const markAt = Number(ticker?.timestamp);
       const cache = this.candleCache.get(baseAsset);
@@ -453,16 +450,64 @@ class PerpsTrendBot {
         cache?.fifteenMinute || [],
         now,
       );
+      let intent = this.state.entryIntentByInstrument[instrumentId] || null;
+      let direction = calculated.direction;
+      let entryReason = calculated.reason;
+      let signalAt = calculated.signalAt || null;
+      let rejection = direction === 'LONG'
+        ? calculated.longRejection : direction === 'SHORT' ? calculated.shortRejection : false;
+      let rejectionBoundaryPrice = direction === 'LONG'
+        ? calculated.fiveMinute?.swingLow?.price
+        : direction === 'SHORT' ? calculated.fiveMinute?.swingHigh?.price : null;
+
+      if (intent?.reason === 'STOP_REENTRY') {
+        const biasMatches = (intent.direction === 'LONG' && calculated.trend === 'UP')
+          || (intent.direction === 'SHORT' && calculated.trend === 'DOWN');
+        if (biasMatches) {
+          direction = intent.direction;
+          rejection = direction === 'LONG' ? calculated.longRejection : calculated.shortRejection;
+          rejectionBoundaryPrice = direction === 'LONG'
+            ? calculated.fiveMinute?.swingLow?.price
+            : calculated.fiveMinute?.swingHigh?.price;
+          entryReason = `Fresh 5m rejection after stop; 15m ${calculated.trend.toLowerCase()} structure still holds.`;
+        } else {
+          delete this.state.entryIntentByInstrument[instrumentId];
+          intent = null;
+        }
+      } else if (intent?.reason === 'TARGET_REVERSAL') {
+        direction = intent.direction;
+        rejectionBoundaryPrice = Number(intent.boundaryPrice);
+        const candle = calculated.fiveMinute;
+        rejection = direction === 'LONG'
+          ? Number(candle?.low) < rejectionBoundaryPrice
+            && Number(candle?.close) > rejectionBoundaryPrice
+          : Number(candle?.high) > rejectionBoundaryPrice
+            && Number(candle?.close) < rejectionBoundaryPrice;
+        entryReason = `Opposite-side 5m rejection after the prior swing target; reversal follows the range cycle.`;
+      }
+
+      const targetPrice = direction === 'LONG'
+        ? calculated.fiveMinute?.swingHigh?.price
+        : direction === 'SHORT' ? calculated.fiveMinute?.swingLow?.price : null;
+      const rejectionWickPrice = direction === 'LONG'
+        ? calculated.fiveMinute?.rejectionWickLow
+        : direction === 'SHORT' ? calculated.fiveMinute?.rejectionWickHigh : null;
       const row = {
         instrumentId: Number(instrument.instrument_id),
         symbol: String(instrument.symbol),
         baseAsset,
         ready: calculated.ready,
         status: calculated.status,
-        direction: calculated.direction,
+        trend: calculated.trend,
+        direction,
         eligible: false,
-        reason: calculated.reason,
-        signalAt: calculated.signalAt || null,
+        reason: rejection ? entryReason : calculated.reason,
+        signalAt,
+        entryIntent: intent?.reason || 'INITIAL_TREND',
+        targetPrice,
+        rejectionWickPrice,
+        rejectionBoundaryPrice,
+        rejectionConfirmed: Boolean(rejection),
         referenceCoin: reference?.coin || null,
         referenceMark: reference?.mark || null,
         referenceAgeMs: Number.isFinite(this.referenceAsOf) ? now - this.referenceAsOf : null,
@@ -472,7 +517,7 @@ class PerpsTrendBot {
         fiveMinute: calculated.fiveMinute || null,
         fifteenMinute: calculated.fifteenMinute || null,
       };
-      if (row.ready && row.direction) {
+      if (row.ready && row.direction && rejection) {
         if (!referenceFresh || !reference?.mark) {
           row.reason = 'Waiting for a fresh Hyperliquid reference price.';
         } else if (!Number.isFinite(mark) || !(mark > 0)
@@ -481,23 +526,19 @@ class PerpsTrendBot {
           row.reason = 'Waiting for a fresh Polymarket execution mark.';
         } else if (now - row.signalAt > MAX_SIGNAL_AGE_MS) {
           row.status = 'SIGNAL_EXPIRED';
-          row.reason = 'The 5m breakout signal is too old to enter.';
+          row.reason = 'The 5m rejection candle is too old to enter.';
+        } else if (intent && row.signalAt <= Number(intent.afterSignalAt || 0)) {
+          row.reason = 'Waiting for a new rejection candle after the last exit.';
+        } else if (!(row.targetPrice > 0) || !(row.rejectionWickPrice > 0)) {
+          row.reason = 'Waiting for a valid opposite swing target and rejection wick.';
         } else {
-          const sign = row.direction === 'LONG' ? 1 : -1;
-          const breakout = sign > 0
-            ? row.fiveMinute.breakoutHigh : row.fiveMinute.breakoutLow;
-          const extension = sign * (reference.mark - breakout);
-          if (extension < 0) {
-            row.status = 'BREAKOUT_RETRACED';
-            row.reason = 'Reference price fell back through the breakout; wait for a new 5m close.';
-          } else if (extension > row.fiveMinute.atr * STRATEGY.maxChaseAtr) {
-            row.status = 'WAITING_FOR_RETEST';
-            row.reason = `Breakout is over ${STRATEGY.maxChaseAtr} ATR extended; wait for a pullback.`;
-          } else {
-            row.eligible = true;
-            row.reason = calculated.reason;
-          }
+          row.eligible = true;
+          row.status = `${row.direction}_REJECTION_READY`;
+          row.reason = entryReason;
         }
+      } else if (row.ready && row.direction && intent
+        && row.signalAt <= Number(intent.afterSignalAt || 0)) {
+        row.reason = 'Waiting for a new rejection candle after the last exit.';
       }
       rows.push(row);
     }
@@ -521,59 +562,24 @@ class PerpsTrendBot {
       + Number(position.fundingPnl || 0) - estimatedExitFee;
   }
 
-  feeAdjustedBreakeven(position, exitFeeRate) {
-    if (!(position.quantity > 0)) return position.entryPrice;
-    const fixedPerShare = (Number(position.entryFee || 0)
-      + Number(position.exitFees || 0)
-      - Number(position.fundingPnl || 0)
-      - Number(position.realizedPnl || 0)) / position.quantity;
-    if (position.direction === 'LONG') {
-      return (position.entryPrice + fixedPerShare) / Math.max(EPSILON, 1 - exitFeeRate);
-    }
-    return Math.max(EPSILON, (position.entryPrice - fixedPerShare) / (1 + exitFeeRate));
-  }
-
   async processPositionExit(position, trendRow) {
     if (position.markStale || !(position.mark > 0) || !(position.quantity > 0)) return;
     const sign = position.direction === 'LONG' ? 1 : -1;
-    const exitFeeRate = this.takerRate(this.currentInstrument(position.instrumentId), this.clock());
-    const currentAtrDistance = position.mark
-      * (Number(trendRow?.fiveMinute?.atrPercent) || Number(position.atr5mPercent) || 0);
-    const netPnl = this.positionNetPnlIfClosed(position);
-
     if (!position.exitTriggered) {
-      if (Number.isFinite(netPnl) && netPnl >= Number(position.initialRiskUsd || Infinity)) {
-        position.breakevenActivated = true;
-        const breakeven = this.feeAdjustedBreakeven(position, exitFeeRate);
-        position.stopPrice = sign > 0
-          ? Math.max(position.stopPrice, breakeven)
-          : Math.min(position.stopPrice, breakeven);
-      }
-      if (position.breakevenActivated && currentAtrDistance > 0) {
-        const trailDistance = currentAtrDistance * STRATEGY.trailStopAtr;
-        const trailing = sign > 0
-          ? position.bestPrice - trailDistance
-          : position.bestPrice + trailDistance;
-        position.stopPrice = sign > 0
-          ? Math.max(position.stopPrice, trailing)
-          : Math.min(position.stopPrice, trailing);
-      }
-
       const stopHit = sign > 0
         ? position.mark <= position.stopPrice
         : position.mark >= position.stopPrice;
+      const targetHit = sign > 0
+        ? position.mark >= Number(position.targetPrice)
+        : position.mark <= Number(position.targetPrice);
       if (stopHit) {
-        position.exitTriggered = position.breakevenActivated ? 'TRAILING_STOP' : 'INITIAL_ATR_STOP';
-      } else if (trendRow?.signalAt > Number(position.lastExitCandleEnd || position.signalAt || 0)) {
-        const reversed = sign > 0
-          ? trendRow.fiveMinute?.exitBelowEma20
-          : trendRow.fiveMinute?.exitAboveEma20;
-        position.lastExitCandleEnd = trendRow.signalAt;
-        if (reversed) position.exitTriggered = 'FIVE_MINUTE_EMA_REVERSAL';
+        position.exitTriggered = 'SWING_STOP';
+      } else if (Number(position.targetPrice) > 0 && targetHit) {
+        position.exitTriggered = 'OPPOSITE_SWING_TARGET';
       }
       if (position.exitTriggered) {
         position.exitTriggerPrice = position.mark;
-        position.exitTriggerNetPnl = netPnl;
+        position.exitTriggerNetPnl = this.positionNetPnlIfClosed(position);
         position.exitTriggeredAt = this.clock();
         position.lastDecision = `${position.exitTriggered.replaceAll('_', ' ')} triggered; sweeping fresh Polymarket depth until fully closed.`;
         this.event('EXIT_TRIGGERED',
@@ -658,9 +664,19 @@ class PerpsTrendBot {
       this.state.account.closedNetEquity += closed.netPnl;
       this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
       this.state.positions = this.state.positions.filter((item) => item.id !== position.id);
+      const instrumentKey = String(position.instrumentId);
+      const targetExit = closed.exitReason === 'OPPOSITE_SWING_TARGET';
+      this.state.entryIntentByInstrument ||= {};
+      this.state.entryIntentByInstrument[instrumentKey] = {
+        direction: targetExit ? (position.direction === 'LONG' ? 'SHORT' : 'LONG') : position.direction,
+        reason: targetExit ? 'TARGET_REVERSAL' : 'STOP_REENTRY',
+        afterSignalAt: Number(trendRow?.signalAt || position.signalAt || 0),
+        boundaryPrice: targetExit ? Number(position.targetPrice) : null,
+        createdAt: closed.exitAt,
+      };
       const nextSizing = this.sizingTerms();
       this.event('POSITION_CLOSED',
-        `${position.direction} ${position.symbol} closed by ${position.exitTriggered.replaceAll('_', ' ')}; net P&L ${closed.netPnl >= 0 ? '+' : ''}$${closed.netPnl.toFixed(2)} after fees and funding. Closed net equity $${nextSizing.closedNetEquity.toFixed(2)}; next unit ${nextSizing.sizeMultiplier.toFixed(4)}×.`);
+        `${position.direction} ${position.symbol} closed by ${position.exitTriggered.replaceAll('_', ' ')}; net P&L ${closed.netPnl >= 0 ? '+' : ''}$${closed.netPnl.toFixed(2)} after fees and funding. ${targetExit ? `Waiting for a fresh ${this.state.entryIntentByInstrument[instrumentKey].direction} rejection to reverse.` : `Waiting for a fresh ${position.direction} rejection while the 15m bias holds.`} Closed net equity $${nextSizing.closedNetEquity.toFixed(2)}; next unit ${nextSizing.sizeMultiplier.toFixed(4)}×.`);
     } else {
       position.lastDecision = `Exit triggered; ${position.quantity.toFixed(metadata.quantityDecimals)} units remain after a partial book fill.`;
       this.event('EXIT_PARTIAL_FILL',
@@ -717,16 +733,25 @@ class PerpsTrendBot {
       return false;
     }
 
-    const stopDistance = result.averagePrice
-      * candidate.fiveMinute.atrPercent * STRATEGY.initialStopAtr;
+    const stopBuffer = candidate.fiveMinute.atr * STRATEGY.stopBufferAtr;
     const stopPrice = sign > 0
-      ? result.averagePrice - stopDistance
-      : result.averagePrice + stopDistance;
-    if (!(stopPrice > 0)) {
+      ? candidate.rejectionWickPrice - stopBuffer
+      : candidate.rejectionWickPrice + stopBuffer;
+    const targetPrice = Number(candidate.targetPrice);
+    const validStop = sign > 0 ? stopPrice < result.averagePrice : stopPrice > result.averagePrice;
+    const validTarget = sign > 0 ? targetPrice > result.averagePrice : targetPrice < result.averagePrice;
+    if (!(stopPrice > 0) || !validStop) {
       this.state.execution.lastBooks[String(candidate.instrumentId)] = bookKey;
-      this.event('ENTRY_SKIPPED_STOP', `${candidate.symbol}: ATR stop price was invalid.`);
+      this.event('ENTRY_SKIPPED_STOP', `${candidate.symbol}: rejection-wick stop is not beyond the entry price.`);
       return false;
     }
+    if (!(targetPrice > 0) || !validTarget) {
+      this.state.execution.lastBooks[String(candidate.instrumentId)] = bookKey;
+      this.event('ENTRY_SKIPPED_TARGET',
+        `${candidate.symbol}: the opposite confirmed swing is not beyond the entry price.`);
+      return false;
+    }
+    const stopDistance = Math.abs(result.averagePrice - stopPrice);
     const estimatedStopFee = result.filledQuantity * stopPrice
       * this.takerRate(instrument, this.clock());
     const initialRiskUsd = result.filledQuantity * stopDistance + fee + estimatedStopFee;
@@ -765,18 +790,19 @@ class PerpsTrendBot {
       markStale: false,
       referenceMarkAtEntry: candidate.referenceMark,
       signalAt: candidate.signalAt,
-      breakoutLevel: sign > 0
-        ? candidate.fiveMinute.breakoutHigh : candidate.fiveMinute.breakoutLow,
-      ema20_15m: candidate.fifteenMinute.ema20,
-      ema50_15m: candidate.fifteenMinute.ema50,
-      ema20_5m: candidate.fiveMinute.ema20,
+      trendAtEntry: candidate.trend,
+      swingSupportAtEntry: candidate.fiveMinute.swingLow?.price ?? null,
+      swingResistanceAtEntry: candidate.fiveMinute.swingHigh?.price ?? null,
+      rejectionBoundaryPrice: candidate.rejectionBoundaryPrice,
+      rejectionWickPrice: candidate.rejectionWickPrice,
+      targetPrice,
       atr5m: candidate.fiveMinute.atr,
       atr5mPercent: candidate.fiveMinute.atrPercent,
+      stopBufferPrice: stopBuffer,
       initialStopPrice: stopPrice,
       stopPrice,
       initialRiskUsd,
       bestPrice: result.averagePrice,
-      breakevenActivated: false,
       lastExitCandleEnd: candidate.signalAt,
       exitTriggered: null,
       exitTriggerPrice: null,
@@ -786,7 +812,7 @@ class PerpsTrendBot {
       lastBookAt: book.timestamp,
       fundingQuote: null,
       lastFundingAt: 0,
-      lastDecision: `${candidate.direction} on aligned 15m trend and closed 5m breakout; initial stop at 1.5 ATR.`,
+      lastDecision: `${candidate.direction} after a 5m wick-through rejection; stop 0.1 ATR beyond wick and target locked to the opposite confirmed swing.`,
     };
     const ticker = this.lastTickerRows.find((row) =>
       String(row.instrument_id) === String(candidate.instrumentId));
@@ -812,14 +838,17 @@ class PerpsTrendBot {
       realizedPnl: 0,
       netPnl: -fee,
       fillStatus: 'FULL_FILL',
+      signalType: 'SWING_REJECTION',
       signalAt: position.signalAt,
-      breakoutLevel: position.breakoutLevel,
+      targetPrice: position.targetPrice,
       initialStopPrice: position.initialStopPrice,
       initialRiskUsd,
     });
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
+    this.state.entryIntentByInstrument ||= {};
+    delete this.state.entryIntentByInstrument[String(candidate.instrumentId)];
     this.event('POSITION_OPENED',
-      `${candidate.direction} ${candidate.symbol} after a closed 5m breakout aligned with the 15m trend; $${notional.toFixed(2)} notional at ${latestAccount.sizeMultiplier.toFixed(4)}× size, $${margin.toFixed(2)} shared cross-margin, $${initialRiskUsd.toFixed(2)} estimated stop risk.`);
+      `${candidate.direction} ${candidate.symbol} after a confirmed 5m swing rejection; target $${targetPrice.toFixed(6)}, stop $${stopPrice.toFixed(6)}; $${notional.toFixed(2)} notional at ${latestAccount.sizeMultiplier.toFixed(4)}× size, $${margin.toFixed(2)} shared cross-margin, $${initialRiskUsd.toFixed(2)} estimated stop risk.`);
     return true;
   }
 
@@ -878,15 +907,7 @@ class PerpsTrendBot {
       const candidates = signalRows.filter((row) => row.eligible
         && !alreadyOpen.has(String(row.instrumentId))
         && Number(this.state.lastEntrySignalByInstrument[String(row.instrumentId)] || 0) < row.signalAt)
-        .sort((a, b) => {
-          const strength = (row) => {
-            const sign = row.direction === 'LONG' ? 1 : -1;
-            const breakout = sign > 0 ? row.fiveMinute.breakoutHigh : row.fiveMinute.breakoutLow;
-            return Math.max(0, sign * (row.referenceMark - breakout))
-              / Math.max(EPSILON, row.fiveMinute.atr);
-          };
-          return strength(b) - strength(a);
-        });
+        .sort((a, b) => b.signalAt - a.signalAt || a.symbol.localeCompare(b.symbol));
       for (const candidate of candidates) {
         const account = this.account();
         const openLongs = this.state.positions.filter((position) => position.direction === 'LONG').length;
@@ -918,7 +939,7 @@ class PerpsTrendBot {
       this.state.status = errors.length ? 'running_with_warnings' : 'running';
       this.state.statusMessage = errors.length
         ? errors.slice(0, 3).join(' · ')
-        : `15m trend / 5m breakout scan: ${trendReady}/${this.instrumentRows.length} symbols ready; ${this.state.trend.longSignalCount} long and ${this.state.trend.shortSignalCount} short entries eligible; ${this.state.positions.length}/${STRATEGY.maxPositions} positions open.`;
+        : `15m swing-structure / 5m rejection scan: ${trendReady}/${this.instrumentRows.length} symbols ready; ${this.state.trend.longSignalCount} long and ${this.state.trend.shortSignalCount} short entries eligible; ${this.state.positions.length}/${STRATEGY.maxPositions} positions open.`;
     } catch (error) {
       this.state.status = 'waiting';
       this.state.statusMessage = error.message;

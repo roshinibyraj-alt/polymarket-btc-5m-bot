@@ -4,14 +4,17 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PerpsTrendBot, STRATEGY } = require('../trend-bot');
 const { PerpsPaperStore } = require('../perps-paper-store');
+const { calculateTrendSignal, confirmedSwings } = require('../swing-signals');
 
-function buildCandles({ now, interval, count, startClose, step, spread = 0.05, finalClose = null }) {
+function buildCandles({ now, interval, count, trend, spread = 0.2 }) {
+  const pattern = [0, 3, 1, 4];
   const boundary = Math.floor(now / interval) * interval;
   const lastStart = boundary - interval;
   return Array.from({ length: count }, (_, index) => {
+    const cycle = Math.floor(index / pattern.length);
+    const drift = cycle * 0.4 * (trend === 'UP' ? 1 : -1);
+    const close = (trend === 'UP' ? 100 : 120) + drift + pattern[index % pattern.length];
     const start = lastStart - (count - index - 1) * interval;
-    const close = index === count - 1 && finalClose != null
-      ? finalClose : startClose + step * index;
     return {
       t: start,
       T: start + interval - 1,
@@ -29,15 +32,28 @@ function makeFixture() {
   const specs = [
     {
       id: 1, symbol: 'AAA', direction: 'LONG',
-      five: buildCandles({ now, interval: 300_000, count: 30, startClose: 100, step: 0.1 }),
-      fifteen: buildCandles({ now, interval: 900_000, count: 55, startClose: 90, step: 0.2 }),
+      five: buildCandles({ now, interval: 300_000, count: 30, trend: 'UP' }),
+      fifteen: buildCandles({ now, interval: 900_000, count: 60, trend: 'UP' }),
     },
     {
       id: 2, symbol: 'BBB', direction: 'SHORT',
-      five: buildCandles({ now, interval: 300_000, count: 30, startClose: 110, step: -0.1 }),
-      fifteen: buildCandles({ now, interval: 900_000, count: 55, startClose: 110, step: -0.2 }),
+      five: buildCandles({ now, interval: 300_000, count: 30, trend: 'DOWN' }),
+      fifteen: buildCandles({ now, interval: 900_000, count: 60, trend: 'DOWN' }),
     },
   ];
+  for (const item of specs) {
+    const signal = calculateTrendSignal(item.five, item.fifteen, now);
+    if (item.direction === 'LONG') {
+      item.five.at(-1).l = String(signal.fiveMinute.swingLow.price - 0.1);
+    } else {
+      const highs = confirmedSwings(item.five.map((row) => ({
+        high: Number(row.h),
+        low: Number(row.l),
+        end: Number(row.T),
+      }))).highs;
+      item.five.at(-1).h = String(highs.at(-2).price + 0.1);
+    }
+  }
   const references = Object.fromEntries(specs.map((item) =>
     [item.symbol, Number(item.five.at(-1).c)]));
   const prices = { ...references };
@@ -113,7 +129,7 @@ function makeFixture() {
   };
 }
 
-test('closed 15m trend and 5m breakout open one correctly sized long and short', async () => {
+test('15m swing structure and 5m wick rejection open correctly sized long and short', async () => {
   const { bot } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -124,12 +140,18 @@ test('closed 15m trend and 5m breakout open one correctly sized long and short',
   assert.equal(STRATEGY.marginMode, 'CROSS');
   assert.equal(long.direction, 'LONG');
   assert.equal(short.direction, 'SHORT');
-  assert.equal(long.ema20_15m > long.ema50_15m, true);
-  assert.equal(short.ema20_15m < short.ema50_15m, true);
+  assert.equal(long.trendAtEntry, 'UP');
+  assert.equal(short.trendAtEntry, 'DOWN');
+  assert.ok(long.targetPrice > long.entryPrice);
+  assert.ok(short.targetPrice < short.entryPrice);
   assert.ok(long.atr5m > 0);
   assert.ok(short.atr5m > 0);
   assert.ok(long.stopPrice < long.entryPrice);
   assert.ok(short.stopPrice > short.entryPrice);
+  assert.ok(Math.abs(long.rejectionWickPrice - long.stopPrice - long.stopBufferPrice) < 1e-9);
+  assert.ok(Math.abs(short.stopPrice - short.rejectionWickPrice - short.stopBufferPrice) < 1e-9);
+  assert.ok(Math.abs(long.stopBufferPrice - long.atr5m * 0.1) < 1e-9);
+  assert.ok(Math.abs(short.stopBufferPrice - short.atr5m * 0.1) < 1e-9);
   assert.ok(long.initialRiskUsd <= STRATEGY.maxRiskPerPositionUsd);
   assert.ok(short.initialRiskUsd <= STRATEGY.maxRiskPerPositionUsd);
   assert.equal(bot.snapshot().account.openStopRiskUsd <= STRATEGY.maxOpenRiskUsd, true);
@@ -182,46 +204,76 @@ test('new entries use the updated closed-equity unit while positions remain shar
   assert.ok(Math.abs(account.maxOpenStopRiskUsd - 275) < 1e-9);
 });
 
-test('the 5m trend bot does not rank entries by 24-hour gainers or losers', async () => {
+test('the bot exposes swing rejection rules instead of breakout chasing', async () => {
   const { bot } = makeFixture();
   await bot.initialize();
   await bot.tick();
   assert.equal('rankings' in bot.state, false);
   assert.equal(bot.state.strategyId, STRATEGY.id);
   assert.match(bot.state.positions.find((position) => position.direction === 'LONG').lastDecision,
-    /15m trend and closed 5m breakout/);
+    /5m wick-through rejection/);
+  assert.equal(bot.state.positions.find((position) => position.direction === 'LONG').targetPrice > 0, true);
 });
 
-test('stop moves through fee-adjusted breakeven and trailing exit closes on fresh book', async () => {
+test('touching the locked target closes fully and schedules a fresh opposite rejection', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
   const position = bot.state.positions.find((item) => item.direction === 'LONG');
-  const initialEntry = position.entryPrice;
-  clock.prices.AAA = initialEntry + (position.atr5mPercent * initialEntry * 5);
-  clock.advance();
-  await bot.tick();
-  assert.equal(position.breakevenActivated, true);
-  assert.ok(position.stopPrice > initialEntry);
-  assert.equal(bot.state.account.closedNetEquity, STRATEGY.startingCapital,
-    'unrealized gains must not change the compounding base');
-  position.fundingPnl = 1.23;
-  bot.state.account.fundingPnl = 1.23;
-  bot.state.account.cash += 1.23;
-
-  clock.prices.AAA = position.stopPrice - 0.05;
+  clock.prices.AAA = position.targetPrice + 0.1;
   clock.advance();
   await bot.tick();
   assert.equal(bot.state.positions.some((item) => item.id === position.id), false);
-  assert.ok(bot.state.trades.some((trade) => trade.id === `${position.id}-closed`
-    && trade.exitReason === 'TRAILING_STOP'));
   const closed = bot.state.trades.find((trade) => trade.id === `${position.id}-closed`);
+  assert.equal(closed.exitReason, 'OPPOSITE_SWING_TARGET');
+  const intent = bot.state.entryIntentByInstrument['1'];
+  assert.equal(intent.direction, 'SHORT');
+  assert.equal(intent.reason, 'TARGET_REVERSAL');
+  assert.equal(intent.afterSignalAt, position.signalAt);
   assert.ok(Math.abs(closed.netPnl - (closed.grossPnl - closed.fees + closed.fundingPnl)) < 1e-9);
-  assert.equal(closed.fundingPnl, 1.23);
   assert.equal(bot.state.account.closedNetPnl, closed.netPnl);
   assert.equal(bot.state.account.closedNetEquity, STRATEGY.startingCapital + closed.netPnl);
   assert.equal(bot.sizingTerms().sizeMultiplier,
     bot.state.account.closedNetEquity / STRATEGY.startingCapital);
+});
+
+test('a stop-out waits for a fresh rejection while the same 15m bias remains', async () => {
+  const { bot, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  const position = bot.state.positions.find((item) => item.direction === 'LONG');
+  clock.prices.AAA = position.stopPrice - 0.05;
+  clock.advance();
+  await bot.tick();
+  assert.equal(bot.state.positions.some((item) => item.id === position.id), false);
+  const closed = bot.state.trades.find((trade) => trade.id === `${position.id}-closed`);
+  assert.equal(closed.exitReason, 'SWING_STOP');
+  const intent = bot.state.entryIntentByInstrument['1'];
+  assert.equal(intent.direction, 'LONG');
+  assert.equal(intent.reason, 'STOP_REENTRY');
+  assert.equal(intent.afterSignalAt, position.signalAt);
+});
+
+test('target reversals can follow a locked 5m boundary against unchanged 15m bias', async () => {
+  const { bot } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  const row = bot.trendRows().find((item) => item.instrumentId === 1);
+  const boundaryPrice = row.fiveMinute.swingHigh.price;
+  bot.state.entryIntentByInstrument['1'] = {
+    direction: 'SHORT',
+    reason: 'TARGET_REVERSAL',
+    afterSignalAt: row.signalAt - 1,
+    boundaryPrice,
+  };
+  const rawLast = bot.candleCache.get('AAA').fiveMinute.at(-1);
+  rawLast.h = String(boundaryPrice + 0.1);
+  const reversal = bot.trendRows().find((item) => item.instrumentId === 1);
+  assert.equal(reversal.trend, 'UP');
+  assert.equal(reversal.direction, 'SHORT');
+  assert.equal(reversal.rejectionConfirmed, true);
+  assert.equal(reversal.eligible, true);
+  assert.equal(reversal.rejectionBoundaryPrice, boundaryPrice);
 });
 
 test('fresh paper store restores the trend strategy ledger without changing its schema', async () => {

@@ -66,8 +66,9 @@ async function startApplication({
   const stateDir = railwayRuntime
     ? '/data'
     : (configuredPath ? path.dirname(configuredPath) : (env.BOT_STATE_DIR || path.join(__dirname, '.data')));
-  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v4.json'));
+  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v5.json'));
   const priorLedgerPaths = [
+    path.join(stateDir, 'top-movers-paper-v4.json'),
     path.join(stateDir, 'top-movers-paper-v3.json'),
     path.join(stateDir, 'top-movers-paper-v2.json'),
     path.join(stateDir, 'top-movers-paper-v1.json'),
