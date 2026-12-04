@@ -29,7 +29,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
 <body>
 <main>
   <header>
-    <div><h1>BTC Hedge Desk</h1><p class="sub">Rolling 15-minute range · fixed gap per round · paper-only BTC perps</p></div>
+    <div><h1>BTC Hedge Desk</h1><p class="sub">Half of the rolling 15-minute range · fixed gap per round · paper-only BTC perps</p></div>
     <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper account…</div>
@@ -54,7 +54,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       <div class="frame-top"><h3 id="roundTitle">Waiting for a BTC range and fresh book</h3><span id="phase" class="chip WAIT">WAITING</span></div>
       <div id="roundReason" class="reason">The opening pair uses the current Polymarket mark. The 15-minute high-low range sets a fixed dollar gap for this round.</div>
       <div class="stats">
-        <div class="stat"><span>Round anchor · fixed gap</span><b id="anchorGap">—</b></div>
+        <div class="stat"><span>Round anchor · half-range gap</span><b id="anchorGap">—</b></div>
         <div class="stat"><span>Initial up / down triggers</span><b id="initialTriggers">—</b></div>
         <div class="stat"><span>Active side · units</span><b id="activeSide">—</b></div>
         <div class="stat"><span>Target · reversal threshold</span><b id="targetReverse">—</b></div>
@@ -163,12 +163,12 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('roundMeta').textContent=esc(r.id)+' · '+esc(r.status||r.phase);
       $('roundTitle').textContent=esc(r.id)+' · '+esc(r.phase.replaceAll('_',' '));
       $('phase').textContent=esc(r.phase.replaceAll('_',' '));$('phase').className='chip '+(r.activeDirection||'WAIT');
-      $('roundReason').textContent='Gap fixed at round start and unchanged until take-profit. '+esc(r.gapSource||'');
+      $('roundReason').textContent='Gap = 50% of the raw 15-minute range; fixed at round start until take-profit. '+esc(r.gapSource||'');
       $('anchorGap').textContent=price(r.anchorPrice)+' · '+money(r.gapUsd);
       $('initialTriggers').textContent=price(r.upperTrigger)+' / '+price(r.lowerTrigger);
       $('activeSide').textContent=(r.activeDirection||'HEDGED')+' · '+(r.activeUnits==null?'1 long + 1 short':r.activeUnits);
       $('targetReverse').textContent=price(r.targetPrice)+' / '+price(r.reversalPrice);
-      $('referenceRange').textContent=price(r.gapHigh)+'–'+price(r.gapLow)+' · '+esc(r.gapCandleCount)+' candles';
+      $('referenceRange').textContent=price(r.gapHigh)+'–'+price(r.gapLow)+' · '+money(r.gapRawRangeUsd)+' ÷ 2 → '+money(r.gapUsd)+' applied · '+esc(r.gapCandleCount)+' candles';
       $('roundPnl').textContent=signed(Number(r.realizedGross||0)-Number(r.fees||0)+Number(r.fundingPnl||0))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
       $('roundDecision').textContent=(r.lastDecision||'')+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
     }else{
@@ -182,7 +182,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     renderTrades(s.trades);
     var rules=[
       ['Start each round','Open one BTC long and one BTC short at current mark. Total initial margin is 1% of closed net equity, split equally.'],
-      ['Freeze the gap','Use the trailing 15-minute BTC candle high-low range once at round start; keep that dollar gap fixed until TP.'],
+      ['Freeze the half-range gap','Use half the trailing 15-minute BTC candle high-low range once at round start; keep that dollar gap fixed until TP.'],
       ['First move','At one gap from the anchor, close the opposite hedge and add one base unit in the move direction.'],
       ['Reverse and double','At one gap against the active side, close it and open the opposite side at twice the prior units.'],
       ['Take profit','At one fixed gap in the active direction, close the round and start a fresh paired round at current mark.'],

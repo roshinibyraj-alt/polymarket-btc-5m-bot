@@ -133,7 +133,7 @@ test('BTC strategy startup archives old history, opens the fresh paired round, a
     assert.equal(state.account.closedNetEquity, 5000);
     assert.equal(state.positions.length, 2);
     assert.equal(state.trades.length, 2);
-    assert.equal(state.round.gapUsd, 100);
+    assert.equal(state.round.gapUsd, 50);
     assert.equal(state.round.phase, 'HEDGED');
     assert.equal(state.historyReset.archived, true);
     assert.equal(state.historyReset.previousTradeCount, 1);

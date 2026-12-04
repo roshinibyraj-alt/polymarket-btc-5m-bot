@@ -6,6 +6,7 @@ const {
   BtcHedgeBot,
   STRATEGY,
   calculateGapFromCandles,
+  migratePreviousStrategyState,
   maxLeverageForNotional,
 } = require('../btc-hedge-bot');
 
@@ -87,7 +88,7 @@ function makeFixture() {
     },
   };
   const bot = new BtcHedgeBot({ api, referenceApi, clock: clock.now });
-  return { bot, api, clock };
+  return { bot, api, referenceApi, clock };
 }
 
 test('strategy is BTC-only, paper-only, cross-margin at 50x with 1% paired margin', () => {
@@ -97,6 +98,7 @@ test('strategy is BTC-only, paper-only, cross-margin at 50x with 1% paired margi
   assert.equal(STRATEGY.marginMode, 'CROSS');
   assert.equal(STRATEGY.roundMarginFraction, 0.01);
   assert.equal(STRATEGY.pairedSideFraction, 0.5);
+  assert.equal(STRATEGY.gapFraction, 0.5);
 });
 
 test('trailing candle range is absolute, recent, and rounded up to market tick size', () => {
@@ -106,7 +108,8 @@ test('trailing candle range is absolute, recent, and rounded up to market tick s
     return { t: start, T: start + 5 * 60_000 - 1, h: '50100.04', l: '50000', c: '50050' };
   });
   const result = calculateGapFromCandles(candles, now, 1);
-  assert.equal(result.gapUsd, 100.1);
+  assert.equal(result.gapUsd, 50.1);
+  assert.ok(Math.abs(result.rawRangeUsd - 100.04) < 1e-6);
   assert.equal(result.candleCount, 3);
   assert.equal(result.source, STRATEGY.gapSource);
   assert.throws(() => calculateGapFromCandles([], now, 1), /Need at least 3/);
@@ -127,7 +130,7 @@ test('starts immediately with a fresh paired hedge and locks the gap for the rou
   assert.equal(state.positions.length, 2);
   assert.deepEqual(state.positions.map((p) => p.direction).sort(), ['LONG', 'SHORT']);
   assert.equal(state.round.phase, 'HEDGED');
-  assert.equal(state.round.gapUsd, 100);
+  assert.equal(state.round.gapUsd, 50);
   assert.equal(state.round.baseMarginTotal, 50);
   assert.equal(state.round.baseMarginPerSide, 25);
   assert.equal(state.account.initialMargin > 49 && state.account.initialMargin < 51, true);
@@ -136,7 +139,7 @@ test('starts immediately with a fresh paired hedge and locks the gap for the rou
   clock.setRange(250);
   clock.setMark(50_050);
   await bot.tick();
-  assert.equal(bot.state.round.gapUsd, 100);
+  assert.equal(bot.state.round.gapUsd, 50);
 });
 
 test('first break adds one unit, reversal doubles the side, and TP starts a new round', async () => {
@@ -152,7 +155,8 @@ test('first break adds one unit, reversal doubles the side, and TP starts a new 
   assert.equal(bot.state.round.activeUnits, 2);
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].direction, 'LONG');
-  assert.equal(bot.state.round.targetPrice, 50_200);
+  assert.equal(bot.state.round.activeEntryMark, 50_050);
+  assert.equal(bot.state.round.targetPrice, 50_100);
   assert.equal(bot.state.round.reversalPrice, 50_000);
 
   clock.setMark(49_950);
@@ -160,8 +164,8 @@ test('first break adds one unit, reversal doubles the side, and TP starts a new 
   assert.equal(bot.state.round.activeDirection, 'SHORT');
   assert.equal(bot.state.round.activeUnits, 4);
   assert.equal(bot.state.round.reversalCount, 1);
-  assert.equal(bot.state.round.targetPrice, 49_900);
-  assert.equal(bot.state.round.reversalPrice, 50_100);
+  assert.equal(bot.state.round.targetPrice, 49_950);
+  assert.equal(bot.state.round.reversalPrice, 50_050);
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].direction, 'SHORT');
 
@@ -172,7 +176,7 @@ test('first break adds one unit, reversal doubles the side, and TP starts a new 
   assert.equal(bot.state.completedRounds[0].id, firstRoundId);
   assert.equal(bot.state.completedRounds[0].status, 'TAKE_PROFIT_COMPLETE');
   assert.equal(bot.state.round.id, 'btc-round-2');
-  assert.equal(bot.state.round.gapUsd, 200);
+  assert.equal(bot.state.round.gapUsd, 100);
   assert.equal(bot.state.round.phase, 'HEDGED');
   assert.equal(bot.state.positions.length, 2);
   assert.equal(bot.state.account.closedNetEquity < 5000, true);
@@ -213,4 +217,75 @@ test('funding settlements are counted once and included in the open round', asyn
   assert.notEqual(afterFirst, before);
   assert.equal(bot.state.account.fundingPnl, afterFirst);
   assert.equal(bot.state.round.fundingPnl, afterFirst);
+});
+
+test('upgrade halves the active round thresholds and preserves the live positions and ledger', async () => {
+  const { bot } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  const previous = structuredClone(bot.state);
+  previous.strategyId = 'polymarket-btc-rolling-range-double-reversal-v1';
+  previous.round.gapUsd = 100;
+  previous.round.gapRawRangeUsd = 200;
+  previous.round.upperTrigger = previous.round.anchorPrice + 100;
+  previous.round.lowerTrigger = previous.round.anchorPrice - 100;
+  const migrated = migratePreviousStrategyState(previous);
+  assert.equal(migrated.strategyId, STRATEGY.id);
+  assert.equal(migrated.round.gapUsd, 100);
+  assert.equal(migrated.round.upperTrigger, migrated.round.anchorPrice + 100);
+  assert.equal(migrated.round.lowerTrigger, migrated.round.anchorPrice - 100);
+  assert.deepEqual(
+    migrated.positions.map((p) => [p.id, p.direction, p.quantity, p.entryPrice, p.units]),
+    previous.positions.map((p) => [p.id, p.direction, p.quantity, p.entryPrice, p.units]),
+  );
+  assert.deepEqual(migrated.trades, previous.trades);
+  assert.equal(migrated.account.cash, previous.account.cash);
+  assert.equal(migrated.historyReset.requestId, previous.historyReset.requestId);
+  assert.equal(migrated.events[0].type, 'GAP_HALVED_MIGRATION');
+  const directional = structuredClone(previous);
+  directional.round.gapUsd = 200;
+  directional.round.upperTrigger = directional.round.anchorPrice + 200;
+  directional.round.lowerTrigger = directional.round.anchorPrice - 200;
+  directional.round.phase = 'DIRECTIONAL';
+  directional.round.activeDirection = 'LONG';
+  directional.round.activeEntryMark = directional.round.upperTrigger;
+  const directionalMigration = migratePreviousStrategyState(directional);
+  assert.equal(
+    directionalMigration.round.targetPrice,
+    directional.round.activeEntryMark + directional.round.gapUsd / 2,
+  );
+  assert.equal(
+    directionalMigration.round.reversalPrice,
+    directional.round.activeEntryMark - directional.round.gapUsd / 2,
+  );
+});
+
+test('startup migrates the existing v1 paper ledger without resetting its open position', async () => {
+  const { bot, api, referenceApi, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  const saved = structuredClone(bot.state);
+  saved.strategyId = 'polymarket-btc-rolling-range-double-reversal-v1';
+  saved.round.gapUsd = 100;
+  saved.round.gapRawRangeUsd = 200;
+  saved.round.upperTrigger = saved.round.anchorPrice + 100;
+  saved.round.lowerTrigger = saved.round.anchorPrice - 100;
+  const beforePositions = saved.positions.map((p) => [p.id, p.direction, p.quantity, p.entryPrice]);
+  const beforeTrades = saved.trades.length;
+  let stored = saved;
+  const store = {
+    load: async () => structuredClone(stored),
+    save: async (state) => { stored = structuredClone(state); },
+  };
+  const upgraded = new BtcHedgeBot({ api, referenceApi, clock: clock.now, store });
+  await upgraded.initialize();
+  assert.equal(upgraded.state.strategyId, STRATEGY.id);
+  assert.equal(upgraded.state.round.gapUsd, 100);
+  assert.deepEqual(
+    upgraded.state.positions.map((p) => [p.id, p.direction, p.quantity, p.entryPrice]),
+    beforePositions,
+  );
+  assert.equal(upgraded.state.trades.length, beforeTrades);
+  assert.equal(upgraded.state.historyReset.requestId, saved.historyReset.requestId);
+  assert.equal(upgraded.state.events[0].type, 'GAP_HALVED_MIGRATION');
 });

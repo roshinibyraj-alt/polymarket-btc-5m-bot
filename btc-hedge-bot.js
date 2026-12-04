@@ -4,8 +4,8 @@ const { normalizeBook, feeRate } = require('./movers-bot');
 const { roundDown } = require('./perps-grid-execution');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc-rolling-range-double-reversal-v1',
-  name: 'BTC Rolling-Range Hedge · Double Reversal',
+  id: 'polymarket-btc-half-range-double-reversal-v2',
+  name: 'BTC Half-Range Hedge · Double Reversal',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   leverage: 50,
@@ -14,17 +14,19 @@ const STRATEGY = Object.freeze({
   asset: 'BTC',
   rangeLookbackMs: 15 * 60_000,
   rangeCandleInterval: '5m',
+  gapFraction: 0.5,
   roundMarginFraction: 0.01,
   pairedSideFraction: 0.5,
   reversalMultiplier: 2,
   executionSource: 'Polymarket BTC perpetual mark triggers; Polymarket public order-book sweeps for paper fills',
-  gapSource: 'Hyperliquid BTC 5-minute candles, trailing 15-minute high-low range',
-  entryRules: 'Immediately open one BTC long and one BTC short. When the Polymarket mark first moves one locked gap from the round anchor, close the opposite leg and add one base unit to the move direction. If price moves one gap against the active direction, close it and open the opposite side at twice its prior unit count.',
+  gapSource: 'Half of the Hyperliquid BTC 5-minute-candle high-low range over the trailing 15 minutes',
+  entryRules: 'Immediately open one BTC long and one BTC short. When the Polymarket mark first moves one locked half-range gap from the round anchor, close the opposite leg and add one base unit to the move direction. If price moves one gap against the active direction, close it and open the opposite side at twice its prior unit count.',
   positionRules: 'At each new round, use 1% of closed net equity as total initial margin, split equally between the opening long and short. Each add uses one fixed base unit for that round. Each reversal doubles the previous active-side units. Recalculate the base only after a completed round.',
-  exitRules: 'The active side targets one locked gap in its direction. On target touch, close the round and start a fresh paired round at the current mark. No separate stop is used. If a doubled reversal cannot meet cross-margin or the BTC 50× risk tier, keep the current position and wait for its target.',
+  exitRules: 'The active side targets one locked half-range gap in its direction. On target touch, close the round and start a fresh paired round at the current mark. No separate stop is used. If a doubled reversal cannot meet cross-margin or the BTC 50× risk tier, keep the current position and wait for its target.',
   riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×. These checks do not model exchange liquidation or guarantee capital protection.',
 });
 
+const PREVIOUS_STRATEGY_ID = 'polymarket-btc-rolling-range-double-reversal-v1';
 const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-rolling-range-double-reversal-reset-20261205-v1';
 const MAX_MARK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
@@ -145,10 +147,11 @@ function calculateGapFromCandles(candles, now = Date.now(), priceDecimals = 1) {
   if (!(rawGap > 0) || !Number.isFinite(rawGap)) {
     throw new Error('The latest BTC 15-minute volatility range is not positive.');
   }
-  const gap = Math.ceil((rawGap - EPSILON) / tickSize) * tickSize;
+  const gap = Math.ceil((rawGap * STRATEGY.gapFraction - EPSILON) / tickSize) * tickSize;
   return {
     gapUsd: Number(gap.toFixed(Math.max(0, Number(priceDecimals) || 0))),
     rawRangeUsd: rawGap,
+    gapFraction: STRATEGY.gapFraction,
     high,
     low,
     candleCount: rows.length,
@@ -156,6 +159,56 @@ function calculateGapFromCandles(candles, now = Date.now(), priceDecimals = 1) {
     asOf: now,
     source: STRATEGY.gapSource,
   };
+}
+
+function migratePreviousStrategyState(saved) {
+  if (!saved || saved.strategyId !== PREVIOUS_STRATEGY_ID) return saved;
+  const migrated = structuredClone(saved);
+  const round = migrated.round;
+  if (round) {
+    const decimals = Number(
+      migrated.instruments?.[String(round.instrumentId || 6)]?.priceDecimals,
+    );
+    const precision = Number.isInteger(decimals) ? decimals : 1;
+    const rawRange = Number(round.gapRawRangeUsd) || Number(round.gapUsd);
+    if (!(rawRange > 0)) throw new Error('Cannot halve the active round: its source range is missing.');
+    const tickSize = 10 ** -Math.max(0, precision);
+    const gap = Number((Math.ceil((rawRange * STRATEGY.gapFraction - EPSILON) / tickSize)
+      * tickSize).toFixed(Math.max(0, precision)));
+    round.gapRawRangeUsd = rawRange;
+    round.gapFraction = STRATEGY.gapFraction;
+    round.gapUsd = gap;
+    round.gapSource = STRATEGY.gapSource;
+    round.upperTrigger = Number(round.anchorPrice) + gap;
+    round.lowerTrigger = Number(round.anchorPrice) - gap;
+    if (round.phase === 'DIRECTIONAL' && Number(round.activeEntryMark) > 0) {
+      const sign = round.activeDirection === 'LONG' ? 1 : -1;
+      round.targetPrice = Number(round.activeEntryMark) + sign * gap;
+      round.reversalPrice = Number(round.activeEntryMark) - sign * gap;
+    }
+    round.lastDecision = `The active gap was halved to $${gap.toFixed(precision)}; existing BTC positions and fills were preserved.`;
+    for (const position of migrated.positions || []) {
+      if (position.roundId === round.id) position.lastDecision = round.lastDecision;
+    }
+  }
+  migrated.strategyId = STRATEGY.id;
+  migrated.strategyMigration = {
+    from: PREVIOUS_STRATEGY_ID,
+    to: STRATEGY.id,
+    gapFraction: STRATEGY.gapFraction,
+    at: Date.now(),
+    positionsPreserved: true,
+  };
+  migrated.events ||= [];
+  migrated.events.unshift({
+    timestamp: migrated.strategyMigration.at,
+    type: 'GAP_HALVED_MIGRATION',
+    message: round
+      ? `Updated the active round gap to $${round.gapUsd}; prior BTC positions and trade history were preserved.`
+      : 'Halved the measured range for future rounds; trade history was preserved.',
+  });
+  migrated.events.length = Math.min(migrated.events.length, MAX_EVENTS);
+  return migrated;
 }
 
 function maxLeverageForNotional(instrument, notional) {
@@ -258,8 +311,9 @@ class BtcHedgeBot {
   }
 
   async initialize() {
-    const saved = this.resetLedger ? null : await this.store?.load();
+    let saved = this.resetLedger ? null : await this.store?.load();
     if (saved) {
+      saved = migratePreviousStrategyState(saved);
       this.validateState(saved);
       this.state = saved;
       this.state.status = 'starting';
@@ -701,6 +755,7 @@ class BtcHedgeBot {
       anchorPrice: mark,
       gapUsd: range.gapUsd,
       gapSource: range.source,
+      gapFraction: range.gapFraction,
       gapAsOf: range.asOf,
       gapHigh: range.high,
       gapLow: range.low,
@@ -1047,6 +1102,7 @@ module.exports = {
   HISTORY_RESET_REQUEST_ID,
   initialState,
   calculateGapFromCandles,
+  migratePreviousStrategyState,
   maxLeverageForNotional,
   sweepSequence,
   parseFundingInterval,
