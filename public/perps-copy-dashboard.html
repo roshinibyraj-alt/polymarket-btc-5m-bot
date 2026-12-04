@@ -18,12 +18,13 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,5vw,30px);letter-spacing:-.6px}.sub{
 .two{display:grid;grid-template-columns:1fr;gap:10px}.frame{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:13px}.chip{font:800 9px var(--mono);padding:4px 7px;border-radius:999px;background:#1c242a;color:var(--muted);white-space:nowrap}.chip.UP,.chip.LONG{background:#113025;color:var(--green)}.chip.DOWN,.chip.SHORT{background:#30191c;color:var(--red)}.chip.WAIT{background:#302814;color:var(--amber)}
 .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.stat{background:var(--panel2);border-radius:8px;padding:8px;min-width:0}.stat span{display:block;color:var(--muted);font:8px var(--mono);letter-spacing:.05em;text-transform:uppercase}.stat b{display:block;font:650 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}
 .signal-list,.positions{display:grid;grid-template-columns:1fr;gap:8px}.signal,.position{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:11px;min-width:0}.signal{border-left:3px solid var(--blue)}.signal.LONG,.position.LONG{border-left:3px solid var(--green)}.signal.SHORT,.position.SHORT{border-left:3px solid var(--red)}.signal-top,.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:750 13px var(--mono)}.reason{color:var(--muted);font-size:10px;margin-top:4px}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.detail div{background:var(--panel2);padding:7px;border-radius:7px;min-width:0}.detail span{display:block;color:var(--muted);font:8px var(--mono);text-transform:uppercase;letter-spacing:.04em}.detail b{display:block;font:650 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.setup-list{display:grid;grid-template-columns:1fr;gap:8px}.setup-card{background:var(--panel);border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:11px;padding:11px;min-width:0}.setup-card.LONG{border-left-color:var(--green)}.setup-card.SHORT{border-left-color:var(--red)}.setup-note{color:var(--muted);font-size:9px;margin-top:8px}
 .empty{padding:16px;text-align:center;border:1px dashed var(--line);border-radius:9px;color:var(--muted);font-size:11px}
 .table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:10px;min-width:620px}.table th,.table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:800 8px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.table td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
 .rules{display:grid;grid-template-columns:1fr;gap:7px;margin-top:9px}.rule{background:var(--panel2);padding:9px;border-radius:8px;font-size:10px;color:var(--muted)}.rule b{display:block;color:var(--text);font:800 9px var(--mono);margin-bottom:4px}
 details{margin-top:10px}summary{cursor:pointer;color:var(--muted);font:800 9px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:5px 0}.event{background:var(--panel2);padding:8px;border-radius:7px;margin-top:6px}.event b{font:800 8px var(--mono);color:var(--blue)}.event span{display:block;font-size:10px;color:var(--muted);margin-top:3px}
 footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 4px}
-@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.two{grid-template-columns:1fr 1fr}.signal-list,.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.two{grid-template-columns:1fr 1fr}.signal-list,.positions,.setup-list{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
 </style>
 </head>
 <body>
@@ -58,6 +59,12 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     </div>
     <div id="signals" class="signal-list" style="margin-top:9px"><div class="empty">Waiting for enough closed 5m and 15m candles.</div></div>
     <details><summary>Watchlist · why symbols are waiting</summary><div id="waitingSignals" class="signal-list" style="margin-top:8px"></div></details>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Trade setup</h2><span id="setupMeta" class="small">Strategy-generated plan · paper only</span></div>
+    <div class="status">Rule-based explanation of the existing 15m/5m strategy—not a calibrated win probability or a separate order. The paper bot’s execution rules remain unchanged. Stop/target appear only after a confirmed rejection; cost estimates exclude funding and slippage, and actual entry uses a fresh book sweep.</div>
+    <div id="tradeSetups" class="setup-list" style="margin-top:9px"><div class="empty">Waiting for the next strategy scan.</div></div>
   </section>
 
   <section class="section">
@@ -98,6 +105,28 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       var f=s.fiveMinute||{},q=s.fifteenMinute||{};
       return'<article class="signal '+esc(s.direction)+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(s.direction)+'</div><div class="reason">'+esc(s.reason)+'</div></div><span class="chip '+esc(s.direction)+'">READY</span></div>'+
       '<div class="detail"><div><span>15m swing structure</span><b>'+esc(s.trend||q.trend||'—')+' · '+(q.swingHighs||[]).map(price).join(' / ')+' highs · '+(q.swingLows||[]).map(price).join(' / ')+' lows</b></div><div><span>5m range edge / close</span><b>'+price(s.rejectionBoundaryPrice)+' / '+price(f.close)+'</b></div><div><span>Rejection wick / target</span><b>'+price(s.rejectionWickPrice)+' / '+price(s.targetPrice)+'</b></div><div><span>5m ATR14 · stop buffer</span><b>'+price(f.atr)+' · '+price(Number(f.atr||0)*0.1)+'</b></div><div><span>Hyperliquid ref</span><b>'+price(s.referenceMark)+'</b></div><div><span>Polymarket mark</span><b>'+price(s.polymarketMark)+'</b></div><div><span>Signal candle closed</span><b>'+esc(time(s.signalAt))+'</b></div></div></article>';
+    }).join(''));
+  }
+
+  function renderTradeSetups(rows){
+    rows=Array.isArray(rows)?rows.slice(0,12):[];
+    $('setupMeta').textContent=rows.length+' shown · existing strategy rules · paper only';
+    if(!rows.length){set('tradeSetups','<div class="empty">No complete setup in the current scan. The bot is waiting for its existing 15m trend and 5m rejection rules.</div>');return}
+    set('tradeSetups',rows.map(function(s){
+      var status=s.status||'WAITING',direction=s.direction||'NO BIAS';
+      var chip=status==='READY'?'READY':status==='POSITION_OPEN'?'POSITION OPEN':status.replaceAll('_',' ');
+      var rr=num(s.riskRewardMultiple)?Number(s.riskRewardMultiple).toFixed(2)+'R':'—';
+      var stop=s.stopPrice==null?'Set after rejection':price(s.stopPrice);
+      var setupChecks=Array.isArray(s.checks)?'<div class="setup-note">'+s.checks.map(esc).join(' · ')+'</div>':'';
+      var details='<div class="detail"><div><span>Side / trend</span><b>'+esc(direction)+' · '+esc(s.trend||'—')+'</b></div>'+
+        '<div><span>Entry reference</span><b>'+price(s.entryReference)+'</b></div>'+
+        '<div><span>Stop / target</span><b>'+stop+' / '+price(s.targetPrice)+'</b></div>'+
+        '<div><span>Estimated net risk / reward</span><b class="'+cls(s.estimatedRewardUsd)+'">'+money(s.estimatedRiskUsd)+' / '+signed(s.estimatedRewardUsd)+'</b></div>'+
+        '<div><span>Estimated R:R after fees</span><b>'+rr+'</b></div>'+
+        '<div><span>Estimated notional / margin</span><b>'+money(s.estimatedNotional)+' / '+money(s.estimatedMargin)+'</b></div></div>';
+      return'<article class="setup-card '+esc(s.direction||'')+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(direction)+'</div><div class="reason">'+esc(s.confidenceLabel||'Waiting')+'</div></div><span class="chip '+(status==='READY'?esc(s.direction||''):'WAIT')+'">'+esc(chip)+'</span></div>'+
+        details+'<div class="reason">'+esc(s.reason||'Waiting for a complete setup.')+'</div>'+setupChecks+
+        (status==='READY'?'<div class="setup-note">'+esc(s.entryNote||'')+' '+esc(s.costNote||'')+'</div>':'')+'</article>';
     }).join(''));
   }
 
@@ -151,7 +180,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     $('longSignals').textContent=String(t.longSignalCount||0);
     $('shortSignals').textContent=String(t.shortSignalCount||0);
     $('riskMeta').textContent='Open stop risk '+money(a.openStopRiskUsd)+' / '+money(a.maxOpenStopRiskUsd)+' · '+money(a.availableStopRiskUsd)+' remaining';
-    renderSignals(t);renderWaiting(t.waiting);renderPositions(positions);renderTrades(s.trades);
+    renderSignals(t);renderTradeSetups(s.tradeSetups);renderWaiting(t.waiting);renderPositions(positions);renderTrades(s.trades);
     $('tradeMeta').textContent=(s.trades||[]).length+' recent fills / outcomes';
     set('rules','<div class="rule"><b>15M TREND</b>Confirmed higher swing highs and higher swing lows set the initial long bias; lower highs and lower lows set the short bias. Two completed candles confirm each pivot.</div><div class="rule"><b>5M ENTRY</b>Use the latest confirmed swing high/low as range edges. Enter only after a completed candle wicks through an edge and closes back inside; no breakout chase.</div><div class="rule"><b>STOP</b>Long stop is 0.1 × 5m ATR below the rejection wick low. Short stop is 0.1 × ATR above the rejection wick high. A stop-out requires a fresh rejection before re-entry, while the 15m bias still holds.</div><div class="rule"><b>TARGET &amp; REVERSAL</b>Lock the opposite confirmed swing as target at entry. Close at its first touch, then wait for a fresh rejection there before opening the opposite side, even if 15m bias has not flipped.</div><div class="rule"><b>COMPOUNDING</b>After a position fully closes, next unit = $625 × (closed net equity ÷ $5,000). Includes all fees and funding; ignores open P&amp;L. No size cap or floor.</div><div class="rule"><b>RISK &amp; CROSS MARGIN</b>5× shared cross margin; $125 initial margin / $625 notional at the $5,000 base. Maximum 10 longs and 10 shorts. Base risk limits of $25 per position / $250 open scale with closed equity.</div><div class="rule"><b>DATA &amp; FILLS</b>Hyperliquid supplies candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees, and funding. Paper only; no real orders.</div>');
     var r=s.historyReset||{};

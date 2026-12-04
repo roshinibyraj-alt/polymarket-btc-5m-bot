@@ -19,8 +19,12 @@ The active strategy is a **paper-only** cross-margin simulator. It does not sign
 
 Polymarket's public ticker feed supplies execution marks, funding, and order books; it does not provide the historical candles used by this strategy. Hyperliquid supplies 5-minute/15-minute candles and reference prices. The two venues can diverge; the dashboard labels both sources and fills are modeled from Polymarket books. An instrument without a matching reference symbol or at least 5× supported leverage is excluded.
 
+## Trade setup panel
+
+The dashboard derives a read-only trade plan from the same trend and rejection checks used by the paper strategy. Confirmed plans show a current Polymarket mark as an entry reference, the 0.1× ATR wick stop, the opposite-swing target, and estimated risk/reward after modeled taker fees. Waiting plans do not invent a stop before a rejection wick exists. The setup is not a calibrated probability or a separate order; estimates exclude funding and slippage, and actual paper fills still use a fresh Polymarket book sweep.
+
 ## History and verification
 
-The active ledger is `top-movers-paper-v5.json` on the Railway `/data` volume. On first start, the prior v4 ledger is copied to an archive named with the reset request ID; the old file is not deleted. The fresh ledger starts at $5,000 with a $625 notional unit, then compounds from closed net results. The reset marker persists so restarts do not reset it again.
+The active ledger is `top-movers-paper-v5.json` on the Railway `/data` volume. A one-time reset request archives the current ledger with its request ID before starting fresh at $5,000; the archive is retained and the active file is replaced. The reset marker persists so restarts do not reset it again. The fresh ledger uses a $625 notional unit, then compounds from closed net results.
 
 Run `npm test` for the strategy-specific tests. The dashboard is served at `/`; `/api/state` is read-only and `/api/healthz` reports service health.

@@ -3,6 +3,7 @@
 const { normalizeReferenceSnapshot } = require('./hyperliquid-reference-api');
 const { normalizeBook, sweepDepth, feeRate } = require('./movers-bot');
 const { calculateTrendSignal, TIMEFRAMES, SWING_CONFIRM_BARS } = require('./swing-signals');
+const { buildTradeSetup } = require('./trade-setup');
 
 const STRATEGY = Object.freeze({
   id: 'polymarket-15m-structure-5m-swing-rejection-compound-v3',
@@ -32,7 +33,7 @@ const STRATEGY = Object.freeze({
   riskRules: 'Base estimated initial stop risk is $25 per position and $250 across all open positions at $5,000 closed net equity; both limits scale proportionally without a cap or floor. Shared cross-margin paper account.',
 });
 
-const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-structure-5m-swing-rejection-reset-20261203-v1';
+const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-structure-5m-swing-rejection-reset-20261204-v1';
 const MAX_MARK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
 const MAX_REFERENCE_AGE_MS = 15_000;
@@ -152,6 +153,7 @@ class PerpsTrendBot {
     clock = Date.now,
     scanIntervalMs = STRATEGY.scanIntervalMs,
     historyReset = null,
+    resetLedger = false,
   } = {}) {
     if (!api || !referenceApi) throw new Error('Polymarket and reference APIs are required');
     this.api = api;
@@ -160,6 +162,7 @@ class PerpsTrendBot {
     this.clock = clock;
     this.scanIntervalMs = scanIntervalMs;
     this.state = initialState(clock(), historyReset);
+    this.resetLedger = resetLedger;
     this.timer = null;
     this.busy = false;
     this.persistenceError = null;
@@ -198,7 +201,8 @@ class PerpsTrendBot {
   }
 
   async initialize() {
-    const saved = await this.store?.load();
+    const saved = this.resetLedger ? null : await this.store?.load();
+    this.resetLedger = false;
     if (saved) {
       this.validateState(saved);
       this.state = saved;
@@ -1000,6 +1004,35 @@ class PerpsTrendBot {
   snapshot() {
     const now = this.clock();
     const account = this.account();
+    const trend = this.state.trend || {};
+    const setupRows = [
+      ...(trend.longSignals || []),
+      ...(trend.shortSignals || []),
+      ...(trend.waiting || []),
+    ];
+    const setupPriority = (setup) => {
+      if (setup.status === 'READY') return 0;
+      if (setup.status === 'POSITION_OPEN') return 1;
+      if (setup.status === 'NOT_ACTIONABLE') return 2;
+      return setup.direction ? 3 : 4;
+    };
+    const tradeSetups = setupRows.map((row) => {
+      const position = this.positionFor(row.instrumentId);
+      const instrument = this.currentInstrument(row.instrumentId);
+      return buildTradeSetup(row, {
+        notional: account.notionalPerUnit,
+        feeRate: this.takerRate(instrument, now),
+        leverage: STRATEGY.leverage,
+        now,
+        maxMarkAgeMs: MAX_MARK_AGE_MS,
+        maxSignalAgeMs: MAX_SIGNAL_AGE_MS,
+        hasOpenPosition: Boolean(position),
+        openPositionDirection: position?.direction || null,
+      });
+    }).sort((a, b) => setupPriority(a) - setupPriority(b)
+      || Number(b.signalAt || 0) - Number(a.signalAt || 0)
+      || String(a.symbol).localeCompare(String(b.symbol)))
+      .slice(0, 12);
     const positions = this.state.positions.map((position) => {
       const sign = position.direction === 'LONG' ? 1 : -1;
       const unrealizedPnl = position.mark > 0
@@ -1021,6 +1054,7 @@ class PerpsTrendBot {
       now,
       account,
       positions,
+      tradeSetups,
       persistence: {
         enabled: Boolean(this.store),
         error: this.persistenceError,

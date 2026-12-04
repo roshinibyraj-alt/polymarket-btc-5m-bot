@@ -160,6 +160,10 @@ test('15m swing structure and 5m wick rejection open correctly sized long and sh
   assert.ok(Math.abs(short.margin - 125) < 1);
   assert.equal(bot.state.trend.longSignalCount, 1);
   assert.equal(bot.state.trend.shortSignalCount, 1);
+  const plans = bot.snapshot().tradeSetups;
+  assert.equal(plans.length, 2);
+  assert.equal(plans.every((plan) => plan.status === 'POSITION_OPEN'), true);
+  assert.equal(plans.some((plan) => plan.confidenceLabel.includes('win probability')), false);
 });
 
 test('compounding scales notional, margin and risk directly from closed net equity without bounds', async () => {

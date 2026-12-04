@@ -6,6 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { archivePreviousLedger, startApplication } = require('../index');
+const { HISTORY_RESET_REQUEST_ID, STRATEGY } = require('../trend-bot');
 
 test('first movers startup archives prior paper history without changing its source file', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'movers-index-'));
@@ -136,6 +137,89 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
         await new Promise((resolve) => application.server.close(resolve));
       }
     }
+    await fs.rm(directory, { recursive: true, force: true });
+  }
+});
+
+test('explicit reset archives active v5 history once and starts fresh at $5,000', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-active-reset-'));
+  const activePath = path.join(directory, 'top-movers-paper-v5.json');
+  const previousState = {
+    schemaVersion: 1,
+    strategyId: STRATEGY.id,
+    historyReset: { requestId: 'polymarket-15m-structure-5m-swing-rejection-reset-20261203-v1' },
+    account: { startingCapital: 5000, cash: 4789.88, closedNetEquity: 4532.71 },
+    trades: [{ id: 'closed-one' }, { id: 'closed-two' }],
+    tradeCounter: 18,
+    positions: Array.from({ length: 6 }, (_, index) => ({ id: `open-short-${index}` })),
+  };
+  const previous = JSON.stringify({ version: 1, state: previousState });
+  await fs.writeFile(activePath, previous);
+  const api = {
+    instruments: async () => [],
+    fees: async () => ({ fee_schedule: [] }),
+    tickers: async () => [],
+    book: async () => { throw new Error('no instruments should request a book'); },
+  };
+  const referenceApi = {
+    marketSnapshot: async () => [
+      { universe: [{ name: 'BTC' }] },
+      [{ markPx: '100', prevDayPx: '100' }],
+    ],
+    candles: async () => { throw new Error('no instruments should request candles'); },
+  };
+  let application;
+  let restarted;
+  try {
+    application = await startApplication({
+      env: { BOT_STATE_DIR: directory },
+      port: 0,
+      api,
+      referenceApi,
+      listen: true,
+    });
+    for (let attempt = 0; attempt < 30 && application.bot.snapshot().status === 'starting'; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    const reset = application.bot.snapshot();
+    assert.equal(reset.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
+    assert.equal(reset.historyReset.archived, true);
+    assert.equal(reset.historyReset.previousTradeCount, 2);
+    assert.equal(reset.historyReset.previousOpenPositionCount, 6);
+    assert.equal(reset.account.startingCapital, 5000);
+    assert.equal(reset.account.cash, 5000);
+    assert.equal(reset.account.closedNetEquity, 5000);
+    assert.equal(reset.positions.length, 0);
+    assert.equal(reset.trades.length, 0);
+    assert.equal(await fs.readFile(path.join(directory, reset.historyReset.archiveName), 'utf8'), previous);
+
+    application.bot.state.trades.push({ id: 'fresh-trade' });
+    await application.bot.persist();
+    await application.bot.stopAndFlush();
+    await new Promise((resolve) => application.server.close(resolve));
+    application = null;
+
+    restarted = await startApplication({
+      env: { BOT_STATE_DIR: directory },
+      port: 0,
+      api,
+      referenceApi,
+      listen: false,
+    });
+    const restored = restarted.bot.snapshot();
+    assert.equal(restored.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
+    assert.equal(restored.trades.length, 1);
+    assert.equal(restored.trades[0].id, 'fresh-trade');
+    assert.equal(restored.account.closedNetEquity, 5000);
+  } finally {
+    if (application) {
+      await application.bot.stopAndFlush();
+      if (application.server.listening) {
+        await new Promise((resolve) => application.server.close(resolve));
+      }
+    }
+    if (restarted) await restarted.bot.stopAndFlush();
     await fs.rm(directory, { recursive: true, force: true });
   }
 });

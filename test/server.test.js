@@ -45,7 +45,7 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains 15m trend, 5m breakout, ATR exits, risk caps, paper mode, and state endpoint', async (t) => {
+test('dashboard explains the active swing strategy and exposes transparent trade setups', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
@@ -53,10 +53,13 @@ test('dashboard explains 15m trend, 5m breakout, ATR exits, risk caps, paper mod
   const html = await response.text();
   assert.equal(response.status, 200);
   assert.match(html, /Trend Desk/);
-  assert.match(html, /15m direction · 5m breakout/);
-  assert.match(html, /15-minute trend filter/);
-  assert.match(html, /closed candle breaks the prior 5-bar/);
-  assert.match(html, /1\.5 × 5m ATR/);
+  assert.match(html, /15-minute trend structure/);
+  assert.match(html, /completed candle wicks through a confirmed swing edge/);
+  assert.match(html, /0\.1 × 5m ATR/);
+  assert.match(html, /Trade setup/);
+  assert.match(html, /not a calibrated win probability/);
+  assert.match(html, /cost estimates exclude funding and slippage/i);
+  assert.match(html, /tradeSetups/);
   assert.match(html, /Closed net sizing equity/);
   assert.match(html, /no size cap or floor/i);
   assert.match(html, /shared cross margin/);

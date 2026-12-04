@@ -74,7 +74,15 @@ async function startApplication({
     path.join(stateDir, 'top-movers-paper-v1.json'),
   ];
   let resetMetadata = null;
-  if (!store && !fs.existsSync(resolvedStore.filePath)) {
+  let resetLedger = false;
+  if (!store && fs.existsSync(resolvedStore.filePath)) {
+    const saved = JSON.parse(fs.readFileSync(resolvedStore.filePath, 'utf8'));
+    const savedState = saved?.state || saved;
+    if (savedState?.historyReset?.requestId !== HISTORY_RESET_REQUEST_ID) {
+      resetMetadata = await archivePreviousLedger(resolvedStore.filePath);
+      resetLedger = true;
+    }
+  } else if (!store) {
     const priorPath = priorLedgerPaths.find((filePath) => fs.existsSync(filePath));
     resetMetadata = await archivePreviousLedger(
       priorPath || priorLedgerPaths[0],
@@ -89,6 +97,7 @@ async function startApplication({
     referenceApi: referenceApi || new HyperliquidReferenceApi(),
     store: resolvedStore,
     historyReset: resetMetadata,
+    resetLedger,
   });
   await resolvedBot.initialize();
   resolvedBot.start();
