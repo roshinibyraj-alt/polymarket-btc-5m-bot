@@ -103,7 +103,7 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
     }
 
     const state = application.bot.snapshot();
-    assert.equal(state.strategyId, 'polymarket-15m-structure-5m-swing-rejection-compound-v3');
+    assert.equal(state.strategyId, 'polymarket-15m-structure-15m-swing-rejection-compound-v4');
     assert.equal(state.account.startingCapital, 5000);
     assert.equal(state.account.closedNetEquity, 5000);
     assert.equal(state.positions.length, 0);
@@ -121,7 +121,7 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
     assert.equal(health.status, 200);
     const snapshot = await fetch(`http://127.0.0.1:${address.port}/api/state`);
     assert.equal(snapshot.status, 200);
-    assert.equal((await snapshot.json()).strategy.id, 'polymarket-15m-structure-5m-swing-rejection-compound-v3');
+    assert.equal((await snapshot.json()).strategy.id, 'polymarket-15m-structure-15m-swing-rejection-compound-v4');
     const page = await fetch(`http://127.0.0.1:${address.port}/`);
     const dashboard = await page.text();
     assert.match(dashboard, /Trend Desk/);
@@ -129,7 +129,7 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
     assert.doesNotMatch(dashboard, /5-bar break|EMA20 \/ EMA50/);
 
     const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v5.json'), 'utf8'));
-    assert.equal(saved.state.strategyId, 'polymarket-15m-structure-5m-swing-rejection-compound-v3');
+    assert.equal(saved.state.strategyId, 'polymarket-15m-structure-15m-swing-rejection-compound-v4');
   } finally {
     if (application) {
       await application.bot.stopAndFlush();

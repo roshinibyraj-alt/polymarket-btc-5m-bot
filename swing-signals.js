@@ -85,22 +85,36 @@ function classifyStructure(swings) {
   return 'NEUTRAL';
 }
 
-function calculateTrendSignal(fiveMinuteRaw, fifteenMinuteRaw, now = Date.now()) {
-  const five = normalizeClosedCandles(fiveMinuteRaw, '5m', now);
-  const fifteen = normalizeClosedCandles(fifteenMinuteRaw, '15m', now);
-  const fiveSwings = confirmedSwings(five);
-  const fifteenSwings = confirmedSwings(fifteen);
-  const atr5m = calculateAtr(five);
-  const last5 = five.at(-1) || null;
-  const trend = classifyStructure(fifteenSwings);
-  const requiredFive = ATR_PERIOD + 1;
-  const hasRange = fiveSwings.highs.length > 0 && fiveSwings.lows.length > 0;
-  const hasTrendStructure = fifteenSwings.highs.length >= 2
-    && fifteenSwings.lows.length >= 2;
-  const ready = five.length >= requiredFive && Boolean(atr5m)
+function calculateTrendSignal(entryRaw, trendRaw, now = Date.now(), {
+  entryTimeframe = '5m',
+  trendTimeframe = '15m',
+} = {}) {
+  const entryCandles = normalizeClosedCandles(entryRaw, entryTimeframe, now);
+  const trendCandles = normalizeClosedCandles(trendRaw, trendTimeframe, now);
+  const entrySwings = confirmedSwings(entryCandles);
+  const trendSwings = confirmedSwings(trendCandles);
+  const entryAtr = calculateAtr(entryCandles);
+  const lastEntry = entryCandles.at(-1) || null;
+  const trend = classifyStructure(trendSwings);
+  const requiredEntry = ATR_PERIOD + 1;
+  const hasRange = entrySwings.highs.length > 0 && entrySwings.lows.length > 0;
+  const hasTrendStructure = trendSwings.highs.length >= 2 && trendSwings.lows.length >= 2;
+  const ready = entryCandles.length >= requiredEntry && Boolean(entryAtr)
     && hasRange && hasTrendStructure;
-  const resistance = fiveSwings.highs.at(-1) || null;
-  const support = fiveSwings.lows.at(-1) || null;
+  const resistance = entrySwings.highs.at(-1) || null;
+  const support = entrySwings.lows.at(-1) || null;
+  const entryCandle = lastEntry ? {
+    timeframe: entryTimeframe,
+    close: lastEntry.close,
+    high: lastEntry.high,
+    low: lastEntry.low,
+    atr: entryAtr,
+    atrPercent: entryAtr ? entryAtr / lastEntry.close : null,
+    swingHigh: resistance,
+    swingLow: support,
+    swingConfirmBars: SWING_CONFIRM_BARS,
+  } : null;
+  const legacyFiveMinute = entryTimeframe === '5m' ? entryCandle : undefined;
 
   if (!ready) {
     return {
@@ -108,23 +122,18 @@ function calculateTrendSignal(fiveMinuteRaw, fifteenMinuteRaw, now = Date.now())
       status: 'WARMING_UP',
       direction: null,
       trend,
-      reason: `Waiting for 5m ATR and confirmed swing levels (${fiveSwings.highs.length} highs, ${fiveSwings.lows.length} lows); 15m structure has ${fifteenSwings.highs.length} highs and ${fifteenSwings.lows.length} lows.`,
-      fiveMinuteCount: five.length,
-      fifteenMinuteCount: fifteen.length,
-      fiveMinute: last5 ? {
-        close: last5.close,
-        high: last5.high,
-        low: last5.low,
-        atr: atr5m,
-        atrPercent: atr5m ? atr5m / last5.close : null,
-        swingHigh: resistance,
-        swingLow: support,
-      } : null,
+      reason: `Waiting for ${entryTimeframe} ATR and confirmed swing levels (${entrySwings.highs.length} highs, ${entrySwings.lows.length} lows); ${trendTimeframe} structure has ${trendSwings.highs.length} highs and ${trendSwings.lows.length} lows.`,
+      entryTimeframe,
+      trendTimeframe,
+      entryCandle,
+      fiveMinute: legacyFiveMinute,
+      entryCandleCount: entryCandles.length,
+      trendCandleCount: trendCandles.length,
     };
   }
 
-  const longRejection = last5.low < support.price && last5.close > support.price;
-  const shortRejection = last5.high > resistance.price && last5.close < resistance.price;
+  const longRejection = lastEntry.low < support.price && lastEntry.close > support.price;
+  const shortRejection = lastEntry.high > resistance.price && lastEntry.close < resistance.price;
   let direction = null;
   let status;
   let reason;
@@ -132,53 +141,49 @@ function calculateTrendSignal(fiveMinuteRaw, fifteenMinuteRaw, now = Date.now())
   if (trend === 'UP' && longRejection) {
     direction = 'LONG';
     status = 'LONG_REJECTION';
-    reason = '15m structure is higher-high/higher-low; closed 5m candle swept support and closed back above it.';
+    reason = `${trendTimeframe} structure is higher-high/higher-low; closed ${entryTimeframe} candle swept support and closed back above it.`;
   } else if (trend === 'DOWN' && shortRejection) {
     direction = 'SHORT';
     status = 'SHORT_REJECTION';
-    reason = '15m structure is lower-high/lower-low; closed 5m candle swept resistance and closed back below it.';
+    reason = `${trendTimeframe} structure is lower-high/lower-low; closed ${entryTimeframe} candle swept resistance and closed back below it.`;
   } else if (trend === 'UP') {
     status = 'UPTREND_WAITING';
-    reason = '15m structure is up; waiting for a closed 5m rejection at the latest swing low.';
+    reason = `${trendTimeframe} structure is up; waiting for a closed ${entryTimeframe} rejection at the latest swing low.`;
   } else if (trend === 'DOWN') {
     status = 'DOWNTREND_WAITING';
-    reason = '15m structure is down; waiting for a closed 5m rejection at the latest swing high.';
+    reason = `${trendTimeframe} structure is down; waiting for a closed ${entryTimeframe} rejection at the latest swing high.`;
   } else {
     status = 'NO_TREND';
-    reason = '15m swing structure is mixed; waiting for higher highs/higher lows or lower highs/lower lows.';
+    reason = `${trendTimeframe} swing structure is mixed; waiting for higher highs/higher lows or lower highs/lower lows.`;
   }
 
-  const lastTwoHighs = fifteenSwings.highs.slice(-2);
-  const lastTwoLows = fifteenSwings.lows.slice(-2);
+  const lastTwoHighs = trendSwings.highs.slice(-2);
+  const lastTwoLows = trendSwings.lows.slice(-2);
+  entryCandle.rejectionWickLow = lastEntry.low;
+  entryCandle.rejectionWickHigh = lastEntry.high;
   return {
     ready: true,
     status,
     direction,
     trend,
     reason,
-    signalAt: last5.end,
+    signalAt: lastEntry.end,
     longRejection,
     shortRejection,
-    fiveMinuteCount: five.length,
-    fifteenMinuteCount: fifteen.length,
-    fiveMinute: {
-      close: last5.close,
-      high: last5.high,
-      low: last5.low,
-      atr: atr5m,
-      atrPercent: atr5m / last5.close,
-      swingHigh: resistance,
-      swingLow: support,
-      rejectionWickLow: last5.low,
-      rejectionWickHigh: last5.high,
-      swingConfirmBars: SWING_CONFIRM_BARS,
-    },
+    entryTimeframe,
+    trendTimeframe,
+    entryCandle,
+    fiveMinute: legacyFiveMinute,
+    entryCandleCount: entryCandles.length,
+    trendCandleCount: trendCandles.length,
     fifteenMinute: {
       trend,
       swingHighs: lastTwoHighs.map((pivot) => pivot.price),
       swingLows: lastTwoLows.map((pivot) => pivot.price),
+      swingHigh: trendSwings.highs.at(-1) || null,
+      swingLow: trendSwings.lows.at(-1) || null,
       swingConfirmBars: SWING_CONFIRM_BARS,
-      candleEnd: fifteen.at(-1).end,
+      candleEnd: trendCandles.at(-1).end,
     },
   };
 }

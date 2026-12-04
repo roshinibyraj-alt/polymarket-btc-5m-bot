@@ -30,7 +30,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
 <body>
 <main>
   <header>
-    <div><h1>Trend Desk</h1><p class="sub">15m swing structure · 5m rejection · swing-target exits</p></div>
+    <div><h1>Trend Desk</h1><p class="sub">15m trend structure · 15m rejection · 15m swing-target exits</p></div>
     <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper account…</div>
@@ -52,18 +52,18 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
         <div class="stats"><div class="stat"><span>Symbols ready</span><b id="readyCount">—</b></div><div class="stat"><span>Reference source</span><b>Hyperliquid</b></div></div>
       </article>
       <article class="frame">
-        <div class="frame-top"><h3>5-minute rejection &amp; range</h3><span class="chip">2-bar swing · ATR14</span></div>
+        <div class="frame-top"><h3>15-minute rejection &amp; range</h3><span class="chip">2-bar swing · ATR14</span></div>
         <div class="reason">Enter after a completed candle wicks through a confirmed swing edge and closes back inside. Target the opposite swing; reverse only after its rejection.</div>
         <div class="stats"><div class="stat"><span>Eligible long entries</span><b id="longSignals">—</b></div><div class="stat"><span>Eligible short entries</span><b id="shortSignals">—</b></div></div>
       </article>
     </div>
-    <div id="signals" class="signal-list" style="margin-top:9px"><div class="empty">Waiting for enough closed 5m and 15m candles.</div></div>
+    <div id="signals" class="signal-list" style="margin-top:9px"><div class="empty">Waiting for enough closed 15-minute candles.</div></div>
     <details><summary>Watchlist · why symbols are waiting</summary><div id="waitingSignals" class="signal-list" style="margin-top:8px"></div></details>
   </section>
 
   <section class="section">
     <div class="section-head"><h2>Trade setup</h2><span id="setupMeta" class="small">Strategy-generated plan · paper only</span></div>
-    <div class="status">Rule-based explanation of the existing 15m/5m strategy—not a calibrated win probability or a separate order. The paper bot’s execution rules remain unchanged. Stop/target appear only after a confirmed rejection; cost estimates exclude funding and slippage, and actual entry uses a fresh book sweep.</div>
+    <div class="status">Rule-based explanation of the 15m trend-and-rejection strategy—not a calibrated win probability or a separate order. Stop/target appear only after a confirmed rejection; cost estimates exclude funding and slippage, and actual entry uses a fresh book sweep.</div>
     <div id="tradeSetups" class="setup-list" style="margin-top:9px"><div class="empty">Waiting for the next strategy scan.</div></div>
   </section>
 
@@ -102,16 +102,16 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     var rows=[].concat(t.longSignals||[],t.shortSignals||[]).slice(0,20);
     if(!rows.length){set('signals','<div class="empty">No confirmed swing rejection right now. The bot waits for the specified trend-and-rejection setup.</div>');return}
     set('signals',rows.map(function(s){
-      var f=s.fiveMinute||{},q=s.fifteenMinute||{};
+      var f=s.entryCandle||{},q=s.fifteenMinute||{};
       return'<article class="signal '+esc(s.direction)+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(s.direction)+'</div><div class="reason">'+esc(s.reason)+'</div></div><span class="chip '+esc(s.direction)+'">READY</span></div>'+
-      '<div class="detail"><div><span>15m swing structure</span><b>'+esc(s.trend||q.trend||'—')+' · '+(q.swingHighs||[]).map(price).join(' / ')+' highs · '+(q.swingLows||[]).map(price).join(' / ')+' lows</b></div><div><span>5m range edge / close</span><b>'+price(s.rejectionBoundaryPrice)+' / '+price(f.close)+'</b></div><div><span>Rejection wick / target</span><b>'+price(s.rejectionWickPrice)+' / '+price(s.targetPrice)+'</b></div><div><span>5m ATR14 · stop buffer</span><b>'+price(f.atr)+' · '+price(Number(f.atr||0)*0.1)+'</b></div><div><span>Hyperliquid ref</span><b>'+price(s.referenceMark)+'</b></div><div><span>Polymarket mark</span><b>'+price(s.polymarketMark)+'</b></div><div><span>Signal candle closed</span><b>'+esc(time(s.signalAt))+'</b></div></div></article>';
+      '<div class="detail"><div><span>15m swing structure</span><b>'+esc(s.trend||q.trend||'—')+' · '+(q.swingHighs||[]).map(price).join(' / ')+' highs · '+(q.swingLows||[]).map(price).join(' / ')+' lows</b></div><div><span>15m range edge / close</span><b>'+price(s.rejectionBoundaryPrice)+' / '+price(f.close)+'</b></div><div><span>Rejection wick / target</span><b>'+price(s.rejectionWickPrice)+' / '+price(s.targetPrice)+'</b></div><div><span>15m ATR14 · stop buffer</span><b>'+price(f.atr)+' · '+price(Number(f.atr||0)*0.1)+'</b></div><div><span>Hyperliquid ref</span><b>'+price(s.referenceMark)+'</b></div><div><span>Polymarket mark</span><b>'+price(s.polymarketMark)+'</b></div><div><span>Signal candle closed</span><b>'+esc(time(s.signalAt))+'</b></div></div></article>';
     }).join(''));
   }
 
   function renderTradeSetups(rows){
     rows=Array.isArray(rows)?rows.slice(0,12):[];
     $('setupMeta').textContent=rows.length+' shown · existing strategy rules · paper only';
-    if(!rows.length){set('tradeSetups','<div class="empty">No complete setup in the current scan. The bot is waiting for its existing 15m trend and 5m rejection rules.</div>');return}
+    if(!rows.length){set('tradeSetups','<div class="empty">No complete setup in the current scan. The bot is waiting for its 15m trend and 15m rejection rules.</div>');return}
     set('tradeSetups',rows.map(function(s){
       var status=s.status||'WAITING',direction=s.direction||'NO BIAS';
       var chip=status==='READY'?'READY':status==='POSITION_OPEN'?'POSITION OPEN':status.replaceAll('_',' ');
@@ -138,17 +138,19 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       var q=s.fifteenMinute||{},status=s.status||'WAIT';
       var side=s.direction||s.trend||'WAIT';
       return'<article class="signal"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(side)+'</div><div class="reason">'+esc(s.reason||'Waiting for closed-candle data.')+'</div></div><span class="chip WAIT">'+esc(status.replaceAll('_',' '))+'</span></div>'+
-      '<div class="detail"><div><span>15m structure / status</span><b>'+esc(s.trend||q.trend||'—')+' / '+esc(status.replaceAll('_',' '))+'</b></div><div><span>5m swing high / low</span><b>'+price(q.swingHigh&&q.swingHigh.price)+' / '+price(q.swingLow&&q.swingLow.price)+'</b></div><div><span>Reference / Polymarket</span><b>'+price(s.referenceMark)+' / '+price(s.polymarketMark)+'</b></div></div></article>';
+      '<div class="detail"><div><span>15m structure / status</span><b>'+esc(s.trend||q.trend||'—')+' / '+esc(status.replaceAll('_',' '))+'</b></div><div><span>15m swing high / low</span><b>'+price(q.swingHigh&&q.swingHigh.price)+' / '+price(q.swingLow&&q.swingLow.price)+'</b></div><div><span>Reference / Polymarket</span><b>'+price(s.referenceMark)+' / '+price(s.polymarketMark)+'</b></div></div></article>';
     }).join(''));
   }
 
   function renderPositions(rows){
     rows=Array.isArray(rows)?rows:[];
-    if(!rows.length){set('positions','<div class="empty">No open positions. The engine waits for 15m structure and a confirmed 5m rejection.</div>');return}
+    if(!rows.length){set('positions','<div class="empty">No open positions. The engine waits for 15m structure and a confirmed 15m rejection.</div>');return}
     set('positions',rows.map(function(p){
       var dir=p.direction==='SHORT'?'SHORT':'LONG';
+      var atr=p.entryAtr!=null?p.entryAtr:p.atr5m;
+      var timeframe=p.entryTimeframe||(p.atr5m!=null?'5m legacy':'15m');
       return'<article class="position '+dir+'"><div class="pos-top"><div><div class="symbol">'+esc(p.symbol)+'</div><div class="reason">'+esc(dir)+' · opened '+esc(time(p.entryAt))+'</div></div><span class="chip '+dir+'">'+esc(dir)+'</span></div>'+
-      '<div class="detail"><div><span>Entry / mark</span><b>'+price(p.entryPrice)+' / '+price(p.mark)+'</b></div><div><span>Net if closed now</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.netPnlIfClosedNow)+'</b></div><div><span>Stop / target</span><b>'+price(p.stopPrice)+' / '+price(p.targetPrice)+'</b></div><div><span>Rejection wick</span><b>'+price(p.rejectionWickPrice)+' · boundary '+price(p.rejectionBoundaryPrice)+'</b></div><div><span>Initial risk / current risk</span><b>'+money(p.initialRiskUsd)+' / '+money(p.stopRiskUsd)+'</b></div><div><span>15m bias / 5m ATR · qty</span><b>'+esc(p.trendAtEntry||'—')+' · '+price(p.atr5m)+' · '+qty(p.quantity)+'</b></div><div><span>Notional · 5× margin</span><b>'+money(p.notional)+' · '+money(p.initialMargin)+'</b></div><div><span>Fees · funding</span><b>'+money(p.entryFee+Number(p.exitFees||0))+' · '+signed(p.fundingPnl)+'</b></div></div>'+
+      '<div class="detail"><div><span>Entry / mark</span><b>'+price(p.entryPrice)+' / '+price(p.mark)+'</b></div><div><span>Net if closed now</span><b class="'+cls(p.netPnlIfClosedNow)+'">'+signed(p.netPnlIfClosedNow)+'</b></div><div><span>Stop / target</span><b>'+price(p.stopPrice)+' / '+price(p.targetPrice)+'</b></div><div><span>Rejection wick</span><b>'+price(p.rejectionWickPrice)+' · boundary '+price(p.rejectionBoundaryPrice)+'</b></div><div><span>Initial risk / current risk</span><b>'+money(p.initialRiskUsd)+' / '+money(p.stopRiskUsd)+'</b></div><div><span>15m bias / '+esc(timeframe)+' ATR · qty</span><b>'+esc(p.trendAtEntry||'—')+' · '+price(atr)+' · '+qty(p.quantity)+'</b></div><div><span>Notional · 5× margin</span><b>'+money(p.notional)+' · '+money(p.initialMargin)+'</b></div><div><span>Fees · funding</span><b>'+money(p.entryFee+Number(p.exitFees||0))+' · '+signed(p.fundingPnl)+'</b></div></div>'+
       '<div class="reason">'+(p.exitTriggered?'<span class="negative">'+esc(p.exitTriggered.replaceAll('_',' '))+' active · </span>':'')+esc(p.lastDecision||'Swing stop and opposite-swing target are active.')+'</div></article>';
     }).join(''));
   }
@@ -183,7 +185,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     $('riskMeta').textContent='Open stop risk '+money(a.openStopRiskUsd)+' / '+money(a.maxOpenStopRiskUsd)+' · '+money(a.availableStopRiskUsd)+' remaining';
     renderSignals(t);renderTradeSetups(s.tradeSetups);renderWaiting(t.waiting);renderPositions(positions);renderTrades(s.trades);
     $('tradeMeta').textContent=(s.trades||[]).length+' recent fills / outcomes';
-    set('rules','<div class="rule"><b>15M TREND</b>Confirmed higher swing highs and higher swing lows set the initial long bias; lower highs and lower lows set the short bias. Two completed candles confirm each pivot.</div><div class="rule"><b>5M ENTRY</b>Use the latest confirmed swing high/low as range edges. Enter only after a completed candle wicks through an edge and closes back inside; no breakout chase.</div><div class="rule"><b>STOP</b>Long stop is 0.1 × 5m ATR below the rejection wick low. Short stop is 0.1 × ATR above the rejection wick high. A stop-out requires a fresh rejection before re-entry, while the 15m bias still holds.</div><div class="rule"><b>TARGET &amp; REVERSAL</b>Lock the opposite confirmed swing as target at entry. Close at its first touch, then wait for a fresh rejection there before opening the opposite side, even if 15m bias has not flipped.</div><div class="rule"><b>COMPOUNDING</b>After a position fully closes, next unit = $625 × (closed net equity ÷ $5,000). Includes all fees and funding; ignores open P&amp;L. No size cap or floor.</div><div class="rule"><b>RISK &amp; CROSS MARGIN</b>5× shared cross margin; $125 initial margin / $625 notional at the $5,000 base. Maximum 10 longs and 10 shorts. Base risk limits of $25 per position / $250 open scale with closed equity.</div><div class="rule"><b>DATA &amp; FILLS</b>Hyperliquid supplies candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees, and funding. Paper only; no real orders.</div>');
+    set('rules','<div class="rule"><b>15M TREND</b>Confirmed higher swing highs and higher swing lows set the initial long bias; lower highs and lower lows set the short bias. Two completed candles confirm each pivot.</div><div class="rule"><b>15M ENTRY</b>Use the latest confirmed 15m swing high/low as range edges. Enter only after a completed 15m candle wicks through an edge and closes back inside; no breakout chase.</div><div class="rule"><b>STOP</b>Long stop is 0.1 × 15m ATR below the rejection wick low. Short stop is 0.1 × 15m ATR above the rejection wick high. A stop-out requires a fresh rejection before re-entry, while the 15m bias still holds.</div><div class="rule"><b>TARGET &amp; REVERSAL</b>Lock the opposite confirmed 15m swing as target at entry. Close at its first touch, then wait for a fresh 15m rejection there before opening the opposite side, even if 15m bias has not flipped.</div><div class="rule"><b>COMPOUNDING</b>After a position fully closes, next unit = $625 × (closed net equity ÷ $5,000). Includes all fees and funding; ignores open P&amp;L. No size cap or floor.</div><div class="rule"><b>RISK &amp; CROSS MARGIN</b>5× shared cross margin; $125 initial margin / $625 notional at the $5,000 base. Maximum 10 longs and 10 shorts. Base risk limits of $25 per position / $250 open scale with closed equity.</div><div class="rule"><b>DATA &amp; FILLS</b>Hyperliquid supplies candles/reference prices; Polymarket marks and fresh book sweeps model fills, fees, and funding. Paper only; no real orders.</div>');
     var r=s.historyReset||{};
     set('resetInfo','<div class="rule"><b>Paper ledger reset</b>Request '+esc(r.requestId||'—')+' · '+(r.archived?'previous ledger archived':'no prior ledger archived')+' · previous trades '+esc(r.previousTradeCount==null?'—':r.previousTradeCount)+' · previous open positions '+esc(r.previousOpenPositionCount==null?'—':r.previousOpenPositionCount)+' · prior cash '+money(r.previousCash)+' · '+esc(r.archiveName||'no archive file')+'</div>');
     var events=Array.isArray(s.events)?s.events.slice(0,16):[];

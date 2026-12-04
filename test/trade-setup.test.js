@@ -20,7 +20,7 @@ function confirmedRow(direction = 'LONG') {
     rejectionWickPrice: isLong ? 98.8 : 101.2,
     polymarketMark: 100,
     polymarketMarkAt: 10_000,
-    fiveMinute: { atr: 2 },
+    entryCandle: { timeframe: '15m', atr: 2 },
   };
 }
 
@@ -61,7 +61,7 @@ test('waiting and already-open rows never become new-entry recommendations', () 
     ...confirmedRow('LONG'),
     eligible: false,
     rejectionConfirmed: false,
-    reason: 'Waiting for a 5m rejection.',
+    reason: 'Waiting for a 15m rejection.',
   }, { now: 10_000 });
   assert.equal(waiting.status, 'WAITING');
   assert.equal(waiting.direction, 'LONG');

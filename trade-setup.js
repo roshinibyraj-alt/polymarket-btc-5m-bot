@@ -6,7 +6,7 @@ function buildTradeSetup(row, {
   leverage = 1,
   now = Date.now(),
   maxMarkAgeMs = 15_000,
-  maxSignalAgeMs = 320_000,
+  maxSignalAgeMs = 920_000,
   hasOpenPosition = false,
   openPositionDirection = null,
 } = {}) {
@@ -70,12 +70,12 @@ function buildTradeSetup(row, {
       ...setup,
       status: 'WAITING',
       confidenceLabel: 'Signal is stale',
-      reason: 'The confirmed 5-minute rejection has expired; wait for a fresh signal.',
+      reason: 'The confirmed 15-minute rejection has expired; wait for a fresh signal.',
     };
   }
 
   const entry = Number(row.polymarketMark);
-  const atr = Number(row.fiveMinute?.atr);
+  const atr = Number(row.entryCandle?.atr);
   const wick = Number(row.rejectionWickPrice);
   const target = Number(row.targetPrice);
   const size = Number(notional);
@@ -117,7 +117,7 @@ function buildTradeSetup(row, {
     reason: row.reason,
     checks: [
       `${trend} 15-minute swing structure`,
-      'Completed 5-minute wick-through and reclaim',
+      'Completed 15-minute wick-through and reclaim',
       'Fresh Hyperliquid reference and Polymarket mark',
       'Stop and opposite-swing target are on valid sides of entry',
     ],

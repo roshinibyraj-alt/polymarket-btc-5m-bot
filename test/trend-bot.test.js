@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PerpsTrendBot, STRATEGY } = require('../trend-bot');
 const { PerpsPaperStore } = require('../perps-paper-store');
-const { calculateTrendSignal, confirmedSwings } = require('../swing-signals');
+const { calculateTrendSignal } = require('../swing-signals');
 
 function buildCandles({ now, interval, count, trend, spread = 0.2 }) {
   const pattern = [0, 3, 1, 4];
@@ -42,20 +42,21 @@ function makeFixture() {
     },
   ];
   for (const item of specs) {
-    const signal = calculateTrendSignal(item.five, item.fifteen, now);
+    const signal = calculateTrendSignal(item.fifteen, item.fifteen, now, {
+      entryTimeframe: '15m',
+      trendTimeframe: '15m',
+    });
     if (item.direction === 'LONG') {
-      item.five.at(-1).l = String(signal.fiveMinute.swingLow.price - 0.1);
+      item.fifteen.at(-1).l = String(signal.entryCandle.swingLow.price - 0.1);
+      const reclaimedClose = signal.entryCandle.swingHigh.price - 0.2;
+      item.fifteen.at(-1).o = String(reclaimedClose);
+      item.fifteen.at(-1).c = String(reclaimedClose);
     } else {
-      const highs = confirmedSwings(item.five.map((row) => ({
-        high: Number(row.h),
-        low: Number(row.l),
-        end: Number(row.T),
-      }))).highs;
-      item.five.at(-1).h = String(highs.at(-2).price + 0.1);
+      item.fifteen.at(-1).h = String(signal.entryCandle.swingHigh.price + 0.1);
     }
   }
   const references = Object.fromEntries(specs.map((item) =>
-    [item.symbol, Number(item.five.at(-1).c)]));
+    [item.symbol, Number(item.fifteen.at(-1).c)]));
   const prices = { ...references };
   const instruments = specs.map((item) => ({
     instrument_id: item.id,
@@ -129,7 +130,7 @@ function makeFixture() {
   };
 }
 
-test('15m swing structure and 5m wick rejection open correctly sized long and short', async () => {
+test('15m swing structure and 15m wick rejection open correctly sized long and short', async () => {
   const { bot } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -144,14 +145,16 @@ test('15m swing structure and 5m wick rejection open correctly sized long and sh
   assert.equal(short.trendAtEntry, 'DOWN');
   assert.ok(long.targetPrice > long.entryPrice);
   assert.ok(short.targetPrice < short.entryPrice);
-  assert.ok(long.atr5m > 0);
-  assert.ok(short.atr5m > 0);
+  assert.equal(long.entryTimeframe, '15m');
+  assert.equal(short.entryTimeframe, '15m');
+  assert.ok(long.entryAtr > 0);
+  assert.ok(short.entryAtr > 0);
   assert.ok(long.stopPrice < long.entryPrice);
   assert.ok(short.stopPrice > short.entryPrice);
   assert.ok(Math.abs(long.rejectionWickPrice - long.stopPrice - long.stopBufferPrice) < 1e-9);
   assert.ok(Math.abs(short.stopPrice - short.rejectionWickPrice - short.stopBufferPrice) < 1e-9);
-  assert.ok(Math.abs(long.stopBufferPrice - long.atr5m * 0.1) < 1e-9);
-  assert.ok(Math.abs(short.stopBufferPrice - short.atr5m * 0.1) < 1e-9);
+  assert.ok(Math.abs(long.stopBufferPrice - long.entryAtr * 0.1) < 1e-9);
+  assert.ok(Math.abs(short.stopBufferPrice - short.entryAtr * 0.1) < 1e-9);
   assert.ok(long.initialRiskUsd <= STRATEGY.maxRiskPerPositionUsd);
   assert.ok(short.initialRiskUsd <= STRATEGY.maxRiskPerPositionUsd);
   assert.equal(bot.snapshot().account.openStopRiskUsd <= STRATEGY.maxOpenRiskUsd, true);
@@ -215,7 +218,7 @@ test('the bot exposes swing rejection rules instead of breakout chasing', async 
   assert.equal('rankings' in bot.state, false);
   assert.equal(bot.state.strategyId, STRATEGY.id);
   assert.match(bot.state.positions.find((position) => position.direction === 'LONG').lastDecision,
-    /5m wick-through rejection/);
+    /15m wick-through rejection/);
   assert.equal(bot.state.positions.find((position) => position.direction === 'LONG').targetPrice > 0, true);
 });
 
@@ -258,19 +261,19 @@ test('a stop-out waits for a fresh rejection while the same 15m bias remains', a
   assert.equal(intent.afterSignalAt, position.signalAt);
 });
 
-test('target reversals can follow a locked 5m boundary against unchanged 15m bias', async () => {
+test('target reversals can follow a locked 15m boundary against unchanged 15m bias', async () => {
   const { bot } = makeFixture();
   await bot.initialize();
   await bot.tick();
   const row = bot.trendRows().find((item) => item.instrumentId === 1);
-  const boundaryPrice = row.fiveMinute.swingHigh.price;
+  const boundaryPrice = row.entryCandle.swingHigh.price;
   bot.state.entryIntentByInstrument['1'] = {
     direction: 'SHORT',
     reason: 'TARGET_REVERSAL',
     afterSignalAt: row.signalAt - 1,
     boundaryPrice,
   };
-  const rawLast = bot.candleCache.get('AAA').fiveMinute.at(-1);
+  const rawLast = bot.candleCache.get('AAA').fifteenMinute.at(-1);
   rawLast.h = String(boundaryPrice + 0.1);
   const reversal = bot.trendRows().find((item) => item.instrumentId === 1);
   assert.equal(reversal.trend, 'UP');

@@ -6,8 +6,8 @@ const { calculateTrendSignal, TIMEFRAMES, SWING_CONFIRM_BARS } = require('./swin
 const { buildTradeSetup } = require('./trade-setup');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-15m-structure-5m-swing-rejection-compound-v3',
-  name: '15m Swing Structure · 5m Rejection · Compounding',
+  id: 'polymarket-15m-structure-15m-swing-rejection-compound-v4',
+  name: '15m Swing Structure · 15m Rejection · Compounding',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   leverage: 5,
@@ -19,7 +19,7 @@ const STRATEGY = Object.freeze({
   maxShorts: 10,
   scanIntervalMs: 5000,
   trendTimeframe: '15m',
-  entryTimeframe: '5m',
+  entryTimeframe: '15m',
   atrPeriod: 14,
   swingConfirmBars: SWING_CONFIRM_BARS,
   stopBufferAtr: 0.1,
@@ -27,17 +27,20 @@ const STRATEGY = Object.freeze({
   maxOpenRiskUsd: 250,
   rankingSource: 'Hyperliquid public perpetual-market candles and reference prices',
   executionSource: 'Polymarket Perps public mark prices and order books',
-  entryRules: 'Confirmed 15m swing structure defines the initial trend bias: higher highs and higher lows for longs, lower highs and lower lows for shorts. Use confirmed 5m swing highs/lows as range edges; enter only after a completed 5m candle wicks through an edge and closes back inside.',
+  entryRules: 'Confirmed 15m swing structure defines the trend bias: higher highs and higher lows for longs, lower highs and lower lows for shorts. Use confirmed 15m swing highs/lows as range edges; enter only after a completed 15m candle wicks through an edge and closes back inside.',
   positionRules: 'One open position per instrument. Base unit is $125 initial margin / about $625 notional at 5× when closed net equity is $5,000; unit size scales directly with closed net equity without a cap or floor. Maximum 10 longs and 10 shorts.',
-  exitRules: 'Stop 0.1× 5m ATR beyond the rejection wick. Lock the opposite confirmed 5m swing as the target at entry. Close when that target is touched, then wait for the opposite rejection before reversing. After a stop, wait for a fresh rejection while the original 15m bias remains valid.',
+  exitRules: 'Stop 0.1× 15m ATR beyond the 15m rejection wick. Lock the opposite confirmed 15m swing as the target at entry. Close when that target is touched, then wait for the opposite 15m rejection before reversing. After a stop, wait for a fresh rejection while the original 15m bias remains valid.',
   riskRules: 'Base estimated initial stop risk is $25 per position and $250 across all open positions at $5,000 closed net equity; both limits scale proportionally without a cap or floor. Shared cross-margin paper account.',
 });
 
-const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-structure-5m-swing-rejection-reset-20261204-v1';
+const LEGACY_STRATEGY_IDS = new Set([
+  'polymarket-15m-structure-5m-swing-rejection-compound-v3',
+]);
+const HISTORY_RESET_REQUEST_ID = 'polymarket-15m-structure-15m-swing-rejection-reset-20261204-v2';
 const MAX_MARK_AGE_MS = 15_000;
 const MAX_BOOK_AGE_MS = 15_000;
 const MAX_REFERENCE_AGE_MS = 15_000;
-const MAX_SIGNAL_AGE_MS = TIMEFRAMES['5m'] + 20_000;
+const MAX_SIGNAL_AGE_MS = TIMEFRAMES[STRATEGY.entryTimeframe] + 20_000;
 const MAX_EVENTS = 300;
 const MAX_TRADES = 1000;
 const MAX_EQUITY_POINTS = 10_000;
@@ -51,7 +54,7 @@ function initialState(now = Date.now(), historyReset = null) {
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Loading 15m swing structure and confirmed 5m swing levels.',
+    statusMessage: 'Loading 15m swing structure and confirmed 15m swing levels.',
     account: {
       startingCapital: STRATEGY.startingCapital,
       cash: STRATEGY.startingCapital,
@@ -183,7 +186,8 @@ class PerpsTrendBot {
   }
 
   validateState(saved) {
-    if (!saved || saved.schemaVersion !== 1 || saved.strategyId !== STRATEGY.id
+    if (!saved || saved.schemaVersion !== 1
+      || (saved.strategyId !== STRATEGY.id && !LEGACY_STRATEGY_IDS.has(saved.strategyId))
       || !Array.isArray(saved.positions) || !Array.isArray(saved.trades)
       || !Array.isArray(saved.events) || !saved.account
       || Number(saved.account.startingCapital) !== STRATEGY.startingCapital
@@ -206,6 +210,13 @@ class PerpsTrendBot {
     if (saved) {
       this.validateState(saved);
       this.state = saved;
+      if (this.state.strategyId !== STRATEGY.id) {
+        const previousStrategyId = this.state.strategyId;
+        this.state.strategyId = STRATEGY.id;
+        this.event('STRATEGY_TIMEFRAME_UPDATED',
+          'New entries now use 15m trend and 15m rejection signals; existing positions keep their locked stops and targets.',
+          { previousStrategyId, strategyId: STRATEGY.id });
+      }
       this.state.status = 'starting';
       this.state.statusMessage = 'Restored the trend paper ledger; refreshing candles and prices.';
     }
@@ -450,9 +461,13 @@ class PerpsTrendBot {
       const markAt = Number(ticker?.timestamp);
       const cache = this.candleCache.get(baseAsset);
       const calculated = calculateTrendSignal(
-        cache?.fiveMinute || [],
+        cache?.fifteenMinute || [],
         cache?.fifteenMinute || [],
         now,
+        {
+          entryTimeframe: STRATEGY.entryTimeframe,
+          trendTimeframe: STRATEGY.trendTimeframe,
+        },
       );
       let intent = this.state.entryIntentByInstrument[instrumentId] || null;
       let direction = calculated.direction;
@@ -461,8 +476,8 @@ class PerpsTrendBot {
       let rejection = direction === 'LONG'
         ? calculated.longRejection : direction === 'SHORT' ? calculated.shortRejection : false;
       let rejectionBoundaryPrice = direction === 'LONG'
-        ? calculated.fiveMinute?.swingLow?.price
-        : direction === 'SHORT' ? calculated.fiveMinute?.swingHigh?.price : null;
+        ? calculated.entryCandle?.swingLow?.price
+        : direction === 'SHORT' ? calculated.entryCandle?.swingHigh?.price : null;
 
       if (intent?.reason === 'STOP_REENTRY') {
         const biasMatches = (intent.direction === 'LONG' && calculated.trend === 'UP')
@@ -471,9 +486,9 @@ class PerpsTrendBot {
           direction = intent.direction;
           rejection = direction === 'LONG' ? calculated.longRejection : calculated.shortRejection;
           rejectionBoundaryPrice = direction === 'LONG'
-            ? calculated.fiveMinute?.swingLow?.price
-            : calculated.fiveMinute?.swingHigh?.price;
-          entryReason = `Fresh 5m rejection after stop; 15m ${calculated.trend.toLowerCase()} structure still holds.`;
+            ? calculated.entryCandle?.swingLow?.price
+            : calculated.entryCandle?.swingHigh?.price;
+          entryReason = `Fresh 15m rejection after stop; 15m ${calculated.trend.toLowerCase()} structure still holds.`;
         } else {
           delete this.state.entryIntentByInstrument[instrumentId];
           intent = null;
@@ -481,21 +496,21 @@ class PerpsTrendBot {
       } else if (intent?.reason === 'TARGET_REVERSAL') {
         direction = intent.direction;
         rejectionBoundaryPrice = Number(intent.boundaryPrice);
-        const candle = calculated.fiveMinute;
+        const candle = calculated.entryCandle;
         rejection = direction === 'LONG'
           ? Number(candle?.low) < rejectionBoundaryPrice
             && Number(candle?.close) > rejectionBoundaryPrice
           : Number(candle?.high) > rejectionBoundaryPrice
             && Number(candle?.close) < rejectionBoundaryPrice;
-        entryReason = `Opposite-side 5m rejection after the prior swing target; reversal follows the range cycle.`;
+        entryReason = `Opposite-side 15m rejection after the prior swing target; reversal follows the range cycle.`;
       }
 
       const targetPrice = direction === 'LONG'
-        ? calculated.fiveMinute?.swingHigh?.price
-        : direction === 'SHORT' ? calculated.fiveMinute?.swingLow?.price : null;
+        ? calculated.entryCandle?.swingHigh?.price
+        : direction === 'SHORT' ? calculated.entryCandle?.swingLow?.price : null;
       const rejectionWickPrice = direction === 'LONG'
-        ? calculated.fiveMinute?.rejectionWickLow
-        : direction === 'SHORT' ? calculated.fiveMinute?.rejectionWickHigh : null;
+        ? calculated.entryCandle?.rejectionWickLow
+        : direction === 'SHORT' ? calculated.entryCandle?.rejectionWickHigh : null;
       const row = {
         instrumentId: Number(instrument.instrument_id),
         symbol: String(instrument.symbol),
@@ -518,7 +533,7 @@ class PerpsTrendBot {
         polymarketMark: Number.isFinite(mark) && mark > 0 ? mark : null,
         polymarketMarkAt: Number.isFinite(markAt) ? markAt : null,
         basisGapPercent: reference?.mark > 0 && mark > 0 ? (mark / reference.mark - 1) * 100 : null,
-        fiveMinute: calculated.fiveMinute || null,
+        entryCandle: calculated.entryCandle || null,
         fifteenMinute: calculated.fifteenMinute || null,
       };
       if (row.ready && row.direction && rejection) {
@@ -530,7 +545,7 @@ class PerpsTrendBot {
           row.reason = 'Waiting for a fresh Polymarket execution mark.';
         } else if (now - row.signalAt > MAX_SIGNAL_AGE_MS) {
           row.status = 'SIGNAL_EXPIRED';
-          row.reason = 'The 5m rejection candle is too old to enter.';
+          row.reason = 'The 15m rejection candle is too old to enter.';
         } else if (intent && row.signalAt <= Number(intent.afterSignalAt || 0)) {
           row.reason = 'Waiting for a new rejection candle after the last exit.';
         } else if (!(row.targetPrice > 0) || !(row.rejectionWickPrice > 0)) {
@@ -693,7 +708,7 @@ class PerpsTrendBot {
       String(row.instrument_id) === String(candidate.instrumentId));
     const metadata = this.state.instruments[String(candidate.instrumentId)];
     if (!instrument || !metadata || this.positionFor(candidate.instrumentId)) return false;
-    if (!(candidate.fiveMinute?.atrPercent > 0)
+    if (!(candidate.entryCandle?.atrPercent > 0)
       || this.clock() - candidate.signalAt > MAX_SIGNAL_AGE_MS) return false;
 
     const sizing = this.sizingTerms();
@@ -737,7 +752,7 @@ class PerpsTrendBot {
       return false;
     }
 
-    const stopBuffer = candidate.fiveMinute.atr * STRATEGY.stopBufferAtr;
+    const stopBuffer = candidate.entryCandle.atr * STRATEGY.stopBufferAtr;
     const stopPrice = sign > 0
       ? candidate.rejectionWickPrice - stopBuffer
       : candidate.rejectionWickPrice + stopBuffer;
@@ -795,13 +810,14 @@ class PerpsTrendBot {
       referenceMarkAtEntry: candidate.referenceMark,
       signalAt: candidate.signalAt,
       trendAtEntry: candidate.trend,
-      swingSupportAtEntry: candidate.fiveMinute.swingLow?.price ?? null,
-      swingResistanceAtEntry: candidate.fiveMinute.swingHigh?.price ?? null,
+      swingSupportAtEntry: candidate.entryCandle.swingLow?.price ?? null,
+      swingResistanceAtEntry: candidate.entryCandle.swingHigh?.price ?? null,
       rejectionBoundaryPrice: candidate.rejectionBoundaryPrice,
       rejectionWickPrice: candidate.rejectionWickPrice,
       targetPrice,
-      atr5m: candidate.fiveMinute.atr,
-      atr5mPercent: candidate.fiveMinute.atrPercent,
+      entryTimeframe: STRATEGY.entryTimeframe,
+      entryAtr: candidate.entryCandle.atr,
+      entryAtrPercent: candidate.entryCandle.atrPercent,
       stopBufferPrice: stopBuffer,
       initialStopPrice: stopPrice,
       stopPrice,
@@ -816,7 +832,7 @@ class PerpsTrendBot {
       lastBookAt: book.timestamp,
       fundingQuote: null,
       lastFundingAt: 0,
-      lastDecision: `${candidate.direction} after a 5m wick-through rejection; stop 0.1 ATR beyond wick and target locked to the opposite confirmed swing.`,
+      lastDecision: `${candidate.direction} after a 15m wick-through rejection; stop 0.1 ATR beyond wick and target locked to the opposite confirmed swing.`,
     };
     const ticker = this.lastTickerRows.find((row) =>
       String(row.instrument_id) === String(candidate.instrumentId));
@@ -852,7 +868,7 @@ class PerpsTrendBot {
     this.state.entryIntentByInstrument ||= {};
     delete this.state.entryIntentByInstrument[String(candidate.instrumentId)];
     this.event('POSITION_OPENED',
-      `${candidate.direction} ${candidate.symbol} after a confirmed 5m swing rejection; target $${targetPrice.toFixed(6)}, stop $${stopPrice.toFixed(6)}; $${notional.toFixed(2)} notional at ${latestAccount.sizeMultiplier.toFixed(4)}× size, $${margin.toFixed(2)} shared cross-margin, $${initialRiskUsd.toFixed(2)} estimated stop risk.`);
+      `${candidate.direction} ${candidate.symbol} after a confirmed 15m swing rejection; target $${targetPrice.toFixed(6)}, stop $${stopPrice.toFixed(6)}; $${notional.toFixed(2)} notional at ${latestAccount.sizeMultiplier.toFixed(4)}× size, $${margin.toFixed(2)} shared cross-margin, $${initialRiskUsd.toFixed(2)} estimated stop risk.`);
     return true;
   }
 
@@ -943,7 +959,7 @@ class PerpsTrendBot {
       this.state.status = errors.length ? 'running_with_warnings' : 'running';
       this.state.statusMessage = errors.length
         ? errors.slice(0, 3).join(' · ')
-        : `15m swing-structure / 5m rejection scan: ${trendReady}/${this.instrumentRows.length} symbols ready; ${this.state.trend.longSignalCount} long and ${this.state.trend.shortSignalCount} short entries eligible; ${this.state.positions.length}/${STRATEGY.maxPositions} positions open.`;
+        : `15m swing-structure / 15m rejection scan: ${trendReady}/${this.instrumentRows.length} symbols ready; ${this.state.trend.longSignalCount} long and ${this.state.trend.shortSignalCount} short entries eligible; ${this.state.positions.length}/${STRATEGY.maxPositions} positions open.`;
     } catch (error) {
       this.state.status = 'waiting';
       this.state.statusMessage = error.message;

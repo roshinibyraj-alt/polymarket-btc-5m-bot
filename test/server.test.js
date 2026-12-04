@@ -55,7 +55,8 @@ test('dashboard explains the active swing strategy and exposes transparent trade
   assert.match(html, /Trend Desk/);
   assert.match(html, /15-minute trend structure/);
   assert.match(html, /completed candle wicks through a confirmed swing edge/);
-  assert.match(html, /0\.1 × 5m ATR/);
+  assert.match(html, /0\.1 × 15m ATR/);
+  assert.match(html, /15m swing-target exits/);
   assert.match(html, /Trade setup/);
   assert.match(html, /not a calibrated win probability/);
   assert.match(html, /cost estimates exclude funding and slippage/i);

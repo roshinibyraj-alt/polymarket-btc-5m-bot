@@ -81,6 +81,24 @@ test('a touch without a wick-through-and-close-back is not an entry', () => {
   assert.equal(noSweep.direction, null);
 });
 
+test('15m trend and entry use the same completed 15m rejection candle', () => {
+  const now = 2_000_000_000_000;
+  const fifteen = candles({ now, interval: 900_000, count: 60, trend: 'UP' });
+  const options = { entryTimeframe: '15m', trendTimeframe: '15m' };
+  const beforeRejection = calculateTrendSignal(fifteen, fifteen, now, options);
+  assert.equal(beforeRejection.ready, true);
+  fifteen.at(-1).l = String(beforeRejection.entryCandle.swingLow.price - 0.1);
+
+  const signal = calculateTrendSignal(fifteen, fifteen, now, options);
+  assert.equal(signal.trend, 'UP');
+  assert.equal(signal.direction, 'LONG');
+  assert.equal(signal.entryTimeframe, '15m');
+  assert.equal(signal.entryCandle.timeframe, '15m');
+  assert.equal(signal.signalAt, Number(fifteen.at(-1).T));
+  assert.ok(signal.entryCandle.atr > 0);
+  assert.equal(signal.fiveMinute, undefined);
+});
+
 test('a pivot is confirmed only after two candles form on its right', () => {
   const rows = [10, 12, 11, 13, 12, 15, 13, 14, 12, 16].map((value, index) => ({
     high: value + 0.2,
