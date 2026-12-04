@@ -115,6 +115,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     set('tradeSetups',rows.map(function(s){
       var status=s.status||'WAITING',direction=s.direction||'NO BIAS';
       var chip=status==='READY'?'READY':status==='POSITION_OPEN'?'POSITION OPEN':status.replaceAll('_',' ');
+      if(status==='POSITION_OPEN')return'<article class="setup-card '+esc(s.direction||'')+'"><div class="signal-top"><div><div class="symbol">'+esc(s.symbol)+' · '+esc(direction)+'</div><div class="reason">'+esc(s.confidenceLabel||'Already holding this side')+'</div></div><span class="chip WAIT">'+esc(chip)+'</span></div><div class="reason">No duplicate entry suggested. The active position’s stop and target are shown in Open Positions.</div></article>';
       var rr=num(s.riskRewardMultiple)?Number(s.riskRewardMultiple).toFixed(2)+'R':'—';
       var stop=s.stopPrice==null?'Set after rejection':price(s.stopPrice);
       var setupChecks=Array.isArray(s.checks)?'<div class="setup-note">'+s.checks.map(esc).join(' · ')+'</div>':'';
