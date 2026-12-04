@@ -1,30 +1,24 @@
-# Polymarket trend desk — paper bot
+# Polymarket BTC hedge desk — paper bot
 
-The active strategy is a **paper-only** cross-margin simulator. It does not sign transactions or place real orders, and startup refuses to run when `LIVE_TRADING=true`.
+The active strategy is a **paper-only** BTC perpetual simulator. It does not sign transactions or place live orders. Startup rejects `LIVE_TRADING=true`.
 
 ## Strategy
 
-- Scan eligible crypto perpetuals every **5 seconds**; refresh closed candle history only at 5-minute and 15-minute boundaries.
-- Use Hyperliquid public 15-minute candles for both trend and entry signals. Confirm swing pivots only after **two completed candles on each side**. UP requires the latest two swing highs and lows to both rise; DOWN requires both to fall. Mixed structure means no initial entry.
-- Use the latest confirmed 15-minute swing high and low as the range. A long rejection requires a completed 15-minute candle to wick below the swing low and close back above it; a short rejection is the mirror image. Initial entries must align with the 15-minute structure.
-- Place the stop **0.1 × 15-minute ATR beyond the rejection candle’s wick**. Lock the opposite confirmed 15-minute swing as the target when entering; close the position at its first touch.
-- After a target exit, wait for a fresh rejection at that boundary, then reverse direction even if the 15-minute structure has not changed. After a stop-out, only re-enter on a new rejection while the original 15-minute bias remains valid. Stale, incomplete, or gapped candle history cannot trigger entries.
-- One position per instrument. At $5,000 closed net equity, each entry starts at **$125 initial margin**, or about **$625 notional at 5× leverage**. After a position fully closes, the next unit is `$625 × (closed net equity / $5,000)` with **no size cap or floor**. Only closed P&L after entry/exit fees and funding changes this balance; open positions are never resized. The shared cross-margin account allows at most **10 long and 10 short positions**. Base estimated stop-risk limits are **$25 per position** and **$250 total** at $5,000, and both scale by the same equity multiplier without a separate cap or floor.
-- One position per instrument. At $5,000 closed net equity, each entry starts at **$125 initial margin**, or about **$625 notional at 5× leverage**. After a position fully closes, the next unit is `$625 × (closed net equity / $5,000)` with **no size cap or floor**. Only closed P&L after entry/exit fees and funding changes this balance; open positions are never resized. The shared cross-margin account allows at most **10 long and 10 short positions**. Base estimated stop-risk limits are **$25 per position** and **$250 total** at $5,000, and both scale by the same equity multiplier without a separate cap or floor.
-- Entries require enough current book depth to sweep the complete unit; no partial unit is invented. Triggered exits sweep fresh opposing-side depth and any unfilled exit remainder stays active until closed.
-- Taker fees are deducted using the public fee schedule, with the documented tier-0 crypto estimate when the live fee endpoint omits crypto. Funding is estimated at the published hourly settlement time using the latest available rate and mark.
-- Cross-margin availability is shared across all positions; insufficient free margin blocks new entries. This paper model does not reproduce exchange liquidation, insurance, or auto-deleveraging.
+- Use only the Polymarket `BTC-USD` perpetual. Trigger decisions from its fresh mark price; simulate fills by sweeping fresh visible Polymarket book depth.
+- Start each round immediately when a fresh mark, a valid trailing BTC range, and enough book depth are available. Open one long and one short together.
+- Set total initial margin to **1% of closed net equity**, split equally between the two sides. At $5,000 closed equity that is $25 margin per side, about $1,250 notional per side at 50×.
+- Estimate the gap from the high-low range of the latest 15 minutes of Hyperliquid BTC 5-minute candles. Lock that dollar gap at round start; it stays fixed through all adds and reversals.
+- On the first one-gap move from the round anchor, close the opposing hedge and add one base unit in the move direction. At one gap against the active side, close it and open the opposite side at twice the previous unit count. Continue doubling only while the fresh book, shared cross margin, and BTC 50× risk tier permit it.
+- If a doubled reversal is unaffordable or the BTC risk tier no longer supports 50×, leave the current position open and wait for its fixed-gap target. There is no separate stop. When the active side reaches its target one gap in its direction, close the round and immediately try to start a fresh paired round at the current mark.
+- Recalculate the base margin only when a round closes, using **closed net equity after realized P&L, fees, and funding**. Floating P&L never changes the base size.
+- Taker fees use the published fee schedule, with the documented tier-0 crypto estimate when the live fee endpoint omits crypto. Funding uses the last observed rate and published settlement time. The paper model does not simulate liquidation, insurance, or auto-deleveraging.
 
-## Data-source boundary
+The BTC market currently advertises 50× only below its $250,000 risk-tier threshold; higher tiers require lower leverage. The bot blocks new exposure when its chosen 50× setting is no longer supported, rather than silently lowering leverage.
 
-Polymarket's public ticker feed supplies execution marks, funding, and order books; it does not provide the historical candles used by this strategy. Hyperliquid supplies 5-minute/15-minute candles and reference prices. The two venues can diverge; the dashboard labels both sources and fills are modeled from Polymarket books. An instrument without a matching reference symbol or at least 5× supported leverage is excluded.
+## Dashboard and history
 
-## Trade setup panel
+The dashboard shows the live round, locked gap, entry/target/reversal levels, side sizes, realistic paper fills, fees/funding, and an estimated net-equity curve sampled every 30 seconds. The curve includes floating P&L and estimated exit fees; compounding uses closed net equity only.
 
-The dashboard derives a read-only trade plan from the same 15-minute trend and rejection checks used by the paper strategy. Confirmed plans show a current Polymarket mark as an entry reference, the 0.1× 15-minute ATR wick stop, the opposite-swing target, and estimated risk/reward after modeled taker fees. Waiting plans do not invent a stop before a rejection wick exists. The setup is not a calibrated probability or a separate order; estimates exclude funding and slippage, and actual paper fills still use a fresh Polymarket book sweep.
+The active paper ledger remains `top-movers-paper-v5.json` on Railway’s `/data` volume. The strategy reset marker archives the previous ledger before starting a fresh $5,000 account. The fresh round may create two new opening records immediately after reset; those are new-strategy fills, not retained history.
 
-## History and verification
-
-The active ledger is `top-movers-paper-v5.json` on the Railway `/data` volume. A one-time reset request archives the current ledger with its request ID before starting fresh at $5,000; the archive is retained and the active file is replaced. The reset marker persists so restarts do not reset it again. The fresh ledger uses a $625 notional unit, then compounds from closed net results.
-
-Run `npm test` for the strategy-specific tests. The dashboard is served at `/`; `/api/state` is read-only and `/api/healthz` reports service health.
+Run `npm test` for the test suite. The dashboard is at `/`; `/api/state` is read-only and `/api/healthz` reports service health.

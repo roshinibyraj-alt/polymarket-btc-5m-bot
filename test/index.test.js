@@ -6,7 +6,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { archivePreviousLedger, startApplication } = require('../index');
-const { HISTORY_RESET_REQUEST_ID, STRATEGY } = require('../trend-bot');
+const { HISTORY_RESET_REQUEST_ID, STRATEGY } = require('../btc-hedge-bot');
 
 test('first movers startup archives prior paper history without changing its source file', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'movers-index-'));
@@ -32,7 +32,7 @@ test('first movers startup archives prior paper history without changing its sou
   }
 });
 
-test('trend strategy reset archives the active v2 ledger and counts archived open positions', async () => {
+test('BTC strategy reset archives the active v2 ledger and counts archived open positions', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-reset-'));
   try {
     const previousPath = path.join(directory, 'top-movers-paper-v2.json');
@@ -61,7 +61,7 @@ test('trend strategy reset archives the active v2 ledger and counts archived ope
   }
 });
 
-test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and serves the dashboard', async () => {
+test('BTC strategy startup archives old history, opens the fresh paired round, and serves the dashboard', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-app-start-'));
   const previousPath = path.join(directory, 'top-movers-paper-v4.json');
   const previous = JSON.stringify({
@@ -76,18 +76,43 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
     },
   });
   await fs.writeFile(previousPath, previous);
+  let sequence = 0;
+  const instrument = {
+    instrument_id: 6,
+    symbol: 'BTC-USD',
+    base_asset: 'BTC',
+    instrument_type: 'perpetual',
+    category: 'crypto',
+    close_only: false,
+    post_only: false,
+    max_leverage: 50,
+    quantity_decimals: 5,
+    price_decimals: 1,
+    min_notional: '10',
+    funding_interval: '1h',
+    risk_tiers: [{ lower_bound: '0', max_leverage: 50 }, { lower_bound: '250000', max_leverage: 25 }],
+  };
   const api = {
-    instruments: async () => [],
+    instruments: async () => [instrument],
     fees: async () => ({ fee_schedule: [] }),
-    tickers: async () => [],
-    book: async () => { throw new Error('no instruments should request a book'); },
+    tickers: async () => [{
+      instrument_id: 6, symbol: 'BTC-USD', mark_price: '50000', index_price: '50000',
+      timestamp: Date.now(), funding_rate: '0.00001', next_funding: Date.now() + 3_600_000,
+    }],
+    book: async () => ({
+      instrument_id: 6, timestamp: Date.now(), sequence: ++sequence,
+      bids: [[49999.9, 1]], asks: [[50000.1, 1]],
+    }),
   };
   const referenceApi = {
-    marketSnapshot: async () => [
-      { universe: [{ name: 'BTC' }] },
-      [{ markPx: '100', prevDayPx: '100' }],
-    ],
-    candles: async () => { throw new Error('no instruments should request candles'); },
+    candles: async () => {
+      const now = Date.now();
+      return [0, 1, 2].map((index) => ({
+        t: now - (3 - index) * 5 * 60_000,
+        T: now - (2 - index) * 5 * 60_000 - 1,
+        h: '50100', l: '50000', c: '50050',
+      }));
+    },
   };
   let application;
   try {
@@ -98,21 +123,22 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
       referenceApi,
       listen: true,
     });
-    for (let attempt = 0; attempt < 30 && application.bot.snapshot().status === 'starting'; attempt += 1) {
+    for (let attempt = 0; attempt < 50 && application.bot.snapshot().positions.length < 2; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
 
     const state = application.bot.snapshot();
-    assert.equal(state.strategyId, 'polymarket-15m-structure-15m-swing-rejection-compound-v4');
+    assert.equal(state.strategyId, STRATEGY.id);
     assert.equal(state.account.startingCapital, 5000);
     assert.equal(state.account.closedNetEquity, 5000);
-    assert.equal(state.positions.length, 0);
-    assert.equal(state.trades.length, 0);
+    assert.equal(state.positions.length, 2);
+    assert.equal(state.trades.length, 2);
+    assert.equal(state.round.gapUsd, 100);
+    assert.equal(state.round.phase, 'HEDGED');
     assert.equal(state.historyReset.archived, true);
     assert.equal(state.historyReset.previousTradeCount, 1);
     assert.equal(state.historyReset.previousOpenPositionCount, 20);
-    assert.equal(state.historyReset.archived, true);
-    assert.match(state.historyReset.requestId, /swing-rejection-reset/);
+    assert.match(state.historyReset.requestId, /rolling-range-double-reversal-reset/);
     assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
     assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
 
@@ -121,15 +147,17 @@ test('swing-strategy startup archives v4 history, writes a fresh v5 ledger, and 
     assert.equal(health.status, 200);
     const snapshot = await fetch(`http://127.0.0.1:${address.port}/api/state`);
     assert.equal(snapshot.status, 200);
-    assert.equal((await snapshot.json()).strategy.id, 'polymarket-15m-structure-15m-swing-rejection-compound-v4');
+    assert.equal((await snapshot.json()).strategy.id, STRATEGY.id);
     const page = await fetch(`http://127.0.0.1:${address.port}/`);
     const dashboard = await page.text();
-    assert.match(dashboard, /Trend Desk/);
-    assert.match(dashboard, /wicks through a confirmed swing edge/);
-    assert.doesNotMatch(dashboard, /5-bar break|EMA20 \/ EMA50/);
+    assert.match(dashboard, /BTC Hedge Desk/);
+    assert.match(dashboard, /Equity curve/);
+    assert.match(dashboard, /fixed gap per round/);
+    assert.doesNotMatch(dashboard, /15m trend structure|swing rejection/);
 
     const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v5.json'), 'utf8'));
-    assert.equal(saved.state.strategyId, 'polymarket-15m-structure-15m-swing-rejection-compound-v4');
+    assert.equal(saved.state.strategyId, STRATEGY.id);
+    assert.equal(saved.state.positions.length, 2);
   } finally {
     if (application) {
       await application.bot.stopAndFlush();
@@ -147,7 +175,7 @@ test('explicit reset archives active v5 history once and starts fresh at $5,000'
   const previousState = {
     schemaVersion: 1,
     strategyId: STRATEGY.id,
-    historyReset: { requestId: 'polymarket-15m-structure-5m-swing-rejection-reset-20261203-v1' },
+    historyReset: { requestId: 'polymarket-btc-rolling-range-double-reversal-reset-previous-v1' },
     account: { startingCapital: 5000, cash: 4789.88, closedNetEquity: 4532.71 },
     trades: [{ id: 'closed-one' }, { id: 'closed-two' }],
     tradeCounter: 18,

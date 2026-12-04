@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-15m-trend-5m-breakout-atr-compound-v2' },
+    strategy: { id: 'polymarket-btc-rolling-range-double-reversal-v1' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -45,29 +45,24 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains the active swing strategy and exposes transparent trade setups', async (t) => {
+test('dashboard explains the BTC hedge cycle and displays the equity curve', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /Trend Desk/);
-  assert.match(html, /15-minute trend structure/);
-  assert.match(html, /completed candle wicks through a confirmed swing edge/);
-  assert.match(html, /0\.1 × 15m ATR/);
-  assert.match(html, /15m swing-target exits/);
-  assert.match(html, /Trade setup/);
-  assert.match(html, /not a calibrated win probability/);
-  assert.match(html, /cost estimates exclude funding and slippage/i);
-  assert.match(html, /tradeSetups/);
-  assert.match(html, /Closed net sizing equity/);
-  assert.match(html, /no size cap or floor/i);
-  assert.match(html, /shared cross margin/);
+  assert.match(html, /BTC Hedge Desk/);
+  assert.match(html, /Equity curve/);
+  assert.match(html, /renderCurve/);
+  assert.match(html, /chart-start/);
+  assert.match(html, /fixed gap per round/);
+  assert.match(html, /Reverse and double/);
+  assert.match(html, /closed net equity only/i);
+  assert.match(html, /shared 50× cross margin/i);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
-  assert.doesNotMatch(html, /Top gainers|Bottom 10 by 24h change|fixed net P&amp;L/);
-  assert.doesNotMatch(html, /BTC Edge Lab/);
+  assert.doesNotMatch(html, /15m trend structure|swing rejection|Top gainers|BTC Edge Lab/);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

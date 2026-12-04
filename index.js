@@ -5,7 +5,7 @@ const path = require('node:path');
 const { PerpsPublicApi } = require('./perps-public-api');
 const { PerpsPaperStore } = require('./perps-paper-store');
 const { HyperliquidReferenceApi } = require('./hyperliquid-reference-api');
-const { PerpsTrendBot, STRATEGY, HISTORY_RESET_REQUEST_ID } = require('./trend-bot');
+const { BtcHedgeBot, STRATEGY, HISTORY_RESET_REQUEST_ID } = require('./btc-hedge-bot');
 const startServer = require('./server');
 
 async function archivePreviousLedger(previousPath) {
@@ -92,7 +92,7 @@ async function startApplication({
     throw new Error(`Perps paper-history storage is unavailable at ${path.dirname(resolvedStore.filePath)}.`);
   }
 
-  const resolvedBot = bot || new PerpsTrendBot({
+  const resolvedBot = bot || new BtcHedgeBot({
     api: api || new PerpsPublicApi(),
     referenceApi: referenceApi || new HyperliquidReferenceApi(),
     store: resolvedStore,
