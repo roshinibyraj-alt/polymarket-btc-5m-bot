@@ -45,19 +45,20 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains the BTC hedge cycle and displays the equity curve', async (t) => {
+test('dashboard explains the rolling-gap single-side strategy and displays the equity curve', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC Hedge Desk/);
+  assert.match(html, /BTC Rolling-Gap Desk/);
   assert.match(html, /Equity curve/);
   assert.match(html, /renderCurve/);
   assert.match(html, /chart-start/);
-  assert.match(html, /fixed gap per round/);
-  assert.match(html, /Reverse and double/);
+  assert.match(html, /refreshed every 5 minutes/);
+  assert.match(html, /Adverse reversal/);
+  assert.match(html, /2× estimated all-in costs/);
   assert.match(html, /closed net equity only/i);
   assert.match(html, /shared 50× cross margin/i);
   assert.match(html, /PAPER ONLY/);
