@@ -59,8 +59,10 @@ test('dashboard explains the rolling-gap single-side strategy and displays the e
   assert.match(html, /refreshed every 5 minutes/);
   assert.match(html, /Adverse reversal/);
   assert.match(html, /2× estimated all-in costs/);
-  assert.match(html, /0\.25% of current BTC notional/);
-  assert.match(html, /projected whole-round net P&L/);
+  assert.match(html, /0\.25% of current gross BTC notional/);
+  assert.match(html, /projected whole-round net/);
+  assert.match(html, /Keep every earlier leg open/);
+  assert.match(html, /Combined round net \/ target/);
   assert.match(html, /closed net equity only/i);
   assert.match(html, /shared 50× cross margin/i);
   assert.match(html, /PAPER ONLY/);

@@ -56,10 +56,10 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       <div class="stats">
         <div class="stat"><span>Round anchor · half-range gap</span><b id="anchorGap">—</b></div>
         <div class="stat"><span>Initial up / down triggers</span><b id="initialTriggers">—</b></div>
-        <div class="stat"><span>Single active side · units</span><b id="activeSide">—</b></div>
+        <div class="stat"><span>Latest leg · side / units</span><b id="activeSide">—</b></div>
         <div class="stat"><span>Target · reversal threshold</span><b id="targetReverse">—</b></div>
         <div class="stat"><span>Gap reference range</span><b id="referenceRange">—</b></div>
-        <div class="stat"><span>Round P&amp;L · fees · funding</span><b id="roundPnl">—</b></div>
+        <div class="stat"><span>Combined round net / target · fees · funding</span><b id="roundPnl">—</b></div>
       </div>
       <div id="roundDecision" class="reason"></div>
     </article>
@@ -67,7 +67,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
 
   <section class="section">
     <div class="section-head"><h2>Open BTC positions</h2><span id="positionMeta" class="small">Shared cross margin · 50×</span></div>
-    <div id="positions" class="positions"><div class="empty">No open position; waiting for the first one-gap move.</div></div>
+    <div id="positions" class="positions"><div class="empty">No open positions; waiting for the first one-gap move.</div></div>
   </section>
 
   <section class="section card">
@@ -163,13 +163,13 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('roundMeta').textContent=esc(r.id)+' · '+esc(r.status||r.phase);
       $('roundTitle').textContent=esc(r.id)+' · '+esc(r.phase.replaceAll('_',' '));
       $('phase').textContent=r.tradingPaused?'PAUSED':esc(r.phase.replaceAll('_',' '));$('phase').className='chip '+(r.tradingPaused?'WAIT':r.activeDirection||'WAIT');
-      $('roundReason').textContent=(r.tradingPaused?'Trading paused: '+(r.pauseReason||'waiting for a viable gap')+'. '+(s.positions&&s.positions.length?'Open position and targets are frozen. ':'Entry is held until the cost gate passes. '):'Gap = half the rolling 15-minute high-low range; refreshed every 5 minutes. Target updates only when gross target profit clears 2× estimated all-in costs. ')+esc(r.gapSource||'');
+      $('roundReason').textContent=(r.tradingPaused?'Trading paused: '+(r.pauseReason||'waiting for a viable gap')+'. '+(s.positions&&s.positions.length?'All open positions and targets are frozen. ':'Entry is held until the cost gate passes. '):'Gap = half the rolling 15-minute high-low range; refreshed every 5 minutes. Target updates only when gross target profit clears 2× estimated all-in costs. ')+esc(r.gapSource||'');
       $('anchorGap').textContent=price(r.anchorPrice)+' · '+money(r.gapUsd);
       $('initialTriggers').textContent=price(r.upperTrigger)+' / '+price(r.lowerTrigger);
       $('activeSide').textContent=(r.activeDirection||r.pendingDirection||'NONE')+' · '+(r.activeUnits==null?(r.pendingDirection?'entry pending':'waiting for first move'):r.activeUnits);
       $('targetReverse').textContent=price(r.targetPrice)+' / '+price(r.reversalPrice);
       $('referenceRange').textContent=price(r.gapHigh)+'–'+price(r.gapLow)+' · '+money(r.gapRawRangeUsd)+' ÷ 2 → '+money(r.gapUsd)+' applied · '+esc(r.gapCandleCount)+' candles · refreshed '+time(r.gapUpdatedAt);
-      $('roundPnl').textContent=signed(Number(r.realizedGross||0)-Number(r.fees||0)+Number(r.fundingPnl||0))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
+      $('roundPnl').textContent=(r.liveNetPnl==null?'— / —':signed(r.liveNetPnl)+' / '+money(r.requiredNetProfit))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
       var cost=r.costCheck?' Cost gate: gross '+money(r.costCheck.grossTargetPnl)+' vs 2× costs '+(num(r.costCheck.estimatedCosts)?money(Number(r.costCheck.estimatedCosts)*2):'not available')+'.':'';
       var profitCheck=r.takeProfitProfitCheck;
       var profitGate=profitCheck?' Round net gate: projected '+money(profitCheck.projectedRoundNetPnl)+' / required '+money(profitCheck.requiredNetProfit)+' ('+esc(profitCheck.targetPercent)+'% of '+money(profitCheck.currentNotional)+') · '+(profitCheck.passed?'PASS':'WAIT')+'.':'';
@@ -180,16 +180,17 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       ['anchorGap','initialTriggers','activeSide','targetReverse','referenceRange','roundPnl','roundDecision'].forEach(function(id){$(id).textContent='—'});
     }
     renderPositions(s.positions);
-    $('positionMeta').textContent=(a.openPositionCount||0)+' open position · '+money(a.openLongNotional)+' long / '+money(a.openShortNotional)+' short · shared 50× cross margin';
+    var openCount=Number(a.openPositionCount)||0;
+    $('positionMeta').textContent=openCount+' open '+(openCount===1?'position':'positions')+' · '+money(a.openLongNotional)+' long / '+money(a.openShortNotional)+' short · shared 50× cross margin';
     $('tradeMeta').textContent=(s.trades||[]).length+' fills in active history';
     renderTrades(s.trades);
     var rules=[
       ['Choose one side','Anchor at the current BTC mark; open only after a one-gap rise or fall. The initial margin is 1% of closed net equity.'],
       ['Refresh volatility gap','Set the gap to half the rolling 15-minute BTC candle high-low range. Recalculate every 5 minutes.'],
       ['Adjust target and reversal','When the new gap passes the fee gate, update both levels from the active entry mark.'],
-      ['Take profit and switch','At a one-gap favorable move, close only when projected whole-round net P&L after accumulated fees, funding, and exit costs reaches 0.25% of current BTC notional; then start the opposite round.'],
-      ['Adverse reversal','At a one-gap move against the position, reverse into the other side at double the prior units, subject to cross-margin and risk-tier checks.'],
-      ['Pause when costs dominate','Require projected gross target profit ≥ 2× estimated entry/exit fees, slippage, and one funding interval. Otherwise keep the position open and freeze its target.'],
+      ['Take profit and switch','At a one-gap favorable move, close all round legs only when projected whole-round net after fees, funding, and executable exit costs reaches 0.25% of current gross BTC notional; then start the opposite round.'],
+      ['Adverse reversal','Keep every earlier leg open. At a one-gap move against the active leg, add the opposite side at twice that leg’s units, subject to cross-margin and risk-tier checks.'],
+      ['Pause when costs dominate','Require projected gross target profit ≥ 2× estimated entry/exit fees, slippage, and one funding interval. Otherwise freeze all positions and targets.'],
       ['Realistic paper fills','Trigger on Polymarket BTC perp mark; simulate book-depth sweeps, taker fees, slippage, and funding.'],
       ['Compounding and risk','Recalculate the 1% base only from closed net equity. Paper-only 50× cross margin; no liquidation simulation or guaranteed capital protection.']
     ];
