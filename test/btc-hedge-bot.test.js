@@ -100,6 +100,7 @@ test('strategy is BTC-only, paper-only, cross-margin at 50x with one-sided 1% ma
   assert.equal(STRATEGY.gapFraction, 0.5);
   assert.equal(STRATEGY.gapRefreshIntervalMs, 5 * 60_000);
   assert.equal(STRATEGY.costCoverageMultiple, 2);
+  assert.equal(STRATEGY.netProfitTargetPercent, 0.25);
 });
 
 test('trailing candle range is absolute, recent, and rounded up to market tick size', () => {
@@ -187,6 +188,11 @@ test('adverse gap doubles the side; TP closes and immediately opens the opposite
   assert.equal(bot.state.completedRounds.length, 1);
   assert.equal(bot.state.completedRounds[0].id, firstRoundId);
   assert.equal(bot.state.completedRounds[0].status, 'TAKE_PROFIT_COMPLETE');
+  assert.equal(bot.state.completedRounds[0].takeProfitProfitCheck.passed, true);
+  assert.ok(
+    bot.state.completedRounds[0].netPnl
+      >= bot.state.completedRounds[0].takeProfitProfitCheck.requiredNetProfit,
+  );
   assert.equal(bot.state.round.id, 'btc-round-2');
   assert.equal(bot.state.round.gapUsd, 500);
   assert.equal(bot.state.round.phase, 'DIRECTIONAL');
@@ -195,6 +201,46 @@ test('adverse gap doubles the side; TP closes and immediately opens the opposite
   assert.equal(bot.state.positions[0].direction, 'LONG');
   assert.equal(bot.state.account.closedNetEquity > 5000, true);
   assert.equal(bot.state.round.baseEquity, bot.state.account.closedNetEquity);
+});
+
+test('a gap touch cannot close or restart until whole-round net clears 0.25% of current notional', async () => {
+  const { bot, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  clock.setMark(50_500);
+  await bot.tick();
+
+  const firstRoundId = bot.state.round.id;
+  const previousLoss = 100;
+  bot.state.round.realizedGross -= previousLoss;
+  bot.state.account.realizedPnl -= previousLoss;
+  bot.state.account.cash -= previousLoss;
+
+  clock.setMark(51_000);
+  await bot.tick();
+  assert.equal(bot.state.round.id, firstRoundId);
+  assert.equal(bot.state.round.phase, 'DIRECTIONAL');
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.round.takeProfitProfitCheck.passed, false);
+  assert.ok(
+    bot.state.round.takeProfitProfitCheck.projectedRoundNetPnl
+      < bot.state.round.takeProfitProfitCheck.requiredNetProfit,
+  );
+  assert.match(bot.state.round.lastDecision, /projected round net/);
+
+  bot.state.round.realizedGross += previousLoss;
+  bot.state.account.realizedPnl += previousLoss;
+  bot.state.account.cash += previousLoss;
+  clock.advance();
+  await bot.tick();
+  assert.equal(bot.state.completedRounds[0].id, firstRoundId);
+  assert.equal(bot.state.completedRounds[0].takeProfitProfitCheck.passed, true);
+  assert.ok(
+    bot.state.completedRounds[0].netPnl
+      >= bot.state.completedRounds[0].takeProfitProfitCheck.requiredNetProfit,
+  );
+  assert.equal(bot.state.round.id, 'btc-round-2');
+  assert.equal(bot.state.round.activeDirection, 'SHORT');
 });
 
 test('an unaffordable double reversal leaves the current side open', async () => {

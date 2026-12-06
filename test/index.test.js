@@ -154,6 +154,7 @@ test('BTC strategy startup archives old history, waits for the first move, and s
     assert.match(dashboard, /Equity curve/);
     assert.match(dashboard, /refreshed every 5 minutes/);
     assert.match(dashboard, /2× estimated all-in costs/);
+    assert.match(dashboard, /0\.25% of current BTC notional/);
     assert.doesNotMatch(dashboard, /15m trend structure|swing rejection/);
 
     const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v5.json'), 'utf8'));

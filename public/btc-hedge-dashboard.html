@@ -171,7 +171,9 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('referenceRange').textContent=price(r.gapHigh)+'–'+price(r.gapLow)+' · '+money(r.gapRawRangeUsd)+' ÷ 2 → '+money(r.gapUsd)+' applied · '+esc(r.gapCandleCount)+' candles · refreshed '+time(r.gapUpdatedAt);
       $('roundPnl').textContent=signed(Number(r.realizedGross||0)-Number(r.fees||0)+Number(r.fundingPnl||0))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
       var cost=r.costCheck?' Cost gate: gross '+money(r.costCheck.grossTargetPnl)+' vs 2× costs '+(num(r.costCheck.estimatedCosts)?money(Number(r.costCheck.estimatedCosts)*2):'not available')+'.':'';
-      $('roundDecision').textContent=(r.lastDecision||'')+cost+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
+      var profitCheck=r.takeProfitProfitCheck;
+      var profitGate=profitCheck?' Round net gate: projected '+money(profitCheck.projectedRoundNetPnl)+' / required '+money(profitCheck.requiredNetProfit)+' ('+esc(profitCheck.targetPercent)+'% of '+money(profitCheck.currentNotional)+') · '+(profitCheck.passed?'PASS':'WAIT')+'.':'';
+      $('roundDecision').textContent=(r.lastDecision||'')+cost+profitGate+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
     }else{
       $('roundMeta').textContent='No active round';$('roundTitle').textContent='Waiting for the next single-side round';
       $('phase').textContent='WAITING';$('phase').className='chip WAIT';$('roundReason').textContent='The next round starts after the active position closes; the first one-gap move selects its side.';
@@ -185,7 +187,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       ['Choose one side','Anchor at the current BTC mark; open only after a one-gap rise or fall. The initial margin is 1% of closed net equity.'],
       ['Refresh volatility gap','Set the gap to half the rolling 15-minute BTC candle high-low range. Recalculate every 5 minutes.'],
       ['Adjust target and reversal','When the new gap passes the fee gate, update both levels from the active entry mark.'],
-      ['Take profit and switch','At a one-gap favorable move, close and immediately start a new round in the opposite direction.'],
+      ['Take profit and switch','At a one-gap favorable move, close only when projected whole-round net P&L after accumulated fees, funding, and exit costs reaches 0.25% of current BTC notional; then start the opposite round.'],
       ['Adverse reversal','At a one-gap move against the position, reverse into the other side at double the prior units, subject to cross-margin and risk-tier checks.'],
       ['Pause when costs dominate','Require projected gross target profit ≥ 2× estimated entry/exit fees, slippage, and one funding interval. Otherwise keep the position open and freeze its target.'],
       ['Realistic paper fills','Trigger on Polymarket BTC perp mark; simulate book-depth sweeps, taker fees, slippage, and funding.'],

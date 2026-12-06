@@ -19,11 +19,12 @@ const STRATEGY = Object.freeze({
   roundMarginFraction: 0.01,
   reversalMultiplier: 2,
   costCoverageMultiple: 2,
+  netProfitTargetPercent: 0.25,
   executionSource: 'Polymarket BTC perpetual mark triggers; Polymarket public order-book sweeps for paper fills',
   gapSource: 'Half of the Hyperliquid BTC 5-minute-candle high-low range over the trailing 15 minutes',
   entryRules: 'Anchor one round at the current BTC mark and wait for the first one-gap move up or down; open only one position in that direction. After a profitable gap exit, immediately open the opposite side.',
   positionRules: 'The initial single-side unit uses 1% of closed net equity as margin. Reversals after an adverse one-gap move double the prior unit count. Recalculate the base after a take-profit completes the round; never size from unrealized P&L.',
-  exitRules: 'Take profit one current gap in the position direction and reverse immediately after a profitable close. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. If gross target profit is less than 2× estimated all-in costs, freeze the position and its target; do not trade until the gap is viable again.',
+  exitRules: 'Take profit one current gap in the position direction, but close/restart only when projected net P&L for the whole round, after accumulated fees, funding, and executable exit costs, is at least 0.25% of current BTC notional. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. If gross target profit is less than 2× estimated all-in costs, freeze the position and its target; do not trade until the gap is viable again.',
   riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×. A cost pause leaves the current position open and exposed. These checks do not model exchange liquidation or guarantee capital protection.',
 });
 
@@ -1007,6 +1008,7 @@ class BtcHedgeBot {
       realizedGross: 0,
       fees: 0,
       fundingPnl: 0,
+      takeProfitProfitCheck: null,
       lastDecision: immediateDirection
         ? `New round will open ${immediateDirection} immediately, subject to the 2× all-in-cost gate.`
         : `Waiting for the first one-gap move from $${mark.toFixed(2)} to choose a single side.`,
@@ -1111,22 +1113,54 @@ class BtcHedgeBot {
     const round = this.state.round;
     if (!round) return false;
     const nextDirection = round.activeDirection === 'LONG' ? 'SHORT' : 'LONG';
-    round.phase = 'TAKE_PROFIT_CLOSING';
-    round.status = 'TAKE_PROFIT_CLOSING';
-    round.lastDecision = 'Gap target touched; sweeping fresh BTC book depth before opening the opposite side.';
+    const alreadyClosing = round.phase === 'TAKE_PROFIT_CLOSING';
+    const closeFills = [];
     if (this.state.positions.length) {
       const book = await this.freshBook();
+      let projectedGross = Number(round.realizedGross) || 0;
+      let projectedFees = Number(round.fees) || 0;
+      let currentNotional = 0;
       for (const position of [...this.state.positions]) {
         const levels = position.direction === 'LONG' ? book.bids : book.asks;
         const meta = this.state.instruments[String(position.instrumentId)];
         const fill = sweepSequence(levels, [position.quantity], meta.quantityDecimals)?.[0];
         if (!fill) {
-          round.lastDecision = 'Target touched; waiting for sufficient fresh order-book depth to close all remaining BTC.';
+          round.lastDecision = 'Target touched; waiting for sufficient fresh order-book depth to check and close the whole round.';
           this.event('TAKE_PROFIT_WAITING_DEPTH', round.lastDecision);
           return false;
         }
-        this.closePosition(position, fill, 'FIXED_GAP_TAKE_PROFIT', true);
+        const sign = position.direction === 'LONG' ? 1 : -1;
+        projectedGross += sign * fill.filledQuantity * (fill.averagePrice - position.entryPrice);
+        projectedFees += this.feeFor(fill.notional);
+        currentNotional += position.quantity * Number(position.mark || this.state.market.mark);
+        closeFills.push({ position, fill });
       }
+      const projectedNetPnl = projectedGross - projectedFees + (Number(round.fundingPnl) || 0);
+      const requiredNetProfit = currentNotional * STRATEGY.netProfitTargetPercent / 100;
+      const passed = projectedNetPnl + EPSILON >= requiredNetProfit;
+      round.takeProfitProfitCheck = {
+        checkedAt: this.clock(),
+        currentNotional,
+        requiredNetProfit,
+        targetPercent: STRATEGY.netProfitTargetPercent,
+        projectedRoundNetPnl: projectedNetPnl,
+        accumulatedFees: Number(round.fees) || 0,
+        projectedExitFees: projectedFees - (Number(round.fees) || 0),
+        fundingPnl: Number(round.fundingPnl) || 0,
+        passed,
+      };
+      if (!alreadyClosing && !passed) {
+        round.lastDecision = `Gap target touched, but projected round net is $${projectedNetPnl.toFixed(2)}; it must reach $${requiredNetProfit.toFixed(2)} (${STRATEGY.netProfitTargetPercent}% of current BTC notional) before TP closes. Position and reversal rules remain active.`;
+        return false;
+      }
+    }
+    if (!alreadyClosing) {
+      round.phase = 'TAKE_PROFIT_CLOSING';
+      round.status = 'TAKE_PROFIT_CLOSING';
+      round.lastDecision = 'Gap target and size-based round net-profit floor reached; closing the BTC position before opening the opposite side.';
+    }
+    for (const { position, fill } of closeFills) {
+      this.closePosition(position, fill, 'FIXED_GAP_TAKE_PROFIT', true);
     }
     if (this.state.positions.length) return false;
     await this.finishRoundAndRestart(nextDirection);
