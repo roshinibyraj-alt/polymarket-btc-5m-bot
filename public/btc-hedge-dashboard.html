@@ -16,7 +16,7 @@ h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,5vw,31px);letter-spacing:-.7px}.sub{
 .label{color:var(--muted);font:800 9px var(--mono);letter-spacing:.08em;text-transform:uppercase}.metric{font:750 clamp(20px,5.8vw,28px)/1.15 var(--mono);margin-top:7px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.meta{color:var(--muted);font-size:10px;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
 .section{margin-top:13px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 8px}.section-head h2{font-size:15px;letter-spacing:-.2px}.small{font-size:10px;color:var(--muted)}
 .frame{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:13px}.chip{font:800 9px var(--mono);padding:4px 7px;border-radius:999px;background:#1c242a;color:var(--muted);white-space:nowrap}.chip.LONG{background:#113025;color:var(--green)}.chip.SHORT{background:#30191c;color:var(--red)}.chip.WAIT{background:#302814;color:var(--amber)}
-.reason{color:var(--muted);font-size:10px;margin-top:5px}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.stat{background:var(--panel2);border-radius:8px;padding:8px;min-width:0}.stat span{display:block;color:var(--muted);font:8px var(--mono);letter-spacing:.05em;text-transform:uppercase}.stat b{display:block;font:650 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+ .reason{color:var(--muted);font-size:10px;margin-top:5px}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.stat{background:var(--panel2);border-radius:8px;padding:8px;min-width:0}.stat span{display:block;color:var(--muted);font:8px var(--mono);letter-spacing:.05em;text-transform:uppercase}.stat b{display:block;font:650 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}.stat .small{display:block;margin-top:5px;line-height:1.35;overflow-wrap:anywhere}
 .positions{display:grid;grid-template-columns:1fr;gap:8px}.position{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:11px;min-width:0;border-left:3px solid var(--blue)}.position.LONG{border-left-color:var(--green)}.position.SHORT{border-left-color:var(--red)}.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:750 13px var(--mono)}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.detail div{background:var(--panel2);padding:7px;border-radius:7px;min-width:0}.detail span{display:block;color:var(--muted);font:8px var(--mono);text-transform:uppercase;letter-spacing:.04em}.detail b{display:block;font:650 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
 .chart-wrap{height:260px;position:relative;margin-top:8px}.chart-wrap svg{width:100%;height:100%;overflow:visible}.chart-grid{stroke:#283136;stroke-width:1}.chart-line{fill:none;stroke:var(--blue);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.chart-start{stroke:#7f8b91;stroke-width:1;stroke-dasharray:5 5}.chart-axis{fill:var(--muted);font:10px var(--mono)}.chart-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:11px;text-align:center;padding:18px}
 .table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:10px;min-width:680px}.table th,.table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:800 8px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.table td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
@@ -54,11 +54,12 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
         <div class="frame-top"><h3 id="roundTitle">Waiting for first one-gap move</h3><span id="phase" class="chip WAIT">WAITING</span></div>
       <div id="roundReason" class="reason">The first one-gap move chooses long or short. The fee-aware gap refreshes every 5 minutes.</div>
       <div class="stats">
-        <div class="stat"><span>Round anchor · half-range gap</span><b id="anchorGap">—</b></div>
+        <div class="stat"><span>Round anchor</span><b id="anchorGap">—</b></div>
         <div class="stat"><span>Initial up / down triggers</span><b id="initialTriggers">—</b></div>
         <div class="stat"><span>Latest leg · side / units</span><b id="activeSide">—</b></div>
         <div class="stat"><span>Target · reversal threshold</span><b id="targetReverse">—</b></div>
-        <div class="stat"><span>Gap reference range</span><b id="referenceRange">—</b></div>
+        <div class="stat"><span>Latest 15-minute gap candidate</span><b id="candidateGap">—</b><small id="candidateGapMeta" class="small">—</small></div>
+        <div class="stat"><span>Active gap in use</span><b id="activeGap">—</b><small id="activeGapMeta" class="small">—</small></div>
         <div class="stat"><span>Combined round net / target · fees · funding</span><b id="roundPnl">—</b></div>
       </div>
       <div id="roundDecision" class="reason"></div>
@@ -164,11 +165,26 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('roundTitle').textContent=esc(r.id)+' · '+esc(r.phase.replaceAll('_',' '));
       $('phase').textContent=r.tradingPaused?'PAUSED':esc(r.phase.replaceAll('_',' '));$('phase').className='chip '+(r.tradingPaused?'WAIT':r.activeDirection||'WAIT');
       $('roundReason').textContent=(r.tradingPaused?'Trading paused: '+(r.pauseReason||'waiting for a viable gap')+'. '+(r.profitExitAllowedDuringPause&&s.positions&&s.positions.length?'New adds/reversals are held; a full-depth whole-round target exit is still checked. ':s.positions&&s.positions.length?'Open positions and targets are frozen. ':'Entry is held until the cost gate passes. '):'Gap = half the rolling 15-minute high-low range; refreshed every 5 minutes. Target updates only when the whole-round gross target clears 2× estimated all-in costs. ')+esc(r.gapSource||'');
-      $('anchorGap').textContent=price(r.anchorPrice)+' · '+money(r.gapUsd);
+      $('anchorGap').textContent=price(r.anchorPrice);
       $('initialTriggers').textContent=price(r.upperTrigger)+' / '+price(r.lowerTrigger);
       $('activeSide').textContent=(r.activeDirection||r.pendingDirection||'NONE')+' · '+(r.activeUnits==null?(r.pendingDirection?'entry pending':'waiting for first move'):r.activeUnits);
       $('targetReverse').textContent=price(r.targetPrice)+' / '+price(r.reversalPrice);
-      $('referenceRange').textContent=price(r.gapHigh)+'–'+price(r.gapLow)+' · '+money(r.gapRawRangeUsd)+' ÷ 2 → '+money(r.gapUsd)+' applied · '+esc(r.gapCandleCount)+' candles · refreshed '+time(r.gapUpdatedAt);
+      var latestRange=m.latestRange||{};
+      var candidateGap=num(latestRange.gapUsd)?latestRange.gapUsd:r.candidateGapUsd;
+      $('candidateGap').textContent=money(candidateGap);
+      var candidateMeta=[];
+      if(num(latestRange.low)&&num(latestRange.high))candidateMeta.push(price(latestRange.low)+'–'+price(latestRange.high));
+      if(num(latestRange.rawRangeUsd))candidateMeta.push(money(latestRange.rawRangeUsd)+' ÷ 2');
+      if(num(latestRange.asOf))candidateMeta.push('source '+time(latestRange.asOf));
+      var rejectedGap=num(r.candidateGapUsd)?Number(r.candidateGapUsd):null;
+      if(rejectedGap!==null&&r.costCheck&&r.costCheck.viable===false){
+        candidateMeta.push(num(candidateGap)&&Math.abs(Number(candidateGap)-rejectedGap)<.005
+          ?'blocked by cost gate'
+          :'last checked '+money(rejectedGap)+' blocked; latest sample not cleared');
+      }
+      $('candidateGapMeta').textContent=candidateMeta.join(' · ')||'Latest rolling-range sample';
+      $('activeGap').textContent=money(r.gapUsd)+' · '+(r.tradingPaused?'FROZEN':'IN USE');
+      $('activeGapMeta').textContent='Applied range source '+time(r.gapAsOf)+(r.tradingPaused?' · '+(r.pauseReason||'paused'):'');
       $('roundPnl').textContent=(r.liveNetPnl==null?'— / —':signed(r.liveNetPnl)+' / '+money(r.requiredNetProfit))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
       var cost=r.costCheck?' Cost gate: gross '+money(r.costCheck.grossTargetPnl)+' vs 2× costs '+(num(r.costCheck.estimatedCosts)?money(Number(r.costCheck.estimatedCosts)*2):'not available')+'.':'';
       var profitCheck=r.takeProfitProfitCheck;
@@ -177,7 +193,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     }else{
       $('roundMeta').textContent='No active round';$('roundTitle').textContent='Waiting for the next single-side round';
       $('phase').textContent='WAITING';$('phase').className='chip WAIT';$('roundReason').textContent='The next round starts after the active position closes; the first one-gap move selects its side.';
-      ['anchorGap','initialTriggers','activeSide','targetReverse','referenceRange','roundPnl','roundDecision'].forEach(function(id){$(id).textContent='—'});
+      ['anchorGap','initialTriggers','activeSide','targetReverse','candidateGap','candidateGapMeta','activeGap','activeGapMeta','roundPnl','roundDecision'].forEach(function(id){$(id).textContent='—'});
     }
     renderPositions(s.positions);
     var openCount=Number(a.openPositionCount)||0;
