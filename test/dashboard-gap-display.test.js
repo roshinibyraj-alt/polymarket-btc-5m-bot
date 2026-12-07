@@ -1,0 +1,88 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const test = require('node:test');
+const { runInNewContext } = require('node:vm');
+
+const dashboard = fs.readFileSync(
+  path.join(__dirname, '..', 'public', 'btc-hedge-dashboard.html'),
+  'utf8',
+);
+
+test('BTC dashboard distinguishes the latest candidate from the active gap', () => {
+  assert.match(dashboard, /Latest 15-minute gap candidate/);
+  assert.match(dashboard, /Active gap in use/);
+  assert.match(dashboard, /id="candidateGap"/);
+  assert.match(dashboard, /id="activeGap"/);
+  assert.match(dashboard, /m\.latestRange/);
+  assert.match(dashboard, /num\(latestRange\.gapUsd\)\?latestRange\.gapUsd:r\.candidateGapUsd/);
+  assert.match(dashboard, /r\.candidateGapUsd/);
+  assert.match(dashboard, /time\(r\.gapAsOf\)/);
+  assert.match(dashboard, /blocked by cost gate/);
+  assert.match(dashboard, /latest sample not cleared/);
+  assert.doesNotMatch(dashboard, /referenceRange/);
+});
+
+test('BTC dashboard shows a rejected candidate beside the frozen active gap', async () => {
+  const elements = new Map(
+    [...dashboard.matchAll(/\bid="([^"]+)"/g)]
+      .map((match) => [match[1], { textContent: '', innerHTML: '', className: '' }]),
+  );
+  const state = {
+    mode: 'PAPER ONLY',
+    status: 'running',
+    statusMessage: 'Trading paused by cost gate',
+    now: 2000,
+    updatedAt: 2000,
+    account: { startingCapital: 5000, equity: 5000, closedNetEquity: 5000 },
+    strategy: { executionSource: 'test' },
+    market: {
+      mark: 48000,
+      markAt: 2000,
+      latestRange: { gapUsd: 200, high: 47900, low: 47500, rawRangeUsd: 400, asOf: 2000 },
+    },
+    round: {
+      id: 'btc-round-test',
+      status: 'ACTIVE',
+      phase: 'DIRECTIONAL',
+      anchorPrice: 48000,
+      gapUsd: 224,
+      gapAsOf: 1000,
+      gapUpdatedAt: 2000,
+      upperTrigger: 48224,
+      lowerTrigger: 47776,
+      activeDirection: 'LONG',
+      activeUnits: 2,
+      targetPrice: 48224,
+      reversalPrice: 47776,
+      tradingPaused: true,
+      pauseReason: 'Projected target profit is below 2× estimated all-in costs.',
+      profitExitAllowedDuringPause: true,
+      candidateGapUsd: 200,
+      costCheck: { viable: false, grossTargetPnl: 1.32, estimatedCosts: 9.73 },
+      liveNetPnl: -5,
+      requiredNetProfit: 100,
+      fees: 1,
+      fundingPnl: 0,
+      lastDecision: 'Candidate gap $200.00 fails the 2× all-in-cost check.',
+    },
+    positions: [],
+    trades: [],
+    events: [],
+  };
+  const script = dashboard.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+  runInNewContext(script, {
+    document: { getElementById: (id) => elements.get(id) || null },
+    fetch: async () => ({ ok: true, json: async () => state }),
+    setInterval: () => 0,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(elements.get('candidateGap').textContent, '$200.00');
+  assert.equal(elements.get('activeGap').textContent, '$224.00 · FROZEN');
+  assert.match(elements.get('candidateGapMeta').textContent, /blocked by cost gate/);
+  assert.match(elements.get('activeGapMeta').textContent, /Projected target profit is below/);
+});
