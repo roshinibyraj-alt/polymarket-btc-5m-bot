@@ -459,7 +459,7 @@ test('v2 migration preserves an active position, quantity, trade history, and re
   assert.equal(migrated.events[0].type, 'SINGLE_SIDE_STRATEGY_MIGRATION');
 });
 
-test('every 5-minute refresh updates the gap and target if the cost gate passes', async () => {
+test('every 5-minute refresh updates the active gap and target even below the cost benchmark', async () => {
   const { bot, api, referenceApi, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -467,57 +467,37 @@ test('every 5-minute refresh updates the gap and target if the cost gate passes'
   await bot.tick();
   assert.equal(bot.state.round.targetPrice, 51_000);
   clock.advance(5 * 60_000);
-  clock.setRange(2000);
-  clock.setMark(50_600);
+  clock.setRange(10);
   await bot.tick();
-  assert.equal(bot.state.round.gapUsd, 1000);
-  assert.equal(bot.state.round.targetPrice, 51_500);
-  assert.equal(bot.state.round.reversalPrice, 49_500);
+  assert.equal(bot.state.round.gapUsd, 5);
+  assert.equal(bot.state.round.targetPrice, 50_505);
+  assert.equal(bot.state.round.reversalPrice, 50_495);
   assert.equal(bot.state.round.tradingPaused, false);
+  assert.equal(bot.state.round.costCheck.viable, false);
+  assert.match(bot.state.round.lastDecision, /advisory only; strategy actions continue/);
 });
 
-test('a gap pause checks the frozen target and closes only after the whole-round net floor passes', async () => {
+test('below-benchmark cost estimates do not block the first entry or a double-size reversal', async () => {
   const { bot, clock } = makeFixture();
+  clock.setRange(10);
   await bot.initialize();
   await bot.tick();
-  clock.setMark(50_500);
+  clock.setMark(50_005);
   await bot.tick();
-  const positionId = bot.state.positions[0].id;
-  const oldTarget = bot.state.round.targetPrice;
-  const oldReversal = bot.state.round.reversalPrice;
-  clock.advance(5 * 60_000);
-  clock.setRange(10);
-  clock.setMark(50_600);
-  await bot.tick();
-  assert.equal(bot.state.round.tradingPaused, true);
-  assert.match(bot.state.round.pauseReason, /below 2×/);
-  assert.equal(bot.state.round.gapUsd, 500);
-  assert.equal(bot.state.round.targetPrice, oldTarget);
-  assert.equal(bot.state.round.reversalPrice, oldReversal);
-  assert.equal(bot.state.positions[0].id, positionId);
-  assert.equal(bot.snapshot().round.profitExitAllowedDuringPause, true);
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.round.activeDirection, 'LONG');
+  assert.equal(bot.state.round.costCheck.viable, false);
+  assert.equal(bot.state.round.tradingPaused, false);
 
-  bot.state.round.realizedGross -= 100;
-  bot.state.account.realizedPnl -= 100;
-  bot.state.account.cash -= 100;
-  clock.setMark(oldTarget);
+  clock.setMark(50_000);
   await bot.tick();
-  assert.equal(bot.state.round.tradingPaused, true);
-  assert.equal(bot.state.positions[0].id, positionId);
-  assert.equal(bot.state.round.targetPrice, oldTarget);
-  assert.equal(bot.state.round.takeProfitProfitCheck.passed, false);
-  assert.match(bot.state.round.lastDecision, /Cost pause remains/);
-
-  bot.state.round.realizedGross += 100;
-  bot.state.account.realizedPnl += 100;
-  bot.state.account.cash += 100;
-  clock.advance();
-  await bot.tick();
-  assert.equal(bot.state.completedRounds[0].id, 'btc-round-1');
-  assert.equal(bot.state.completedRounds[0].takeProfitProfitCheck.passed, true);
-  assert.equal(bot.state.round.id, 'btc-round-2');
-  assert.equal(bot.state.round.pendingDirection, 'SHORT');
-  assert.equal(bot.state.positions.length, 0);
+  assert.equal(bot.state.positions.length, 2);
+  assert.equal(bot.state.round.activeDirection, 'SHORT');
+  assert.equal(bot.state.round.activeUnits, 2);
+  assert.equal(bot.state.round.reversalCount, 1);
+  assert.equal(bot.state.round.costCheck.viable, false);
+  assert.equal(bot.state.round.tradingPaused, false);
+  assert.ok(bot.state.trades.some((trade) => trade.action === 'REVERSE_OPEN'));
 });
 
 test('gap refresh evaluates cost coverage across every retained leg, not the first same-side leg', async () => {

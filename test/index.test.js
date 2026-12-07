@@ -153,7 +153,8 @@ test('BTC strategy startup archives old history, waits for the first move, and s
     assert.match(dashboard, /BTC Rolling-Gap Desk/);
     assert.match(dashboard, /Equity curve/);
     assert.match(dashboard, /refreshed every 5 minutes/);
-    assert.match(dashboard, /2× estimated all-in costs/);
+    assert.match(dashboard, /2× cost estimate/);
+    assert.match(dashboard, /Cost estimates are advisory only/);
     assert.match(dashboard, /0\.25% of current gross BTC notional/);
     assert.match(dashboard, /Keep every earlier leg open/);
     assert.doesNotMatch(dashboard, /15m trend structure|swing rejection/);

@@ -24,8 +24,8 @@ const STRATEGY = Object.freeze({
   gapSource: 'Half of the Hyperliquid BTC 5-minute-candle high-low range over the trailing 15 minutes',
   entryRules: 'Anchor one round at the current BTC mark and wait for the first one-gap move up or down; open only one initial position. After a profitable gap exit, immediately open the opposite side.',
   positionRules: 'The initial single-side unit uses 1% of closed net equity as margin. On each adverse one-gap reversal, retain every earlier position and add the opposite side at twice the active leg’s unit count. Recalculate the base after a take-profit completes the round; never size from unrealized P&L.',
-  exitRules: 'A one-gap favorable target must be touched, and projected net P&L for the whole round after accumulated fees, funding, and executable exit costs must reach 0.25% of current gross BTC notional before any open leg is closed. Then close all remaining legs and restart in the opposite direction. If the round net gate is not met, keep every leg open and continue the existing reversal rules. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. If the candidate gap fails the 2× all-in-cost check, hold new entries, reversals, and gap/target changes; keep checking the frozen target for a full-depth close that clears the whole-round net target.',
-  riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×; existing legs remain open when an add is blocked. A cost pause blocks new exposure and reversals, but a fresh full-depth whole-round profit-qualified exit may still close the position. These checks do not model exchange liquidation or guarantee capital protection.',
+  exitRules: 'A one-gap favorable target must be touched, and projected net P&L for the whole round after accumulated fees, funding, and executable exit costs must reach 0.25% of current gross BTC notional before any open leg is closed. Then close all remaining legs and restart in the opposite direction. If the round net target is not met, keep every leg open and continue the existing reversal rules. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. The 2× cost estimate is informational only; it never blocks entries, reversals, or gap/target updates.',
+  riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×; existing legs remain open when an add is blocked. Cost estimates are informational only. These checks do not model exchange liquidation or guarantee capital protection.',
 });
 
 const PREVIOUS_STRATEGY_IDS = new Set([
@@ -818,8 +818,8 @@ class BtcHedgeBot {
       estimatedCosts,
       costCoverageMultiple: STRATEGY.costCoverageMultiple,
       reason: grossTargetPnl + EPSILON >= STRATEGY.costCoverageMultiple * estimatedCosts
-        ? 'Projected target profit clears the 2× all-in-cost gate.'
-        : 'Projected target profit is below 2× estimated all-in costs.',
+        ? 'Projected target profit clears the 2× cost benchmark.'
+        : 'Projected target profit is below the 2× cost benchmark; this estimate is advisory.',
     };
   }
 
@@ -899,21 +899,26 @@ class BtcHedgeBot {
       positionCount: positions.length,
       costCoverageMultiple: STRATEGY.costCoverageMultiple,
       reason: viable
-        ? 'Projected whole-round target profit clears the 2× all-in-cost gate.'
-        : 'Projected whole-round target profit is below 2× estimated all-in costs.',
+        ? 'Projected whole-round target profit clears the 2× cost benchmark.'
+        : 'Projected whole-round target profit is below the 2× cost benchmark; this estimate is advisory.',
     };
   }
 
-  isCostGatePause(round) {
-    return Boolean(
-      round?.tradingPaused
-      && round.costCheck?.viable === false
-      && [
+  clearLegacyCostPause(round) {
+    if (!round?.tradingPaused
+      || round.costCheck?.viable !== false
+      || ![
         'Projected target profit is below 2× estimated all-in costs.',
         'Projected whole-round target profit is below 2× estimated all-in costs.',
         'Target profit or executable exit depth is insufficient.',
-      ].includes(round.pauseReason),
-    );
+      ].includes(round.pauseReason)) return false;
+    round.tradingPaused = false;
+    round.pauseReason = null;
+    round.candidateGapUsd = null;
+    round.lastDecision = 'Resumed the existing round: cost estimates are advisory and do not block strategy actions.';
+    this.event('COST_GATE_REMOVED',
+      'Cleared a saved cost-based trading block; the existing round and positions were preserved.');
+    return true;
   }
 
   async refreshRoundGap(round) {
@@ -924,10 +929,17 @@ class BtcHedgeBot {
       range = await this.calculateRoundGap();
     } catch (error) {
       round.gapUpdatedAt = now;
+      if (Number(round.gapUsd) > 0) {
+        round.tradingPaused = false;
+        round.pauseReason = null;
+        round.lastDecision = `Rolling-range refresh unavailable (${error.message || String(error)}); continuing the existing $${Number(round.gapUsd).toFixed(2)} gap and levels until a new range is available.`;
+        this.event('GAP_REFRESH_UNAVAILABLE', round.lastDecision);
+        return true;
+      }
       round.tradingPaused = true;
-      round.pauseReason = `Gap refresh unavailable: ${error.message || String(error)}`;
-      round.lastDecision = `${round.pauseReason} All open positions and targets remain frozen.`;
-      this.event('GAP_REFRESH_PAUSED', round.lastDecision);
+      round.pauseReason = `Initial volatility range unavailable: ${error.message || String(error)}`;
+      round.lastDecision = `${round.pauseReason} A new round needs a valid starting range.`;
+      this.event('GAP_REFRESH_WAITING', round.lastDecision);
       return false;
     }
     if (round.phase !== 'DIRECTIONAL' || !this.state.positions.length) {
@@ -944,41 +956,44 @@ class BtcHedgeBot {
       round.gapUpdatedAt = now;
       return false;
     }
-    let book;
+    let candidate;
     try {
-      book = await this.freshBook();
+      const book = await this.freshBook();
+      candidate = this.estimateRoundTargetCosts(
+        round.activeDirection,
+        range.gapUsd,
+        book,
+        round.activeEntryMark,
+      );
     } catch (error) {
-      round.gapUpdatedAt = now;
-      round.tradingPaused = true;
-      round.pauseReason = `Cannot validate the fee-aware gap without a fresh book: ${error.message || String(error)}`;
-      round.lastDecision = `${round.pauseReason} All open positions and targets remain frozen.`;
-      this.event('COST_PAUSE', round.lastDecision);
-      return false;
+      candidate = {
+        viable: null,
+        targetPrice: Number(round.activeEntryMark)
+          + (round.activeDirection === 'LONG' ? range.gapUsd : -range.gapUsd),
+        grossTargetPnl: null,
+        estimatedCosts: null,
+        positionCount: this.state.positions.length,
+        reason: `Cost estimate unavailable: ${error.message || String(error)}.`,
+      };
     }
-    const candidate = this.estimateRoundTargetCosts(
-      round.activeDirection,
-      range.gapUsd,
-      book,
-      round.activeEntryMark,
-    );
     round.gapUpdatedAt = now;
     round.costCheck = candidate;
-    if (!candidate.viable) {
-      const wasPaused = round.tradingPaused;
-      round.tradingPaused = true;
-      round.pauseReason = candidate.reason;
-      round.candidateGapUsd = range.gapUsd;
-      if (!wasPaused) this.event('COST_PAUSE', `The gap update is paused: ${candidate.reason}`);
-      round.lastDecision = `Candidate gap $${range.gapUsd.toFixed(2)} fails the 2× all-in-cost check across ${candidate.positionCount || this.state.positions.length} retained position(s); new adds/reversals are paused, and the frozen target remains eligible for a full-depth net-qualified exit.`;
-      return false;
-    }
     const previousGap = round.gapUsd;
     this.copyRangeToRound(round, range);
     round.tradingPaused = false;
     round.pauseReason = null;
     round.candidateGapUsd = null;
     round.costCheck = candidate;
-    round.lastDecision = `Gap refreshed to $${range.gapUsd.toFixed(2)}; target and reversal distances were updated.`;
+    const costNote = candidate.viable === false
+      ? ' The 2× cost estimate is below its reference and is advisory only; strategy actions continue.'
+      : candidate.viable === null
+        ? ' Cost estimate is unavailable; strategy actions continue, subject to executable-book checks.'
+        : '';
+    round.lastDecision = `Gap refreshed to $${range.gapUsd.toFixed(2)}; target and reversal distances were updated.${costNote}`;
+    if (candidate.viable === false) {
+      this.event('COST_WARNING',
+        `The refreshed gap is active despite the advisory cost estimate: ${candidate.reason}`);
+    }
     if (Math.abs(previousGap - range.gapUsd) > EPSILON) {
       this.event('GAP_REFRESHED',
         `Gap updated from $${previousGap.toFixed(2)} to $${range.gapUsd.toFixed(2)}; the position entry anchor was preserved.`);
@@ -1013,12 +1028,8 @@ class BtcHedgeBot {
     );
     round.costCheck = costCheck;
     if (!costCheck.viable) {
-      round.tradingPaused = true;
-      round.pauseReason = costCheck.reason;
-      round.pendingDirection = direction;
-      round.lastDecision = `${direction} entry is paused: ${costCheck.reason}`;
-      this.event('COST_PAUSE', round.lastDecision);
-      return false;
+      this.event('COST_WARNING',
+        `${direction} entry proceeds; advisory 2× cost estimate: ${costCheck.reason}`);
     }
     const proposed = [{
       direction,
@@ -1108,7 +1119,7 @@ class BtcHedgeBot {
       fundingPnl: 0,
       takeProfitProfitCheck: null,
       lastDecision: immediateDirection
-        ? `New round will open ${immediateDirection} immediately, subject to the 2× all-in-cost gate.`
+        ? `New round will open ${immediateDirection} immediately after fresh-book and margin checks.`
         : `Waiting for the first one-gap move from $${mark.toFixed(2)} to choose a single side.`,
     };
     this.state.round = round;
@@ -1162,11 +1173,8 @@ class BtcHedgeBot {
     );
     round.costCheck = costCheck;
     if (!costCheck.viable) {
-      round.tradingPaused = true;
-      round.pauseReason = costCheck.reason;
-      round.lastDecision = `The doubled ${nextDirection} reversal is paused: ${costCheck.reason}; all existing positions and targets are frozen.`;
-      this.event('COST_PAUSE', round.lastDecision);
-      return false;
+      this.event('COST_WARNING',
+        `The doubled ${nextDirection} reversal proceeds; advisory 2× cost estimate: ${costCheck.reason}`);
     }
     const projectedCash = this.state.account.cash - openFee;
     const projectedPositions = this.state.positions.map((position) => ({ ...position }));
@@ -1254,7 +1262,7 @@ class BtcHedgeBot {
         passed,
       };
       if (!alreadyClosing && !passed) {
-        round.lastDecision = `Gap target touched, but projected round net is $${projectedNetPnl.toFixed(2)}; it must reach $${requiredNetProfit.toFixed(2)} (${STRATEGY.netProfitTargetPercent}% of current BTC notional) before TP closes. ${round.tradingPaused ? 'Cost pause remains; no adds or reversals will run, and the frozen target will be rechecked.' : 'Position and reversal rules remain active.'}`;
+        round.lastDecision = `Gap target touched, but projected round net is $${projectedNetPnl.toFixed(2)}; it must reach $${requiredNetProfit.toFixed(2)} (${STRATEGY.netProfitTargetPercent}% of current BTC notional) before TP closes. Existing position and reversal rules remain active.`;
         return false;
       }
     }
@@ -1299,17 +1307,9 @@ class BtcHedgeBot {
     }
     const mark = Number(this.state.market.mark);
     if (!(mark > 0) || !Number.isFinite(mark)) return;
+    this.clearLegacyCostPause(round);
     await this.refreshRoundGap(round);
     if (round.tradingPaused) {
-      if (round.phase === 'DIRECTIONAL' && this.isCostGatePause(round)) {
-        const directionSign = round.activeDirection === 'LONG' ? 1 : -1;
-        const targetHit = directionSign > 0
-          ? mark >= round.targetPrice : mark <= round.targetPrice;
-        if (targetHit) {
-          await this.closeForTakeProfit();
-          return;
-        }
-      }
       if (round.phase === 'WAITING_ENTRY' && round.pendingDirection) {
         await this.openSingleSide(round.pendingDirection, { action: 'POST_TP_OPEN' });
       }
@@ -1358,7 +1358,7 @@ class BtcHedgeBot {
       }
       this.state.status = 'running';
       this.state.statusMessage = this.state.round?.tradingPaused
-        ? `PAUSED · ${this.state.round.pauseReason || 'waiting for a fee-viable gap'} · ${this.isCostGatePause(this.state.round) && this.state.positions.length ? 'new adds/reversals held; qualified full-depth target exits still checked.' : this.state.positions.length ? 'open positions and targets frozen.' : 'entry held until the cost gate passes.'}`
+        ? `WAITING FOR REQUIRED DATA · ${this.state.round.pauseReason || 'valid market/range data unavailable'} · last valid levels retained; execution checks still apply.`
         : this.state.round
           ? `${this.state.round.id} · ${this.state.round.phase}: ${this.state.round.activeDirection || 'waiting for first one-gap move'} · $${this.state.round.gapUsd.toFixed(2)} gap · ${this.state.positions.length} open position${this.state.positions.length === 1 ? '' : 's'}.`
       : 'BTC market is ready; starting the next single-side round.';
@@ -1454,7 +1454,6 @@ class BtcHedgeBot {
       round.requiredNetProfit = roundNetKnown
         ? roundNotional * STRATEGY.netProfitTargetPercent / 100 : null;
       round.netProfitTargetPercent = STRATEGY.netProfitTargetPercent;
-      round.profitExitAllowedDuringPause = this.isCostGatePause(round);
     }
     return {
       ...structuredClone(this.state),
