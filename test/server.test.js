@@ -59,6 +59,8 @@ test('dashboard explains the rolling-gap single-side strategy and displays the e
   assert.match(html, /refreshed every 5 minutes/);
   assert.match(html, /Adverse reversal/);
   assert.match(html, /2× estimated all-in costs/);
+  assert.match(html, /New adds\/reversals are held; a full-depth whole-round target exit is still checked/);
+  assert.match(html, /still check the frozen target for a full-depth exit/);
   assert.match(html, /0\.25% of current gross BTC notional/);
   assert.match(html, /projected whole-round net/);
   assert.match(html, /Keep every earlier leg open/);

@@ -476,7 +476,7 @@ test('every 5-minute refresh updates the gap and target if the cost gate passes'
   assert.equal(bot.state.round.tradingPaused, false);
 });
 
-test('a nonviable gap pauses trading and freezes an open position and its targets', async () => {
+test('a gap pause checks the frozen target and closes only after the whole-round net floor passes', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -495,12 +495,70 @@ test('a nonviable gap pauses trading and freezes an open position and its target
   assert.equal(bot.state.round.targetPrice, oldTarget);
   assert.equal(bot.state.round.reversalPrice, oldReversal);
   assert.equal(bot.state.positions[0].id, positionId);
+  assert.equal(bot.snapshot().round.profitExitAllowedDuringPause, true);
 
+  bot.state.round.realizedGross -= 100;
+  bot.state.account.realizedPnl -= 100;
+  bot.state.account.cash -= 100;
   clock.setMark(oldTarget);
   await bot.tick();
   assert.equal(bot.state.round.tradingPaused, true);
   assert.equal(bot.state.positions[0].id, positionId);
   assert.equal(bot.state.round.targetPrice, oldTarget);
+  assert.equal(bot.state.round.takeProfitProfitCheck.passed, false);
+  assert.match(bot.state.round.lastDecision, /Cost pause remains/);
+
+  bot.state.round.realizedGross += 100;
+  bot.state.account.realizedPnl += 100;
+  bot.state.account.cash += 100;
+  clock.advance();
+  await bot.tick();
+  assert.equal(bot.state.completedRounds[0].id, 'btc-round-1');
+  assert.equal(bot.state.completedRounds[0].takeProfitProfitCheck.passed, true);
+  assert.equal(bot.state.round.id, 'btc-round-2');
+  assert.equal(bot.state.round.pendingDirection, 'SHORT');
+  assert.equal(bot.state.positions.length, 0);
+});
+
+test('gap refresh evaluates cost coverage across every retained leg, not the first same-side leg', async () => {
+  const { bot, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  clock.setMark(50_500);
+  await bot.tick();
+  clock.setMark(50_000);
+  await bot.tick();
+  clock.setMark(50_500);
+  await bot.tick();
+
+  const active = bot.state.positions.find((position) =>
+    position.id === bot.state.round.activePositionId);
+  const olderLong = bot.state.positions.find((position) =>
+    position.direction === 'LONG' && position.id !== active.id);
+  assert.ok(active);
+  assert.ok(olderLong);
+  assert.equal(bot.state.round.activeDirection, 'LONG');
+
+  olderLong.entryPrice = 50_700;
+  active.entryPrice = 50_300;
+  for (const position of bot.state.positions.filter((row) => row.direction === 'SHORT')) {
+    position.entryPrice = 51_000;
+  }
+  bot.state.round.fees = 0;
+  bot.state.round.realizedGross = 0;
+  bot.state.round.fundingPnl = 0;
+
+  clock.advance(5 * 60_000);
+  clock.setRange(200);
+  clock.setMark(50_500);
+  await bot.tick();
+
+  assert.equal(bot.state.round.tradingPaused, false);
+  assert.equal(bot.state.round.gapUsd, 100);
+  assert.equal(bot.state.round.targetPrice, 50_600);
+  assert.equal(bot.state.round.costCheck.positionCount, 3);
+  assert.ok(bot.state.round.costCheck.grossTargetPnl > 0);
+  assert.equal(bot.state.round.costCheck.viable, true);
 });
 
 test('startup migrates a v2 ledger without resetting the active BTC position', async () => {

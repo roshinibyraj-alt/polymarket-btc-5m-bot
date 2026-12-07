@@ -163,7 +163,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('roundMeta').textContent=esc(r.id)+' · '+esc(r.status||r.phase);
       $('roundTitle').textContent=esc(r.id)+' · '+esc(r.phase.replaceAll('_',' '));
       $('phase').textContent=r.tradingPaused?'PAUSED':esc(r.phase.replaceAll('_',' '));$('phase').className='chip '+(r.tradingPaused?'WAIT':r.activeDirection||'WAIT');
-      $('roundReason').textContent=(r.tradingPaused?'Trading paused: '+(r.pauseReason||'waiting for a viable gap')+'. '+(s.positions&&s.positions.length?'All open positions and targets are frozen. ':'Entry is held until the cost gate passes. '):'Gap = half the rolling 15-minute high-low range; refreshed every 5 minutes. Target updates only when gross target profit clears 2× estimated all-in costs. ')+esc(r.gapSource||'');
+      $('roundReason').textContent=(r.tradingPaused?'Trading paused: '+(r.pauseReason||'waiting for a viable gap')+'. '+(r.profitExitAllowedDuringPause&&s.positions&&s.positions.length?'New adds/reversals are held; a full-depth whole-round target exit is still checked. ':s.positions&&s.positions.length?'Open positions and targets are frozen. ':'Entry is held until the cost gate passes. '):'Gap = half the rolling 15-minute high-low range; refreshed every 5 minutes. Target updates only when the whole-round gross target clears 2× estimated all-in costs. ')+esc(r.gapSource||'');
       $('anchorGap').textContent=price(r.anchorPrice)+' · '+money(r.gapUsd);
       $('initialTriggers').textContent=price(r.upperTrigger)+' / '+price(r.lowerTrigger);
       $('activeSide').textContent=(r.activeDirection||r.pendingDirection||'NONE')+' · '+(r.activeUnits==null?(r.pendingDirection?'entry pending':'waiting for first move'):r.activeUnits);
@@ -190,7 +190,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       ['Adjust target and reversal','When the new gap passes the fee gate, update both levels from the active entry mark.'],
       ['Take profit and switch','At a one-gap favorable move, close all round legs only when projected whole-round net after fees, funding, and executable exit costs reaches 0.25% of current gross BTC notional; then start the opposite round.'],
       ['Adverse reversal','Keep every earlier leg open. At a one-gap move against the active leg, add the opposite side at twice that leg’s units, subject to cross-margin and risk-tier checks.'],
-      ['Pause when costs dominate','Require projected gross target profit ≥ 2× estimated entry/exit fees, slippage, and one funding interval. Otherwise freeze all positions and targets.'],
+      ['Pause when costs dominate','Require whole-round gross target profit ≥ 2× estimated costs. Otherwise hold new entries/adds/reversals and freeze the target; still check the frozen target for a full-depth exit that clears the combined net-profit floor.'],
       ['Realistic paper fills','Trigger on Polymarket BTC perp mark; simulate book-depth sweeps, taker fees, slippage, and funding.'],
       ['Compounding and risk','Recalculate the 1% base only from closed net equity. Paper-only 50× cross margin; no liquidation simulation or guaranteed capital protection.']
     ];
