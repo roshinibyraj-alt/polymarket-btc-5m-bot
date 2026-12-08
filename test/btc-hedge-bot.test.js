@@ -101,6 +101,8 @@ test('strategy is BTC-only, paper-only, cross-margin at 50x with one-sided 1% ma
   assert.equal(STRATEGY.gapRefreshIntervalMs, 5 * 60_000);
   assert.equal(STRATEGY.costCoverageMultiple, 2);
   assert.equal(STRATEGY.netProfitTargetPercent, 0.25);
+  assert.equal(STRATEGY.stuckExitDelayMs, 2 * 60 * 60_000);
+  assert.equal(STRATEGY.stuckExitNetTargetUsd, 200);
 });
 
 test('trailing candle range is absolute, recent, and rounded up to market tick size', () => {
@@ -388,6 +390,119 @@ test('an unaffordable double reversal leaves the current side open', async () =>
   assert.equal(bot.state.positions[0].direction, 'LONG');
   assert.equal(bot.state.positions[0].units, 1);
   assert.match(bot.state.round.lastDecision, /all existing positions and targets remain unchanged/);
+  assert.equal(bot.state.round.stuckExit.maxSizeReachedAt, clock.now());
+  assert.equal(bot.state.round.stuckExit.status, 'WAITING_TWO_HOURS');
+});
+
+test('two-hour maximum-size exit harvests net-green legs and records their realized P&L', async () => {
+  const { bot, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  clock.setMark(50_500);
+  await bot.tick();
+  clock.setMark(50_000);
+  await bot.tick();
+
+  const roundId = bot.state.round.id;
+  bot.state.round.reversalBlocked = true;
+  bot.state.round.blockedReason = 'BTC risk tier no longer supports 50×';
+  bot.state.round.stuckExit.maxSizeReachedAt = clock.now();
+  bot.state.round.stuckExit.maxSizeReachedReason = bot.state.round.blockedReason;
+  clock.setMark(50_600);
+  await bot.tick();
+
+  assert.equal(bot.state.round.id, roundId);
+  assert.equal(bot.state.round.stuckExit.startedAt, null);
+  assert.equal(bot.state.positions.length, 2);
+
+  clock.advance(STRATEGY.stuckExitDelayMs);
+  await bot.tick();
+  assert.equal(bot.state.round.id, roundId);
+  assert.equal(bot.state.round.stuckExit.status, 'HARVESTING_GREEN_LEGS');
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].direction, 'SHORT');
+  assert.equal(bot.state.round.stuckExit.harvestedCount, 1);
+  assert.ok(bot.state.round.stuckExit.harvestedNetPnl > 0);
+  assert.equal(bot.snapshot().round.netProfitTargetType, 'STUCK_EXIT_NET_USD');
+  assert.equal(bot.snapshot().round.requiredNetProfit, STRATEGY.stuckExitNetTargetUsd);
+  const harvest = bot.state.trades.find((trade) => trade.exitReason === 'STUCK_GREEN_HARVEST');
+  assert.ok(harvest);
+  assert.ok(harvest.netPnl > 0);
+  assert.equal(harvest.fillStatus, 'FULL_FILL');
+});
+
+test('two-hour exit closes all and restarts only when executable whole-round net reaches $200', async () => {
+  const { bot, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  clock.setMark(50_500);
+  await bot.tick();
+  const originalRoundId = bot.state.round.id;
+  const position = bot.state.positions[0];
+  position.quantity = 1;
+  position.initialQuantity = 1;
+  position.entryNotional = 49_700;
+  position.entryPrice = 49_700;
+  position.entryFee = 24.85;
+  bot.state.round.fees = 24.85;
+  bot.state.account.fees = 24.85;
+  bot.state.account.cash = 5000 - 24.85;
+  bot.state.round.activeEntryMark = 50_000;
+  bot.state.round.targetPrice = 50_500;
+  bot.state.round.reversalPrice = 49_500;
+  bot.state.round.reversalBlocked = true;
+  bot.state.round.blockedReason = 'BTC risk tier no longer supports 50×';
+  bot.state.round.stuckExit.maxSizeReachedAt = clock.now() - STRATEGY.stuckExitDelayMs - 1;
+  clock.setMark(50_000);
+  await bot.tick();
+
+  assert.equal(bot.state.completedRounds.length, 1);
+  assert.equal(bot.state.completedRounds[0].id, originalRoundId);
+  assert.equal(bot.state.completedRounds[0].status, 'STUCK_EXIT_COMPLETE');
+  assert.ok(bot.state.completedRounds[0].netPnl >= STRATEGY.stuckExitNetTargetUsd);
+  assert.equal(bot.state.round.id, 'btc-round-2');
+  assert.equal(bot.state.round.phase, 'DIRECTIONAL');
+  assert.equal(bot.state.round.activeDirection, 'SHORT');
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].direction, 'SHORT');
+  assert.equal(bot.state.historyReset.requestId, 'polymarket-btc-rolling-range-double-reversal-reset-20261205-v1');
+  assert.ok(bot.state.trades.some((trade) => trade.exitReason === 'STUCK_ROUND_NET_200'));
+});
+
+test('restart infers a missing maximum-size timer without resetting the active ledger', async () => {
+  const { bot, api, referenceApi, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  clock.setMark(50_500);
+  await bot.tick();
+  const saved = bot.snapshot();
+  saved.round.reversalBlocked = true;
+  saved.round.blockedReason = 'BTC risk tier no longer supports 50×';
+  saved.round.stuckExit.maxSizeReachedAt = null;
+  saved.positions[0].lastAddAt = clock.now() - 3 * 60 * 60_000;
+  const blockedAt = saved.positions[0].lastAddAt + 5_000;
+  saved.events.unshift({
+    timestamp: blockedAt,
+    type: 'REVERSAL_BLOCKED',
+    roundId: saved.round.id,
+  });
+  const savedTradeCount = saved.trades.length;
+  const resetMarker = structuredClone(saved.historyReset);
+  const restored = new BtcHedgeBot({
+    api,
+    referenceApi,
+    clock: clock.now,
+    store: { load: async () => saved, save: async () => {} },
+  });
+  await restored.initialize();
+
+  assert.equal(restored.state.positions.length, 1);
+  assert.equal(restored.state.trades.length, savedTradeCount);
+  assert.deepEqual(restored.state.historyReset, resetMarker);
+  assert.equal(restored.state.round.stuckExit.maxSizeReachedAt, blockedAt);
+  assert.equal(restored.state.round.stuckExit.maxSizeReachedInferred, true);
+  assert.equal(restored.state.round.stuckExit.maxSizeReachedSource, 'SAVED_BLOCK_EVENT');
+  assert.ok(restored.state.events.some((event) => event.type === 'MAX_SIZE_TIME_INFERRED'));
 });
 
 test('funding settlements are counted once and included in the open round', async () => {

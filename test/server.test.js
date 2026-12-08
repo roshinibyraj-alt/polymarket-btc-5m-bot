@@ -64,6 +64,10 @@ test('dashboard explains the rolling-gap single-side strategy and displays the e
   assert.match(html, /0\.25% of current gross BTC notional/);
   assert.match(html, /projected whole-round net/);
   assert.match(html, /Keep every earlier leg open/);
+  assert.match(html, /Two-hour stuck-round exit/);
+  assert.match(html, /whole-round net reaches \+\$200/);
+  assert.match(html, /Green-leg net closed · all fees and funding/);
+  assert.match(html, /stuckExit/);
   assert.match(html, /Combined round net \/ target/);
   assert.match(html, /closed net equity only/i);
   assert.match(html, /shared 50× cross margin/i);

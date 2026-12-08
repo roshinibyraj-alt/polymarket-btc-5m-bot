@@ -20,11 +20,13 @@ const STRATEGY = Object.freeze({
   reversalMultiplier: 2,
   costCoverageMultiple: 2,
   netProfitTargetPercent: 0.25,
+  stuckExitDelayMs: 2 * 60 * 60_000,
+  stuckExitNetTargetUsd: 200,
   executionSource: 'Polymarket BTC perpetual mark triggers; Polymarket public order-book sweeps for paper fills',
   gapSource: 'Half of the Hyperliquid BTC 5-minute-candle high-low range over the trailing 15 minutes',
   entryRules: 'Anchor one round at the current BTC mark and wait for the first one-gap move up or down; open only one initial position. After a profitable gap exit, immediately open the opposite side.',
   positionRules: 'The initial single-side unit uses 1% of closed net equity as margin. On each adverse one-gap reversal, retain every earlier position and add the opposite side at twice the active leg’s unit count. Recalculate the base after a take-profit completes the round; never size from unrealized P&L.',
-  exitRules: 'A one-gap favorable target must be touched, and projected net P&L for the whole round after accumulated fees, funding, and executable exit costs must reach 0.25% of current gross BTC notional before any open leg is closed. Then close all remaining legs and restart in the opposite direction. If the round net target is not met, keep every leg open and continue the existing reversal rules. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. The 2× cost estimate is informational only; it never blocks entries, reversals, or gap/target updates.',
+  exitRules: 'A one-gap favorable target must be touched, and projected net P&L for the whole round after accumulated fees, funding, and executable exit costs must reach 0.25% of current gross BTC notional before any open leg is closed. If risk-tier or cross-margin limits block the next add, start a two-hour timer. Once due, close profitable legs first at executable book prices and record their realized net; close all remaining legs and restart in the opposite direction when projected whole-round net reaches $200 after costs. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. The 2× cost estimate is informational only; it never blocks entries, reversals, or gap/target updates.',
   riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×; existing legs remain open when an add is blocked. Cost estimates are informational only. These checks do not model exchange liquidation or guarantee capital protection.',
 });
 
@@ -103,6 +105,24 @@ function initialState(now = Date.now(), historyReset = null) {
       at: now,
     },
     persistence: { enabled: false, error: null, lastSavedAt: null },
+  };
+}
+
+function newStuckExitState() {
+  return {
+    maxSizeReachedAt: null,
+    maxSizeReachedReason: null,
+    maxSizeReachedInferred: false,
+    maxSizeReachedSource: null,
+    startedAt: null,
+    restartDirection: null,
+    status: 'WAITING_FOR_MAX_SIZE',
+    netTargetUsd: STRATEGY.stuckExitNetTargetUsd,
+    harvestedNetPnl: 0,
+    harvestedCount: 0,
+    projectedRoundNetPnl: null,
+    lastCheckedAt: null,
+    lastDecision: 'Waiting for cross-margin or risk-tier limits to block another add.',
   };
 }
 
@@ -385,6 +405,45 @@ class BtcHedgeBot {
           ? Number(this.state.round.activeUnits) : Number(active.units) || 1;
         this.state.round.activeEntryMark = Number(this.state.round.activeEntryMark) > 0
           ? Number(this.state.round.activeEntryMark) : Number(active.entryPrice);
+      }
+      if (this.state.round) {
+        this.state.round.stuckExit = {
+          ...newStuckExitState(),
+          ...(this.state.round.stuckExit || {}),
+        };
+        if (this.state.round.reversalBlocked
+          && (this.state.round.stuckExit.maxSizeReachedAt == null
+            || !Number.isFinite(Number(this.state.round.stuckExit.maxSizeReachedAt)))) {
+          const latestAddAt = this.state.positions
+            .filter((position) => !position.roundId || position.roundId === this.state.round.id)
+            .reduce((latest, position) => Math.max(
+              latest,
+              Number(position.lastAddAt) || Number(position.entryAt) || 0,
+            ), 0);
+          const blockEvent = this.state.events.find((event) =>
+            ['MAX_SIZE_REACHED', 'REVERSAL_BLOCKED'].includes(event.type)
+            && (!event.roundId || event.roundId === this.state.round.id)
+            && Number(event.timestamp) >= latestAddAt);
+          const eventAt = Number(blockEvent?.timestamp);
+          const hasMatchingEvent = Number.isFinite(eventAt) && eventAt > 0;
+          this.state.round.stuckExit.maxSizeReachedAt = hasMatchingEvent
+            ? eventAt : (latestAddAt || this.clock());
+          this.state.round.stuckExit.maxSizeReachedInferred = true;
+          this.state.round.stuckExit.maxSizeReachedSource = hasMatchingEvent
+            ? 'SAVED_BLOCK_EVENT' : latestAddAt ? 'LATEST_POSITION_TIMESTAMP' : 'RESTORE_TIME';
+          this.state.round.stuckExit.maxSizeReachedReason = this.state.round.blockedReason
+            || 'Restored a previously blocked maximum-size add.';
+          this.state.round.stuckExit.status = 'WAITING_TWO_HOURS';
+          this.state.round.stuckExit.lastDecision = hasMatchingEvent
+            ? 'Recovered the size-cap timer from the saved blocked-add event.'
+            : latestAddAt
+              ? 'Recovered the size-cap timer from the latest saved position timestamp.'
+            : 'Started the size-cap timer from restoration time because no position timestamp was saved.';
+          this.event('MAX_SIZE_TIME_INFERRED', this.state.round.stuckExit.lastDecision, {
+            maxSizeReachedAt: this.state.round.stuckExit.maxSizeReachedAt,
+            roundId: this.state.round.id,
+          });
+        }
       }
     }
     this.state.persistence.enabled = Boolean(this.store);
@@ -1114,6 +1173,7 @@ class BtcHedgeBot {
       costCheck: null,
       reversalCount: 0,
       reversalBlocked: false,
+      stuckExit: newStuckExitState(),
       realizedGross: 0,
       fees: 0,
       fundingPnl: 0,
@@ -1190,8 +1250,19 @@ class BtcHedgeBot {
       round.blockedReason = !riskAllowed
         ? 'BTC risk tier no longer supports 50×'
         : 'insufficient shared cross margin';
-      round.lastDecision = `The doubled ${nextDirection} reversal is blocked (${round.blockedReason}); all existing positions and targets remain unchanged.`;
-      this.event('REVERSAL_BLOCKED', round.lastDecision);
+      round.stuckExit ||= newStuckExitState();
+      if (round.stuckExit.maxSizeReachedAt == null) {
+        round.stuckExit.maxSizeReachedAt = this.clock();
+        round.stuckExit.maxSizeReachedReason = round.blockedReason;
+        round.stuckExit.maxSizeReachedSource = 'LIVE_BLOCK_EVENT';
+        round.stuckExit.status = 'WAITING_TWO_HOURS';
+        round.stuckExit.lastDecision = 'The maximum add was blocked; the two-hour timer has started.';
+        this.event('MAX_SIZE_REACHED',
+          `The maximum add was blocked by ${round.blockedReason}; the two-hour stuck-round timer started.`,
+          { maxSizeReachedAt: round.stuckExit.maxSizeReachedAt, roundId: round.id });
+      }
+      round.lastDecision = `The doubled ${nextDirection} reversal is blocked (${round.blockedReason}); all existing positions and targets remain unchanged. The two-hour profit-first exit timer is running.`;
+      this.event('REVERSAL_BLOCKED', round.lastDecision, { roundId: round.id });
       return false;
     }
     const nextPosition = this.openPosition(nextDirection, openFill, nextUnits, openFee, 'REVERSE_OPEN');
@@ -1212,42 +1283,224 @@ class BtcHedgeBot {
     return true;
   }
 
+  planRoundClose(book, positions = this.state.positions) {
+    const round = this.state.round;
+    const closeFills = [];
+    let projectedGross = Number(round?.realizedGross) || 0;
+    let projectedFees = Number(round?.fees) || 0;
+    let currentNotional = 0;
+    for (const direction of ['LONG', 'SHORT']) {
+      const rows = positions.filter((position) => position.direction === direction);
+      if (!rows.length) continue;
+      const levels = direction === 'LONG' ? book.bids : book.asks;
+      const meta = this.state.instruments[String(rows[0].instrumentId)];
+      const fills = sweepSequence(levels, rows.map((position) => position.quantity), meta.quantityDecimals);
+      if (!fills || fills.length !== rows.length) return null;
+      rows.forEach((position, index) => {
+        const fill = fills[index];
+        const sign = direction === 'LONG' ? 1 : -1;
+        projectedGross += sign * fill.filledQuantity * (fill.averagePrice - position.entryPrice);
+        projectedFees += this.feeFor(fill.notional);
+        currentNotional += position.quantity * Number(position.mark || this.state.market.mark);
+        closeFills.push({ position, fill });
+      });
+    }
+    return {
+      closeFills,
+      currentNotional,
+      projectedGross,
+      projectedFees,
+      projectedExitFees: projectedFees - (Number(round?.fees) || 0),
+      projectedNetPnl: projectedGross - projectedFees + (Number(round?.fundingPnl) || 0),
+    };
+  }
+
+  planProfitableStuckCloses(book, positions = this.state.positions) {
+    const candidates = positions.map((position) => {
+      const sign = position.direction === 'LONG' ? 1 : -1;
+      const mark = Number(position.mark || this.state.market.mark);
+      const markGross = sign * position.quantity * (mark - position.entryPrice);
+      const markExitFee = this.feeFor(position.quantity * mark);
+      const legNet = (Number(position.realizedPnl) || 0) + markGross
+        - (Number(position.entryFee) || 0)
+        - (Number(position.exitFees) || 0)
+        - markExitFee
+        + (Number(position.fundingPnl) || 0);
+      return { position, estimatedNet: legNet };
+    }).filter((row) => row.estimatedNet > EPSILON);
+    // Keep at least one open leg unless the whole-round $200 exit is already met.
+    if (!candidates.length || candidates.length >= positions.length) return [];
+
+    const plans = [];
+    for (const direction of ['LONG', 'SHORT']) {
+      let selected = candidates
+        .filter((row) => row.position.direction === direction)
+        .sort((a, b) => b.estimatedNet - a.estimatedNet);
+      if (!selected.length) continue;
+      const levels = direction === 'LONG' ? book.bids : book.asks;
+      const meta = this.state.instruments[String(selected[0].position.instrumentId)];
+      while (selected.length) {
+        const fills = sweepSequence(
+          levels,
+          selected.map((row) => row.position.quantity),
+          meta.quantityDecimals,
+        );
+        if (!fills || fills.length !== selected.length) {
+          selected = selected.slice(0, -1);
+          continue;
+        }
+        const withFills = selected.map((row, index) => {
+          const position = row.position;
+          const fill = fills[index];
+          const sign = direction === 'LONG' ? 1 : -1;
+          const gross = sign * fill.filledQuantity * (fill.averagePrice - position.entryPrice);
+          const fee = this.feeFor(fill.notional);
+          const legNet = (Number(position.realizedPnl) || 0) + gross
+            - (Number(position.entryFee) || 0)
+            - (Number(position.exitFees) || 0)
+            - fee
+            + (Number(position.fundingPnl) || 0);
+          return { position, fill, gross, fee, legNet };
+        });
+        const stillGreen = withFills.filter((row) => row.legNet > EPSILON);
+        if (stillGreen.length === withFills.length) {
+          plans.push(...withFills);
+          break;
+        }
+        selected = stillGreen.map((row) => ({
+          position: row.position,
+          estimatedNet: row.legNet,
+        }));
+      }
+    }
+    return plans;
+  }
+
+  reconcileStuckActivePosition(round) {
+    if (this.state.positions.some((position) => position.id === round.activePositionId
+      && position.direction === round.activeDirection)) return;
+    const replacement = [...this.state.positions].sort((a, b) =>
+      (Number(b.lastAddAt) || Number(b.entryAt) || 0)
+        - (Number(a.lastAddAt) || Number(a.entryAt) || 0))[0];
+    if (!replacement) return;
+    round.activePositionId = replacement.id;
+    round.activeDirection = replacement.direction;
+    round.activeUnits = Number(replacement.units) || 1;
+    round.activeEntryMark = Number(replacement.entryPrice);
+    const sign = replacement.direction === 'LONG' ? 1 : -1;
+    round.targetPrice = round.activeEntryMark + sign * round.gapUsd;
+    round.reversalPrice = round.activeEntryMark - sign * round.gapUsd;
+    this.event('STUCK_EXIT_ACTIVE_LEG_UPDATED',
+      `The previous active leg was harvested; ${replacement.direction} position ${replacement.id} now represents the remaining open round.`);
+  }
+
+  async manageStuckExit(round) {
+    round.stuckExit ||= newStuckExitState();
+    const stuck = round.stuckExit;
+    if (!round.reversalBlocked || stuck.maxSizeReachedAt == null || !this.state.positions.length) {
+      return false;
+    }
+    const elapsed = this.clock() - Number(stuck.maxSizeReachedAt);
+    if (!Number.isFinite(elapsed) || elapsed < STRATEGY.stuckExitDelayMs) {
+      stuck.status = 'WAITING_TWO_HOURS';
+      return false;
+    }
+    if (!stuck.startedAt) {
+      stuck.startedAt = this.clock();
+      stuck.restartDirection = round.activeDirection === 'LONG' ? 'SHORT' : 'LONG';
+      stuck.status = 'HARVESTING_GREEN_LEGS';
+      stuck.lastDecision = 'Maximum size has been held for two hours; closing net-profitable legs first.';
+      this.event('STUCK_EXIT_STARTED',
+        `The two-hour maximum-size timer elapsed; the bot will harvest profitable legs and target +$${STRATEGY.stuckExitNetTargetUsd.toFixed(2)} net for the whole round.`);
+    }
+    let book;
+    try {
+      book = await this.freshBook();
+    } catch (error) {
+      stuck.status = 'WAITING_FOR_FRESH_BOOK';
+      stuck.lastCheckedAt = this.clock();
+      stuck.lastDecision = `Stuck-round exit is active but waiting for a fresh executable book: ${error.message || String(error)}`;
+      round.lastDecision = stuck.lastDecision;
+      return true;
+    }
+    const fullPlan = this.planRoundClose(book);
+    stuck.lastCheckedAt = this.clock();
+    stuck.projectedRoundNetPnl = fullPlan?.projectedNetPnl ?? null;
+    stuck.netTargetUsd = STRATEGY.stuckExitNetTargetUsd;
+    if (fullPlan && fullPlan.projectedNetPnl + EPSILON >= STRATEGY.stuckExitNetTargetUsd) {
+      stuck.status = 'CLOSING_ROUND';
+      stuck.lastDecision = `Whole-round projected net is $${fullPlan.projectedNetPnl.toFixed(2)}; closing all legs at the +$${STRATEGY.stuckExitNetTargetUsd.toFixed(2)} recovery target.`;
+      round.lastDecision = stuck.lastDecision;
+      for (const { position, fill } of fullPlan.closeFills) {
+        this.closePosition(position, fill, 'STUCK_ROUND_NET_200', true);
+      }
+      if (this.state.positions.length) return true;
+      const nextDirection = stuck.restartDirection
+        || (round.activeDirection === 'LONG' ? 'SHORT' : 'LONG');
+      await this.finishRoundAndRestart(nextDirection, {
+        completionStatus: 'STUCK_EXIT_COMPLETE',
+        completionReason: 'whole-round net reached $200 after costs',
+      });
+      return true;
+    }
+
+    const greenPlans = this.planProfitableStuckCloses(book);
+    if (!greenPlans.length) {
+      stuck.status = fullPlan ? 'WAITING_FOR_200_NET' : 'WAITING_FOR_EXIT_DEPTH';
+      stuck.lastDecision = fullPlan
+        ? `No profitable green leg can be closed while retaining the red side; projected whole-round net is $${fullPlan.projectedNetPnl.toFixed(2)} of $${STRATEGY.stuckExitNetTargetUsd.toFixed(2)}.`
+        : 'Waiting for sufficient fresh book depth to price a full-round exit; profitable legs will still be closed when safely executable.';
+      round.lastDecision = stuck.lastDecision;
+      return true;
+    }
+
+    let batchNet = 0;
+    let closedCount = 0;
+    for (const { position, fill, legNet } of greenPlans) {
+      const closed = this.closePosition(position, fill, 'STUCK_GREEN_HARVEST', true);
+      if (!closed) continue;
+      const net = legNet;
+      batchNet += net;
+      stuck.harvestedNetPnl += net;
+      stuck.harvestedCount += 1;
+      closedCount += 1;
+      this.event('STUCK_GREEN_LEG_CLOSED',
+        `${position.direction} position ${position.id} closed; full-leg net ${net >= 0 ? '+' : ''}$${net.toFixed(2)} after entry/exit fees and funding.`,
+        { positionId: position.id, netPnl: net, exitReason: 'STUCK_GREEN_HARVEST' });
+    }
+    this.reconcileStuckActivePosition(round);
+    if (closedCount) {
+      stuck.status = 'HARVESTING_GREEN_LEGS';
+      stuck.lastDecision = `Closed ${closedCount} profitable leg(s) for ${batchNet >= 0 ? '+' : ''}$${batchNet.toFixed(2)} net after exit fees; cumulative green-leg exit net is ${stuck.harvestedNetPnl >= 0 ? '+' : ''}$${stuck.harvestedNetPnl.toFixed(2)}. Remaining positions stay open until the whole-round net reaches +$${STRATEGY.stuckExitNetTargetUsd.toFixed(2)}.`;
+    } else {
+      stuck.status = 'WAITING_FOR_EXIT_DEPTH';
+      stuck.lastDecision = 'Profitable legs were identified but the current book could not fully close them; retrying with a fresh book.';
+    }
+    round.lastDecision = stuck.lastDecision;
+    return true;
+  }
+
   async closeForTakeProfit() {
     const round = this.state.round;
     if (!round) return false;
     const nextDirection = round.activeDirection === 'LONG' ? 'SHORT' : 'LONG';
     const alreadyClosing = round.phase === 'TAKE_PROFIT_CLOSING';
-    const closeFills = [];
+    let closeFills = [];
     if (this.state.positions.length) {
       const book = await this.freshBook();
-      let projectedGross = Number(round.realizedGross) || 0;
-      let projectedFees = Number(round.fees) || 0;
-      let currentNotional = 0;
-      for (const direction of ['LONG', 'SHORT']) {
-        const positions = this.state.positions.filter((position) => position.direction === direction);
-        if (!positions.length) continue;
-        const levels = direction === 'LONG' ? book.bids : book.asks;
-        const meta = this.state.instruments[String(positions[0].instrumentId)];
-        const fills = sweepSequence(
-          levels,
-          positions.map((position) => position.quantity),
-          meta.quantityDecimals,
-        );
-        if (!fills || fills.length !== positions.length) {
-          round.lastDecision = 'Target touched; waiting for sufficient fresh depth to close every round leg.';
-          this.event('TAKE_PROFIT_WAITING_DEPTH', round.lastDecision);
-          return false;
-        }
-        positions.forEach((position, index) => {
-          const fill = fills[index];
-          const sign = direction === 'LONG' ? 1 : -1;
-          projectedGross += sign * fill.filledQuantity * (fill.averagePrice - position.entryPrice);
-          projectedFees += this.feeFor(fill.notional);
-          currentNotional += position.quantity * Number(position.mark || this.state.market.mark);
-          closeFills.push({ position, fill });
-        });
+      const plan = this.planRoundClose(book);
+      if (!plan) {
+        round.lastDecision = 'Target touched; waiting for sufficient fresh depth to close every round leg.';
+        this.event('TAKE_PROFIT_WAITING_DEPTH', round.lastDecision);
+        return false;
       }
-      const projectedNetPnl = projectedGross - projectedFees + (Number(round.fundingPnl) || 0);
+      const {
+        closeFills: plannedFills,
+        currentNotional,
+        projectedNetPnl,
+        projectedExitFees,
+      } = plan;
+      closeFills = plannedFills;
       const requiredNetProfit = currentNotional * STRATEGY.netProfitTargetPercent / 100;
       const passed = projectedNetPnl + EPSILON >= requiredNetProfit;
       round.takeProfitProfitCheck = {
@@ -1257,7 +1510,7 @@ class BtcHedgeBot {
         targetPercent: STRATEGY.netProfitTargetPercent,
         projectedRoundNetPnl: projectedNetPnl,
         accumulatedFees: Number(round.fees) || 0,
-        projectedExitFees: projectedFees - (Number(round.fees) || 0),
+        projectedExitFees,
         fundingPnl: Number(round.fundingPnl) || 0,
         passed,
       };
@@ -1279,18 +1532,22 @@ class BtcHedgeBot {
     return true;
   }
 
-  async finishRoundAndRestart(nextDirection) {
+  async finishRoundAndRestart(nextDirection, {
+    completionStatus = 'TAKE_PROFIT_COMPLETE',
+    completionReason = 'gap target',
+  } = {}) {
     const completed = this.state.round;
     if (!completed || completed.completedAt) return;
     completed.completedAt = this.clock();
-    completed.status = 'TAKE_PROFIT_COMPLETE';
+    completed.status = completionStatus;
     completed.netPnl = completed.realizedGross - completed.fees + completed.fundingPnl;
     this.state.account.closedNetPnl += completed.netPnl;
     this.state.account.closedNetEquity += completed.netPnl;
     this.state.completedRounds.unshift(structuredClone(completed));
     this.state.completedRounds.length = Math.min(this.state.completedRounds.length, MAX_ROUNDS);
-    this.event('ROUND_COMPLETED',
-      `Round ${completed.id} closed at its gap target; net P&L ${completed.netPnl >= 0 ? '+' : ''}$${completed.netPnl.toFixed(2)} after fees and funding. The next ${nextDirection} base uses closed net equity $${this.state.account.closedNetEquity.toFixed(2)}.`);
+    const stuckExitCompleted = completionStatus === 'STUCK_EXIT_COMPLETE';
+    this.event(stuckExitCompleted ? 'STUCK_EXIT_ROUND_COMPLETED' : 'ROUND_COMPLETED',
+      `Round ${completed.id} closed after ${completionReason}; net P&L ${completed.netPnl >= 0 ? '+' : ''}$${completed.netPnl.toFixed(2)} after fees and funding. The next ${nextDirection} base uses closed net equity $${this.state.account.closedNetEquity.toFixed(2)}.`);
     this.state.round = null;
     await this.beginRound(nextDirection);
   }
@@ -1325,6 +1582,7 @@ class BtcHedgeBot {
       return;
     }
     if (round.phase !== 'DIRECTIONAL') return;
+    if (await this.manageStuckExit(round)) return;
     const directionSign = round.activeDirection === 'LONG' ? 1 : -1;
     const targetHit = directionSign > 0
       ? mark >= round.targetPrice : mark <= round.targetPrice;
@@ -1452,8 +1710,11 @@ class BtcHedgeBot {
         : null;
       round.openNotional = roundNetKnown ? roundNotional : null;
       round.requiredNetProfit = roundNetKnown
-        ? roundNotional * STRATEGY.netProfitTargetPercent / 100 : null;
+        ? (round.stuckExit?.startedAt
+          ? STRATEGY.stuckExitNetTargetUsd
+          : roundNotional * STRATEGY.netProfitTargetPercent / 100) : null;
       round.netProfitTargetPercent = STRATEGY.netProfitTargetPercent;
+      round.netProfitTargetType = round.stuckExit?.startedAt ? 'STUCK_EXIT_NET_USD' : 'GAP_TARGET_PERCENT';
     }
     return {
       ...structuredClone(this.state),

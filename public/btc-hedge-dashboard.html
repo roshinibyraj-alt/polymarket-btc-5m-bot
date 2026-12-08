@@ -61,6 +61,8 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
         <div class="stat"><span>Latest 15-minute gap candidate</span><b id="candidateGap">—</b><small id="candidateGapMeta" class="small">—</small></div>
         <div class="stat"><span>Active gap in use</span><b id="activeGap">—</b><small id="activeGapMeta" class="small">—</small></div>
         <div class="stat"><span>Combined round net / target · fees · funding</span><b id="roundPnl">—</b></div>
+         <div class="stat"><span>Max size blocked · time</span><b id="stuckStatus">—</b><small id="stuckMeta" class="small">—</small></div>
+         <div class="stat"><span>Green-leg net closed · all fees and funding</span><b id="stuckNet">—</b></div>
       </div>
       <div id="roundDecision" class="reason"></div>
     </article>
@@ -142,7 +144,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     rows=Array.isArray(rows)?rows.slice(0,30):[];
     if(!rows.length){set('trades','<div class="empty">No fills recorded</div>');return}
     set('trades','<table class="table"><thead><tr><th>Time</th><th>Action</th><th>Side</th><th>Units</th><th>Fill price</th><th>Qty</th><th>Notional</th><th>Net / fee</th></tr></thead><tbody>'+
-      rows.map(function(t){return'<tr><td>'+esc(time(t.timestamp))+'</td><td>'+esc(t.action)+'</td><td>'+esc(t.direction||'—')+'</td><td class="num">'+esc(t.units==null?'—':t.units)+'</td><td class="num">'+price(t.price)+'</td><td class="num">'+qty(t.quantity)+'</td><td class="num">'+money(t.notional)+'</td><td class="num '+cls(t.netPnl)+'">'+signed(t.netPnl)+' / '+money(t.fee)+'</td></tr>'}).join('')+'</tbody></table>');
+      rows.map(function(t){var action=esc(t.action)+(t.exitReason?'<div class="small">'+esc(t.exitReason.replaceAll('_',' '))+'</div>':'');return'<tr><td>'+esc(time(t.timestamp))+'</td><td>'+action+'</td><td>'+esc(t.direction||'—')+'</td><td class="num">'+esc(t.units==null?'—':t.units)+'</td><td class="num">'+price(t.price)+'</td><td class="num">'+qty(t.quantity)+'</td><td class="num">'+money(t.notional)+'</td><td class="num '+cls(t.netPnl)+'">'+signed(t.netPnl)+' / '+money(t.fee)+'</td></tr>'}).join('')+'</tbody></table>');
   }
 
   function render(s){
@@ -184,12 +186,16 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('roundPnl').textContent=(r.liveNetPnl==null?'— / —':signed(r.liveNetPnl)+' / '+money(r.requiredNetProfit))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
       var cost=r.costCheck?' Cost estimate (advisory): gross '+money(r.costCheck.grossTargetPnl)+' vs 2× costs '+(num(r.costCheck.estimatedCosts)?money(Number(r.costCheck.estimatedCosts)*2):'not available')+'.':'';
       var profitCheck=r.takeProfitProfitCheck;
-      var profitGate=profitCheck?' Round net gate: projected '+money(profitCheck.projectedRoundNetPnl)+' / required '+money(profitCheck.requiredNetProfit)+' ('+esc(profitCheck.targetPercent)+'% of '+money(profitCheck.currentNotional)+') · '+(profitCheck.passed?'PASS':'WAIT')+'.':'';
-      $('roundDecision').textContent=(r.lastDecision||'')+cost+profitGate+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
+      var stuck=r.stuckExit||{};
+      var profitGate=profitCheck&&!stuck.startedAt?' Round net gate: projected '+money(profitCheck.projectedRoundNetPnl)+' / required '+money(profitCheck.requiredNetProfit)+' ('+esc(profitCheck.targetPercent)+'% of '+money(profitCheck.currentNotional)+') · '+(profitCheck.passed?'PASS':'WAIT')+'.':'';
+      $('stuckStatus').textContent=stuck.maxSizeReachedAt?esc(stuck.status||'—'):'Not reached';
+      $('stuckMeta').textContent=stuck.maxSizeReachedAt?'blocked '+time(stuck.maxSizeReachedAt)+' · '+esc(stuck.maxSizeReachedReason||'size limit')+' · whole-round target +'+money(stuck.netTargetUsd||200):'Two-hour timer starts only after the next add is blocked';
+      $('stuckNet').textContent=signed(stuck.harvestedNetPnl||0)+' · '+(Number(stuck.harvestedCount)||0)+' leg(s)';
+      $('roundDecision').textContent=(r.lastDecision||'')+cost+profitGate+(stuck.startedAt?' Stuck exit active since '+time(stuck.startedAt)+'; projected whole-round net '+(num(stuck.projectedRoundNetPnl)?money(stuck.projectedRoundNetPnl):'not available')+' of '+money(stuck.netTargetUsd||200)+'.':'')+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
     }else{
       $('roundMeta').textContent='No active round';$('roundTitle').textContent='Waiting for the next single-side round';
       $('phase').textContent='WAITING';$('phase').className='chip WAIT';$('roundReason').textContent='The next round starts after the active position closes; the first one-gap move selects its side.';
-      ['anchorGap','initialTriggers','activeSide','targetReverse','candidateGap','candidateGapMeta','activeGap','activeGapMeta','roundPnl','roundDecision'].forEach(function(id){$(id).textContent='—'});
+      ['anchorGap','initialTriggers','activeSide','targetReverse','candidateGap','candidateGapMeta','activeGap','activeGapMeta','roundPnl','roundDecision','stuckStatus','stuckMeta','stuckNet'].forEach(function(id){$(id).textContent='—'});
     }
     renderPositions(s.positions);
     var openCount=Number(a.openPositionCount)||0;
@@ -202,6 +208,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       ['Adjust target and reversal','Every 5 minutes, update both levels from the active entry mark, regardless of the cost estimate.'],
       ['Take profit and switch','At a one-gap favorable move, close all round legs only when projected whole-round net after fees, funding, and executable exit costs reaches 0.25% of current gross BTC notional; then start the opposite round.'],
       ['Adverse reversal','Keep every earlier leg open. At a one-gap move against the active leg, add the opposite side at twice that leg’s units, subject to cross-margin and risk-tier checks.'],
+      ['Two-hour stuck-round exit','After a risk-tier or cross-margin block stops the next add for two hours, close net-profitable legs first and record each close. Close all remaining legs and restart opposite-side when projected whole-round net reaches +$200 after costs.'],
       ['Cost estimate is advisory','The 2× estimate is shown for context only. It never blocks an entry, reversal, or gap/target update.'],
       ['Realistic paper fills','Trigger on Polymarket BTC perp mark; simulate book-depth sweeps, taker fees, slippage, and funding.'],
       ['Compounding and risk','Recalculate the 1% base only from closed net equity. Paper-only 50× cross margin; no liquidation simulation or guaranteed capital protection.']
