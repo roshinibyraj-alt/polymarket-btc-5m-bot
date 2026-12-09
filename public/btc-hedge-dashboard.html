@@ -71,7 +71,7 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
       <div class="stat"><span>Largest reversal leg</span><b id="maxReversalNotional">—</b><small id="maxReversalMeta" class="small">Largest recorded doubled entry</small></div>
       <div class="stat"><span>Deepest reversal chain</span><b id="maxReversalDepth">—</b><small id="maxReversalDepthMeta" class="small">Most reversal steps in a saved round</small></div>
     </div>
-    <div class="reason">Account maximum drawdown uses the bot’s 5-second equity checks. The chart marks the largest pullback visible in its 30-second samples. Reversal size uses retained trade history.</div>
+    <div class="reason">Estimated equity includes floating P&amp;L and estimated exit fees; next-round sizing uses closed equity. Maximum drawdown uses bot account high-water marks; the chart marker uses 30-second samples. Reversal size and depth use retained history.</div>
     <div id="curveWrap" class="chart-wrap" role="img" aria-label="Estimated net account equity with largest sampled pullback marked"><div class="chart-empty">Collecting equity snapshots</div></div>
   </section>
 
@@ -169,8 +169,8 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
       '<line class="chart-grid" x1="'+l+'" y1="'+t+'" x2="'+(w-r)+'" y2="'+t+'"/>'+
       '<line class="chart-grid" x1="'+l+'" y1="'+(t+ph/2)+'" x2="'+(w-r)+'" y2="'+(t+ph/2)+'"/>'+
       '<line class="chart-grid" x1="'+l+'" y1="'+(t+ph)+'" x2="'+(w-r)+'" y2="'+(t+ph)+'"/>'+
-      '<line class="chart-start" x1="'+l+'" y1="'+baseY.toFixed(1)+'" x2="'+(w-r)+'" y2="'+baseY.toFixed(1)+'"/>'+marker+
-      '<path class="chart-line" style="stroke:'+stroke+'" d="'+d+'"/>'+
+      '<line class="chart-start" x1="'+l+'" y1="'+baseY.toFixed(1)+'" x2="'+(w-r)+'" y2="'+baseY.toFixed(1)+'"/>'+
+      '<path class="chart-line" style="stroke:'+stroke+'" d="'+d+'"/>'+marker+
       '<text class="chart-axis" x="3" y="'+(t+4)+'">'+esc(money(hi))+'</text>'+
       '<text class="chart-axis" x="3" y="'+(baseY-4).toFixed(1)+'">Start '+esc(money(startingCapital))+'</text>'+
       '<text class="chart-axis" x="3" y="'+(t+ph)+'">'+esc(money(lo))+'</text>'+
