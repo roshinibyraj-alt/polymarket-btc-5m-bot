@@ -133,7 +133,7 @@ test('BTC strategy startup archives old history, waits for the first move, and s
     assert.equal(state.account.closedNetEquity, 5000);
     assert.equal(state.positions.length, 0);
     assert.equal(state.trades.length, 0);
-    assert.equal(state.round.gapUsd, 50);
+    assert.equal(state.round.gapUsd, 250);
     assert.equal(state.round.phase, 'WAITING_ENTRY');
     assert.equal(state.historyReset.archived, true);
     assert.equal(state.historyReset.previousTradeCount, 1);
@@ -150,13 +150,12 @@ test('BTC strategy startup archives old history, waits for the first move, and s
     assert.equal((await snapshot.json()).strategy.id, STRATEGY.id);
     const page = await fetch(`http://127.0.0.1:${address.port}/`);
     const dashboard = await page.text();
-    assert.match(dashboard, /BTC Rolling-Gap Desk/);
+    assert.match(dashboard, /BTC \$250 Strategy/);
     assert.match(dashboard, /Equity curve/);
-    assert.match(dashboard, /refreshed every 5 minutes/);
-    assert.match(dashboard, /2× cost estimate/);
-    assert.match(dashboard, /Cost estimates are advisory only/);
+    assert.match(dashboard, /fixed \$250/i);
+    assert.match(dashboard, /2× cost estimate is advisory/i);
     assert.match(dashboard, /0\.25% of current gross BTC notional/);
-    assert.match(dashboard, /Keep every earlier leg open/);
+    assert.match(dashboard, /close the old side, then open/i);
     assert.doesNotMatch(dashboard, /15m trend structure|swing rejection/);
 
     const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v5.json'), 'utf8'));
@@ -297,7 +296,7 @@ test('current reset marker migrates the existing position without archiving or r
     assert.equal(state.positions.length, 1);
     assert.equal(state.positions[0].id, 'existing-long');
     assert.equal(state.positions[0].quantity, 0.05);
-    assert.equal(state.positions[0].units, 1);
+    assert.equal(state.positions[0].units, 2);
     assert.equal(state.trades.length, 1);
     assert.equal(state.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
     assert.equal(state.historyReset.previousTradeCount, 195);

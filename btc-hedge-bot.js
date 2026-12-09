@@ -4,18 +4,16 @@ const { normalizeBook, feeRate } = require('./movers-bot');
 const { roundDown } = require('./perps-grid-execution');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc-half-range-single-side-double-reversal-v3',
-  name: 'BTC Rolling-Gap Single-Side Reversal',
+  id: 'polymarket-btc-fixed-250-single-side-double-reversal-v4',
+  name: 'BTC Fixed-$250 Single-Side Double Reversal',
   mode: 'PAPER ONLY',
   startingCapital: 5000,
   leverage: 50,
   marginMode: 'CROSS',
   scanIntervalMs: 5000,
   asset: 'BTC',
-  rangeLookbackMs: 15 * 60_000,
-  rangeCandleInterval: '5m',
-  gapFraction: 0.5,
-  gapRefreshIntervalMs: 5 * 60_000,
+  fixedGapUsd: 250,
+  costCheckRefreshIntervalMs: 5 * 60_000,
   roundMarginFraction: 0.01,
   reversalMultiplier: 2,
   costCoverageMultiple: 2,
@@ -23,16 +21,17 @@ const STRATEGY = Object.freeze({
   stuckExitDelayMs: 2 * 60 * 60_000,
   stuckExitNetTargetUsd: 200,
   executionSource: 'Polymarket BTC perpetual mark triggers; Polymarket public order-book sweeps for paper fills',
-  gapSource: 'Half of the Hyperliquid BTC 5-minute-candle high-low range over the trailing 15 minutes',
-  entryRules: 'Anchor one round at the current BTC mark and wait for the first one-gap move up or down; open only one initial position. After a profitable gap exit, immediately open the opposite side.',
-  positionRules: 'The initial single-side unit uses 1% of closed net equity as margin. On each adverse one-gap reversal, retain every earlier position and add the opposite side at twice the active leg’s unit count. Recalculate the base after a take-profit completes the round; never size from unrealized P&L.',
-  exitRules: 'A one-gap favorable target must be touched, and projected net P&L for the whole round after accumulated fees, funding, and executable exit costs must reach 0.25% of current gross BTC notional before any open leg is closed. If risk-tier or cross-margin limits block the next add, start a two-hour timer. Once due, close profitable legs first at executable book prices and record their realized net; close all remaining legs and restart in the opposite direction when projected whole-round net reaches $200 after costs. Recompute the trailing 15-minute half-range every 5 minutes and update target/reversal distances from the active entry mark. The 2× cost estimate is informational only; it never blocks entries, reversals, or gap/target updates.',
-  riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×; existing legs remain open when an add is blocked. Cost estimates are informational only. These checks do not model exchange liquidation or guarantee capital protection.',
+  gapSource: 'Fixed $250 BTC price move; no rolling-candle calculation',
+  entryRules: 'Anchor one round at the current BTC mark and wait for the first fixed-$250 move up or down; open only one initial position. After a profitable gap exit, immediately open the opposite side.',
+  positionRules: 'The initial single-side unit uses 1% of closed net equity as margin. On each adverse fixed-$250 reversal, close all open positions on the old side and open the opposite side at twice the active leg’s unit count. Never retain both LONG and SHORT exposure. Recalculate the base after a take-profit completes the round; never size from unrealized P&L.',
+  exitRules: 'A fixed-$250 favorable move must be touched, and projected net P&L for the whole round after accumulated fees, funding, and executable exit costs must reach 0.25% of current gross BTC notional before the round is closed. If risk-tier or cross-margin limits block the next double, start a two-hour timer. Once due, close profitable legs first at executable book prices and record their realized net; close all remaining legs and restart in the opposite direction when projected whole-round net reaches $200 after costs. The fixed $250 target and reversal distance never change with candle volatility. The 2× cost estimate is informational only; it never blocks entries or reversals.',
+  riskRules: 'Paper-only 50× shared cross margin. New exposure is blocked when available margin is insufficient or the instrument risk tier no longer supports 50×; the existing active side remains open when a double is blocked. Cost estimates are informational only. These checks do not model exchange liquidation or guarantee capital protection.',
 });
 
 const PREVIOUS_STRATEGY_IDS = new Set([
   'polymarket-btc-rolling-range-double-reversal-v1',
   'polymarket-btc-half-range-double-reversal-v2',
+  'polymarket-btc-half-range-single-side-double-reversal-v3',
 ]);
 const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-rolling-range-double-reversal-reset-20261205-v1';
 const MAX_MARK_AGE_MS = 15_000;
@@ -53,7 +52,7 @@ function initialState(now = Date.now(), historyReset = null) {
     createdAt: now,
     updatedAt: now,
     status: 'starting',
-    statusMessage: 'Loading the BTC perpetual market and 15-minute volatility range.',
+    statusMessage: 'Loading BTC perpetual market with a fixed $250 trigger gap.',
     account: {
       startingCapital: STRATEGY.startingCapital,
       cash: STRATEGY.startingCapital,
@@ -144,121 +143,98 @@ function quantizeDown(value, decimals) {
     || Math.floor((Number(value) + Number.EPSILON) * scale) / scale;
 }
 
-function calculateGapFromCandles(candles, now = Date.now(), priceDecimals = 1) {
-  if (!Array.isArray(candles)) throw new Error('BTC reference candles are unavailable.');
-  const windowStart = now - STRATEGY.rangeLookbackMs;
-  const intervalMs = 5 * 60_000;
-  const rows = candles.map((candle) => {
-    const start = Number(candle?.t);
-    const end = Number(candle?.T ?? (start + intervalMs - 1));
-    const high = Number(candle?.h);
-    const low = Number(candle?.l);
-    return { start, end, high, low };
-  }).filter((row) => Number.isFinite(row.start) && Number.isFinite(row.end)
-    && row.start <= now && row.end > windowStart
-    && row.high > 0 && row.low > 0 && row.high >= row.low)
-    .sort((a, b) => a.start - b.start)
-    .filter((row, index, all) => index === 0 || row.start !== all[index - 1].start);
-  if (rows.length < 3) {
-    throw new Error(`Need at least 3 recent ${STRATEGY.rangeCandleInterval} BTC candles to estimate the 15-minute range.`);
+function applyFixedGapToRound(round, now = Date.now()) {
+  if (!round) return;
+  round.gapUsd = STRATEGY.fixedGapUsd;
+  round.gapSource = STRATEGY.gapSource;
+  round.gapFraction = null;
+  round.gapAsOf = null;
+  round.gapHigh = null;
+  round.gapLow = null;
+  round.gapCandleCount = 0;
+  round.gapRawRangeUsd = null;
+  round.gapUpdatedAt = now;
+  round.candidateGapUsd = null;
+  round.upperTrigger = Number(round.anchorPrice) + STRATEGY.fixedGapUsd;
+  round.lowerTrigger = Number(round.anchorPrice) - STRATEGY.fixedGapUsd;
+  if (round.phase === 'DIRECTIONAL' && round.activeDirection
+    && Number(round.activeEntryMark) > 0) {
+    const sign = round.activeDirection === 'LONG' ? 1 : -1;
+    round.targetPrice = Number(round.activeEntryMark) + sign * STRATEGY.fixedGapUsd;
+    round.reversalPrice = Number(round.activeEntryMark) - sign * STRATEGY.fixedGapUsd;
   }
-  if (now - rows.at(-1).start > intervalMs + 2_000) {
-    throw new Error('The latest BTC 5-minute candle is stale; cannot start a new round.');
-  }
-  const high = Math.max(...rows.map((row) => row.high));
-  const low = Math.min(...rows.map((row) => row.low));
-  const rawGap = high - low;
-  const tickSize = 10 ** -Math.max(0, Number(priceDecimals) || 0);
-  if (!(rawGap > 0) || !Number.isFinite(rawGap)) {
-    throw new Error('The latest BTC 15-minute volatility range is not positive.');
-  }
-  const gap = Math.ceil((rawGap * STRATEGY.gapFraction - EPSILON) / tickSize) * tickSize;
-  return {
-    gapUsd: Number(gap.toFixed(Math.max(0, Number(priceDecimals) || 0))),
-    rawRangeUsd: rawGap,
-    gapFraction: STRATEGY.gapFraction,
-    high,
-    low,
-    candleCount: rows.length,
-    windowStart,
-    asOf: now,
-    source: STRATEGY.gapSource,
-  };
 }
 
 function migratePreviousStrategyState(saved) {
   if (!saved || !PREVIOUS_STRATEGY_IDS.has(saved.strategyId)) return saved;
   const migrated = structuredClone(saved);
+  migrated.market ||= {};
+  migrated.market.latestRange = null;
   const round = migrated.round;
   if (round) {
-    if ((migrated.positions || []).length > 1) {
-      throw new Error('Cannot safely migrate multiple legacy BTC positions into the single-side strategy.');
+    const positions = Array.isArray(migrated.positions) ? migrated.positions : [];
+    let activeDirection = ['LONG', 'SHORT'].includes(round.activeDirection)
+      ? round.activeDirection : null;
+    if (!activeDirection && positions.length) {
+      activeDirection = [...positions].sort((a, b) =>
+        (Number(b.lastAddAt) || Number(b.entryAt) || 0)
+          - (Number(a.lastAddAt) || Number(a.entryAt) || 0))[0].direction;
     }
-    const decimals = Number(
-      migrated.instruments?.[String(round.instrumentId || 6)]?.priceDecimals,
-    );
-    const precision = Number.isInteger(decimals) ? decimals : 1;
-    const rawRange = Number(round.gapRawRangeUsd) || Number(round.gapUsd);
-    if (!(rawRange > 0)) throw new Error('Cannot migrate the active round: its source range is missing.');
-    const tickSize = 10 ** -Math.max(0, precision);
-    const alreadyHalfRange = saved.strategyId === 'polymarket-btc-half-range-double-reversal-v2';
-    const gap = alreadyHalfRange
-      ? Number(Number(round.gapUsd).toFixed(Math.max(0, precision)))
-      : Number((Math.ceil((rawRange * STRATEGY.gapFraction - EPSILON) / tickSize)
-        * tickSize).toFixed(Math.max(0, precision)));
-    if (!(gap > 0)) throw new Error('Cannot migrate the active round: its gap is invalid.');
-    round.gapRawRangeUsd = rawRange;
-    round.gapFraction = STRATEGY.gapFraction;
-    round.gapUsd = gap;
-    round.gapSource = STRATEGY.gapSource;
-    round.upperTrigger = Number(round.anchorPrice) + gap;
-    round.lowerTrigger = Number(round.anchorPrice) - gap;
-    round.gapUpdatedAt = Date.now();
-    round.baseMarginTotal = Number(migrated.account.closedNetEquity) * STRATEGY.roundMarginFraction;
-    round.baseMarginSingleSide = round.baseMarginTotal;
-    round.baseMarginPerSide = round.baseMarginTotal;
-    round.baseUnitNotional = round.baseMarginTotal * STRATEGY.leverage;
-    round.tradingPaused = false;
-    round.pauseReason = null;
-    round.pendingDirection = null;
-    if (migrated.positions.length === 1) {
-      const position = migrated.positions[0];
-      const direction = position.direction;
-      if (round.activeDirection && round.activeDirection !== direction) {
-        throw new Error('Cannot safely migrate a BTC position that disagrees with the active strategy side.');
-      }
-      const activeEntryMark = Number(round.activeEntryMark) > 0
-        ? Number(round.activeEntryMark) : Number(position.entryPrice);
-      const newUnits = Math.max(1, Math.round(
-        Number(position.entryNotional || position.quantity * position.entryPrice)
-          / Math.max(round.baseUnitNotional, EPSILON),
-      ));
-      position.units = newUnits;
-      position.lastDecision = 'Preserved the existing BTC position and ledger while switching to the single-side strategy.';
+    const activePosition = positions.find((position) =>
+      position.id === round.activePositionId && position.direction === activeDirection)
+      || [...positions].reverse().find((position) => position.direction === activeDirection);
+    if (positions.length && (!activePosition || !['LONG', 'SHORT'].includes(activeDirection))) {
+      throw new Error('Cannot migrate the BTC ledger: the active direction cannot be matched to an open position.');
+    }
+
+    if (activePosition) {
       round.phase = 'DIRECTIONAL';
-      round.activeDirection = direction;
-      round.activeEntryMark = activeEntryMark;
-      round.activeUnits = newUnits;
-      const sign = round.activeDirection === 'LONG' ? 1 : -1;
-      round.targetPrice = activeEntryMark + sign * gap;
-      round.reversalPrice = activeEntryMark - sign * gap;
+      round.activeDirection = activeDirection;
+      round.activePositionId = activePosition.id;
+      round.activeUnits = Number(round.activeUnits) > 0
+        ? Number(round.activeUnits) : Number(activePosition.units) || 1;
+      round.activeEntryMark = Number(round.activeEntryMark) > 0
+        ? Number(round.activeEntryMark) : Number(activePosition.entryPrice);
+      round.singleSideCleanupDirection = activeDirection === 'LONG' ? 'SHORT' : 'LONG';
+      round.singleSideCleanupPending = positions.some((position) =>
+        position.direction !== activeDirection);
     } else {
       round.phase = 'WAITING_ENTRY';
       round.activeDirection = null;
       round.activeUnits = null;
+      round.activePositionId = null;
       round.activeEntryMark = null;
       round.targetPrice = null;
       round.reversalPrice = null;
+      round.singleSideCleanupDirection = null;
+      round.singleSideCleanupPending = false;
     }
-    round.lastDecision = migrated.positions.length
-      ? `Migrated the existing ${round.activeDirection} position; its quantity and fills are preserved, and the gap will refresh every 5 minutes.`
-      : 'Migrated to the single-side strategy; waiting for the first one-gap move.';
+    if (['polymarket-btc-rolling-range-double-reversal-v1',
+      'polymarket-btc-half-range-double-reversal-v2'].includes(saved.strategyId)) {
+      const baseEquity = Number(round.baseEquity)
+        || Number(migrated.account?.closedNetEquity)
+        || STRATEGY.startingCapital;
+      round.baseEquity = baseEquity;
+      round.baseMarginTotal = baseEquity * STRATEGY.roundMarginFraction;
+      round.baseMarginSingleSide = round.baseMarginTotal;
+      round.baseMarginPerSide = round.baseMarginTotal;
+      round.baseUnitNotional = round.baseMarginSingleSide * STRATEGY.leverage;
+    }
+    applyFixedGapToRound(round);
+    round.tradingPaused = false;
+    round.pauseReason = null;
+    round.pendingDirection = null;
+    round.lastDecision = round.singleSideCleanupPending
+      ? `Migrated to the fixed $250 single-side rule. Preserving ${activeDirection} and paper-closing the opposite side from fresh book depth.`
+      : activePosition
+        ? `Migrated to a fixed $250 gap; existing ${activeDirection} position and ledger are preserved.`
+        : 'Migrated to the fixed $250 gap; waiting for the first $250 BTC move.';
   }
   migrated.strategyId = STRATEGY.id;
   migrated.strategyMigration = {
     from: saved.strategyId,
     to: STRATEGY.id,
-    gapFraction: STRATEGY.gapFraction,
+    fixedGapUsd: STRATEGY.fixedGapUsd,
     at: Date.now(),
     positionsPreserved: true,
     historyPreserved: true,
@@ -266,10 +242,10 @@ function migratePreviousStrategyState(saved) {
   migrated.events ||= [];
   migrated.events.unshift({
     timestamp: migrated.strategyMigration.at,
-    type: 'SINGLE_SIDE_STRATEGY_MIGRATION',
-    message: round
-      ? 'Migrated to the single-side strategy; preserved the active position, fills, and prior history.'
-      : 'Migrated to the single-side strategy; preserved prior trade history.',
+    type: 'FIXED_GAP_SINGLE_SIDE_MIGRATION',
+    message: round?.singleSideCleanupPending
+      ? `Migrated to the fixed $250 gap; ${round.activeDirection} stays active while the opposing positions are paper-closed.`
+      : 'Migrated to the fixed $250 gap; preserved open positions, fills, and prior history.',
   });
   migrated.events.length = Math.min(migrated.events.length, MAX_EVENTS);
   return migrated;
@@ -327,16 +303,14 @@ function sweepSequence(levels, quantities, decimals) {
 class BtcHedgeBot {
   constructor({
     api,
-    referenceApi,
     store = null,
     clock = Date.now,
     scanIntervalMs = STRATEGY.scanIntervalMs,
     historyReset = null,
     resetLedger = false,
   } = {}) {
-    if (!api || !referenceApi) throw new Error('Polymarket and BTC reference APIs are required');
+    if (!api) throw new Error('Polymarket API is required');
     this.api = api;
-    this.referenceApi = referenceApi;
     this.store = store;
     this.clock = clock;
     this.scanIntervalMs = scanIntervalMs;
@@ -537,7 +511,7 @@ class BtcHedgeBot {
     const samples = this.state.market.markSamples || [];
     const last = samples.at(-1);
     if (!last || last.at < at) samples.push({ at, mark });
-    this.state.market.markSamples = samples.filter((sample) => sample.at >= now - STRATEGY.rangeLookbackMs)
+    this.state.market.markSamples = samples.filter((sample) => sample.at >= now - 15 * 60_000)
       .slice(-MAX_MARK_SAMPLES);
     for (const position of this.state.positions) {
       position.mark = mark;
@@ -573,20 +547,16 @@ class BtcHedgeBot {
     }
   }
 
-  currentRange() {
-    return this.state.market.latestRange;
-  }
-
-  async calculateRoundGap() {
-    const now = this.clock();
-    const candles = await this.referenceApi.candles(
-      'BTC', STRATEGY.rangeCandleInterval, now, 4,
-    );
-    const range = calculateGapFromCandles(
-      candles, now, this.state.instruments[String(this.instrument.instrument_id)].priceDecimals,
-    );
-    this.state.market.latestRange = range;
-    return range;
+  calculateRoundGap() {
+    return {
+      gapUsd: STRATEGY.fixedGapUsd,
+      source: STRATEGY.gapSource,
+      asOf: null,
+      high: null,
+      low: null,
+      rawRangeUsd: null,
+      candleCount: 0,
+    };
   }
 
   account() {
@@ -813,21 +783,9 @@ class BtcHedgeBot {
   }
 
   copyRangeToRound(round, range) {
-    round.gapUsd = range.gapUsd;
-    round.gapSource = range.source;
-    round.gapFraction = range.gapFraction;
-    round.gapAsOf = range.asOf;
-    round.gapHigh = range.high;
-    round.gapLow = range.low;
-    round.gapCandleCount = range.candleCount;
-    round.gapRawRangeUsd = range.rawRangeUsd;
-    round.gapUpdatedAt = this.clock();
-    round.upperTrigger = Number(round.anchorPrice) + range.gapUsd;
-    round.lowerTrigger = Number(round.anchorPrice) - range.gapUsd;
-    if (round.phase === 'DIRECTIONAL' && round.activeDirection && Number(round.activeEntryMark) > 0) {
-      const sign = round.activeDirection === 'LONG' ? 1 : -1;
-      round.targetPrice = Number(round.activeEntryMark) + sign * range.gapUsd;
-      round.reversalPrice = Number(round.activeEntryMark) - sign * range.gapUsd;
+    applyFixedGapToRound(round, this.clock());
+    if (range?.source && range.source !== STRATEGY.gapSource) {
+      round.lastDecision = `Gap fixed at $${STRATEGY.fixedGapUsd}; rolling range data is ignored.`;
     }
   }
 
@@ -980,83 +938,88 @@ class BtcHedgeBot {
     return true;
   }
 
-  async refreshRoundGap(round) {
+  async ensureFixedGapAndCostCheck(round) {
+    const gapChanged = Math.abs(Number(round.gapUsd) - STRATEGY.fixedGapUsd) > EPSILON
+      || round.gapSource !== STRATEGY.gapSource;
+    if (gapChanged) {
+      const previousGap = Number(round.gapUsd) || null;
+      this.copyRangeToRound(round, this.calculateRoundGap());
+      const message = `The active gap is now fixed at $${STRATEGY.fixedGapUsd}; the trailing 15-minute range is no longer used.`;
+      round.lastDecision = message;
+      this.event('FIXED_GAP_ENFORCED', message, { previousGap });
+    } else {
+      applyFixedGapToRound(round, round.gapUpdatedAt || this.clock());
+    }
+    if (round.phase !== 'DIRECTIONAL' || !this.state.positions.length) return true;
     const now = this.clock();
-    if (now - Number(round.gapUpdatedAt || 0) < STRATEGY.gapRefreshIntervalMs) return true;
-    let range;
-    try {
-      range = await this.calculateRoundGap();
-    } catch (error) {
-      round.gapUpdatedAt = now;
-      if (Number(round.gapUsd) > 0) {
-        round.tradingPaused = false;
-        round.pauseReason = null;
-        round.lastDecision = `Rolling-range refresh unavailable (${error.message || String(error)}); continuing the existing $${Number(round.gapUsd).toFixed(2)} gap and levels until a new range is available.`;
-        this.event('GAP_REFRESH_UNAVAILABLE', round.lastDecision);
-        return true;
-      }
-      round.tradingPaused = true;
-      round.pauseReason = `Initial volatility range unavailable: ${error.message || String(error)}`;
-      round.lastDecision = `${round.pauseReason} A new round needs a valid starting range.`;
-      this.event('GAP_REFRESH_WAITING', round.lastDecision);
-      return false;
-    }
-    if (round.phase !== 'DIRECTIONAL' || !this.state.positions.length) {
-      this.copyRangeToRound(round, range);
-      round.tradingPaused = false;
-      round.pauseReason = null;
-      round.costCheck = null;
-      return true;
-    }
-    if (!this.state.positions.some((row) => row.id === round.activePositionId
-      && row.direction === round.activeDirection)) {
+    if (now - Number(round.costCheck?.checkedAt || 0)
+      < STRATEGY.costCheckRefreshIntervalMs) return true;
+    if (!this.state.positions.some((position) => position.id === round.activePositionId
+      && position.direction === round.activeDirection)) {
       round.tradingPaused = true;
       round.pauseReason = 'The active BTC position is missing; no strategy orders will be sent.';
-      round.gapUpdatedAt = now;
       return false;
     }
-    let candidate;
     try {
       const book = await this.freshBook();
-      candidate = this.estimateRoundTargetCosts(
+      const costCheck = this.estimateRoundTargetCosts(
         round.activeDirection,
-        range.gapUsd,
+        STRATEGY.fixedGapUsd,
         book,
         round.activeEntryMark,
       );
+      costCheck.checkedAt = now;
+      round.costCheck = costCheck;
+      if (costCheck.viable === false) {
+        this.event('COST_WARNING',
+          `The 2× cost estimate is advisory only; the $${STRATEGY.fixedGapUsd} gap remains active.`);
+      }
     } catch (error) {
-      candidate = {
+      round.costCheck = {
+        checkedAt: now,
         viable: null,
-        targetPrice: Number(round.activeEntryMark)
-          + (round.activeDirection === 'LONG' ? range.gapUsd : -range.gapUsd),
-        grossTargetPnl: null,
-        estimatedCosts: null,
-        positionCount: this.state.positions.length,
         reason: `Cost estimate unavailable: ${error.message || String(error)}.`,
       };
     }
-    round.gapUpdatedAt = now;
-    round.costCheck = candidate;
-    const previousGap = round.gapUsd;
-    this.copyRangeToRound(round, range);
-    round.tradingPaused = false;
-    round.pauseReason = null;
-    round.candidateGapUsd = null;
-    round.costCheck = candidate;
-    const costNote = candidate.viable === false
-      ? ' The 2× cost estimate is below its reference and is advisory only; strategy actions continue.'
-      : candidate.viable === null
-        ? ' Cost estimate is unavailable; strategy actions continue, subject to executable-book checks.'
-        : '';
-    round.lastDecision = `Gap refreshed to $${range.gapUsd.toFixed(2)}; target and reversal distances were updated.${costNote}`;
-    if (candidate.viable === false) {
-      this.event('COST_WARNING',
-        `The refreshed gap is active despite the advisory cost estimate: ${candidate.reason}`);
+    return true;
+  }
+
+  async closeMigratedOppositeSide(round) {
+    if (!round?.singleSideCleanupPending) return true;
+    const opposing = this.state.positions.filter((position) =>
+      (!position.roundId || position.roundId === round.id)
+        && position.direction !== round.activeDirection);
+    if (!opposing.length) {
+      round.singleSideCleanupPending = false;
+      round.singleSideCleanupDirection = null;
+      return true;
     }
-    if (Math.abs(previousGap - range.gapUsd) > EPSILON) {
-      this.event('GAP_REFRESHED',
-        `Gap updated from $${previousGap.toFixed(2)} to $${range.gapUsd.toFixed(2)}; the position entry anchor was preserved.`);
+    const direction = opposing[0].direction;
+    const book = await this.freshBook();
+    const meta = this.state.instruments[String(opposing[0].instrumentId)];
+    const levels = direction === 'LONG' ? book.bids : book.asks;
+    const fills = sweepSequence(levels, opposing.map((position) => position.quantity), meta.quantityDecimals);
+    if (!fills || fills.length !== opposing.length) {
+      round.lastDecision = `Keeping the active ${round.activeDirection} side; waiting for fresh book depth to close the remaining ${direction} paper legs.`;
+      return false;
     }
+    opposing.forEach((position, index) => {
+      this.closePosition(position, fills[index], 'SINGLE_SIDE_MIGRATION_CLOSE', true);
+    });
+    if (this.state.positions.some((position) =>
+      position.roundId === round.id && position.direction !== round.activeDirection)) {
+      round.lastDecision = `The ${direction} cleanup was partial; waiting for another fresh book to finish closing that side.`;
+      return false;
+    }
+    round.singleSideCleanupPending = false;
+    round.singleSideCleanupDirection = null;
+    round.lastDecision = `Closed ${opposing.length} legacy ${direction} paper leg(s); only ${round.activeDirection} remains active.`;
+    this.event('SINGLE_SIDE_CLEANUP_COMPLETE', round.lastDecision, {
+      roundId: round.id,
+      closedDirection: direction,
+      activeDirection: round.activeDirection,
+      closedCount: opposing.length,
+    });
     return true;
   }
 
@@ -1085,6 +1048,7 @@ class BtcHedgeBot {
       mark,
       Math.abs(fill.averagePrice - mark) * fill.filledQuantity,
     );
+    costCheck.checkedAt = this.clock();
     round.costCheck = costCheck;
     if (!costCheck.viable) {
       this.event('COST_WARNING',
@@ -1135,7 +1099,7 @@ class BtcHedgeBot {
     if (!(mark > 0) || this.clock() - Number(this.state.market.markAt) > MAX_MARK_AGE_MS) {
       throw new Error('Waiting for a fresh BTC mark before starting the single-side round.');
     }
-    const range = await this.calculateRoundGap();
+    const range = this.calculateRoundGap();
     const totalBaseMargin = this.state.account.closedNetEquity * STRATEGY.roundMarginFraction;
     const unitNotional = totalBaseMargin * STRATEGY.leverage;
     this.state.roundCounter += 1;
@@ -1147,7 +1111,7 @@ class BtcHedgeBot {
       anchorPrice: mark,
       gapUsd: range.gapUsd,
       gapSource: range.source,
-      gapFraction: range.gapFraction,
+      gapFraction: null,
       gapAsOf: range.asOf,
       gapHigh: range.high,
       gapLow: range.low,
@@ -1180,7 +1144,7 @@ class BtcHedgeBot {
       takeProfitProfitCheck: null,
       lastDecision: immediateDirection
         ? `New round will open ${immediateDirection} immediately after fresh-book and margin checks.`
-        : `Waiting for the first one-gap move from $${mark.toFixed(2)} to choose a single side.`,
+        : `Waiting for the first $${STRATEGY.fixedGapUsd} BTC move from $${mark.toFixed(2)} to choose a single side.`,
     };
     this.state.round = round;
     this.event('ROUND_STARTED',
@@ -1211,33 +1175,68 @@ class BtcHedgeBot {
     const targetNotional = round.baseUnitNotional * nextUnits;
     const book = await this.freshBook();
     const meta = this.state.instruments[String(this.instrument.instrument_id)];
-    const side = nextDirection === 'LONG' ? 'asks' : 'bids';
-    const entryQuantity = this.sizeAtNotional(targetNotional, book[side][0]?.price);
-    const openFill = sweepSequence(book[side], [entryQuantity], meta.quantityDecimals)?.[0];
-    if (!openFill) {
-      round.lastDecision = `Reversal threshold touched; waiting for complete book depth to add ${nextUnits} ${nextDirection} units. Existing positions remain open.`;
+    const toClose = this.state.positions.filter((position) =>
+      (!position.roundId || position.roundId === round.id)
+        && position.direction === currentDirection);
+    const closeLevels = currentDirection === 'LONG' ? book.bids : book.asks;
+    const closeFills = sweepSequence(
+      closeLevels, toClose.map((position) => position.quantity), meta.quantityDecimals,
+    );
+    if (!closeFills || closeFills.length !== toClose.length) {
+      round.lastDecision = `The $${STRATEGY.fixedGapUsd} reversal is waiting for complete book depth to close the existing ${currentDirection} side.`;
       this.event('REVERSAL_WAITING_DEPTH', round.lastDecision);
       return false;
     }
-    const openFee = this.feeFor(openFill.notional);
-    const nextEntryMark = Number(this.state.market.mark);
-    const costCheck = this.estimateTargetCosts(
-      nextDirection,
-      round.gapUsd,
-      openFill.filledQuantity,
-      openFill.averagePrice,
-      openFee,
-      book,
-      nextEntryMark,
-      Math.abs(openFill.averagePrice - nextEntryMark) * openFill.filledQuantity,
-    );
-    round.costCheck = costCheck;
-    if (!costCheck.viable) {
-      this.event('COST_WARNING',
-        `The doubled ${nextDirection} reversal proceeds; advisory 2× cost estimate: ${costCheck.reason}`);
+    const remainingLevels = closeLevels.map((level) => ({
+      price: Number(level.price),
+      quantity: Number(level.quantity),
+    }));
+    for (const closeFill of closeFills) {
+      for (const levelFill of closeFill.fills) {
+        let remaining = Number(levelFill.quantity);
+        for (const level of remainingLevels) {
+          if (Math.abs(level.price - Number(levelFill.price)) > EPSILON || remaining <= EPSILON) continue;
+          const used = Math.min(level.quantity, remaining);
+          level.quantity = Math.max(0, level.quantity - used);
+          remaining = Math.max(0, remaining - used);
+        }
+      }
     }
-    const projectedCash = this.state.account.cash - openFee;
-    const projectedPositions = this.state.positions.map((position) => ({ ...position }));
+    const levelsToSweep = remainingLevels.filter((level) => level.quantity > EPSILON);
+    let entryQuantity;
+    let openFill;
+    if (!levelsToSweep.length) {
+      round.lastDecision = `The $${STRATEGY.fixedGapUsd} reversal is waiting for enough remaining book depth to open ${nextUnits} ${nextDirection} units. The existing side stays open.`;
+      this.event('REVERSAL_WAITING_DEPTH', round.lastDecision);
+      return false;
+    }
+    try {
+      entryQuantity = this.sizeAtNotional(targetNotional, levelsToSweep[0]?.price);
+      openFill = sweepSequence(levelsToSweep, [entryQuantity], meta.quantityDecimals)?.[0];
+    } catch (error) {
+      round.lastDecision = `The $${STRATEGY.fixedGapUsd} reversal is waiting for a valid ${nextDirection} double: ${error.message || String(error)}. The existing side stays open.`;
+      this.event('REVERSAL_WAITING_DEPTH', round.lastDecision);
+      return false;
+    }
+    if (!openFill) {
+      round.lastDecision = `The $${STRATEGY.fixedGapUsd} reversal is waiting for enough remaining book depth to open ${nextUnits} ${nextDirection} units. The existing side stays open.`;
+      this.event('REVERSAL_WAITING_DEPTH', round.lastDecision);
+      return false;
+    }
+
+    let projectedCash = this.state.account.cash;
+    const projectedPositions = this.state.positions.filter((position) =>
+      !((!position.roundId || position.roundId === round.id)
+        && position.direction === currentDirection))
+      .map((position) => ({ ...position }));
+    toClose.forEach((position, index) => {
+      const fill = closeFills[index];
+      const sign = currentDirection === 'LONG' ? 1 : -1;
+      const gross = sign * fill.filledQuantity * (fill.averagePrice - position.entryPrice);
+      projectedCash += gross - this.feeFor(fill.notional);
+    });
+    const openFee = this.feeFor(openFill.notional);
+    projectedCash -= openFee;
     projectedPositions.push({
       direction: nextDirection,
       quantity: openFill.filledQuantity,
@@ -1256,15 +1255,36 @@ class BtcHedgeBot {
         round.stuckExit.maxSizeReachedReason = round.blockedReason;
         round.stuckExit.maxSizeReachedSource = 'LIVE_BLOCK_EVENT';
         round.stuckExit.status = 'WAITING_TWO_HOURS';
-        round.stuckExit.lastDecision = 'The maximum add was blocked; the two-hour timer has started.';
+        round.stuckExit.lastDecision = 'The maximum double was blocked; the two-hour timer has started.';
         this.event('MAX_SIZE_REACHED',
-          `The maximum add was blocked by ${round.blockedReason}; the two-hour stuck-round timer started.`,
+          `The maximum double was blocked by ${round.blockedReason}; the two-hour stuck-round timer started.`,
           { maxSizeReachedAt: round.stuckExit.maxSizeReachedAt, roundId: round.id });
       }
-      round.lastDecision = `The doubled ${nextDirection} reversal is blocked (${round.blockedReason}); all existing positions and targets remain unchanged. The two-hour profit-first exit timer is running.`;
+      round.lastDecision = `The ${nextDirection} double is blocked (${round.blockedReason}); the existing ${currentDirection} side remains open.`;
       this.event('REVERSAL_BLOCKED', round.lastDecision, { roundId: round.id });
       return false;
     }
+
+    const nextEntryMark = Number(this.state.market.mark);
+    const costCheck = this.estimateTargetCosts(
+      nextDirection,
+      STRATEGY.fixedGapUsd,
+      openFill.filledQuantity,
+      openFill.averagePrice,
+      openFee,
+      book,
+      nextEntryMark,
+      Math.abs(openFill.averagePrice - nextEntryMark) * openFill.filledQuantity,
+    );
+    costCheck.checkedAt = this.clock();
+    round.costCheck = costCheck;
+    if (!costCheck.viable) {
+      this.event('COST_WARNING',
+        `The doubled ${nextDirection} reversal proceeds; advisory 2× cost estimate: ${costCheck.reason}`);
+    }
+    toClose.forEach((position, index) => {
+      this.closePosition(position, closeFills[index], 'DOUBLED_REVERSAL', true);
+    });
     const nextPosition = this.openPosition(nextDirection, openFill, nextUnits, openFee, 'REVERSE_OPEN');
     round.activeDirection = nextDirection;
     round.activeUnits = nextUnits;
@@ -1277,9 +1297,12 @@ class BtcHedgeBot {
     round.reversalCount += 1;
     round.tradingPaused = false;
     round.pauseReason = null;
-    round.lastDecision = `${currentDirection} position retained; ${nextDirection} added at ${nextUnits} units. Target $${round.targetPrice.toFixed(2)} using the current $${round.gapUsd.toFixed(2)} gap.`;
+    round.reversalBlocked = false;
+    round.pendingDirection = null;
+    round.lastDecision = `Closed ${toClose.length} ${currentDirection} leg(s); doubled into ${nextDirection} at ${nextUnits} units. Fixed $${STRATEGY.fixedGapUsd} target: $${round.targetPrice.toFixed(2)}.`;
     this.event('REVERSAL_EXECUTED',
-      `${currentDirection} positions retained; ${nextDirection} opened at ${nextUnits} units; target $${round.targetPrice.toFixed(2)}.`);
+      `Closed all ${currentDirection} legs before opening ${nextDirection} at ${nextUnits} units; target $${round.targetPrice.toFixed(2)} using the fixed $${STRATEGY.fixedGapUsd} gap.`,
+      { roundId: round.id, closedDirection: currentDirection, activeDirection: nextDirection });
     return true;
   }
 
@@ -1565,7 +1588,8 @@ class BtcHedgeBot {
     const mark = Number(this.state.market.mark);
     if (!(mark > 0) || !Number.isFinite(mark)) return;
     this.clearLegacyCostPause(round);
-    await this.refreshRoundGap(round);
+    if (!await this.ensureFixedGapAndCostCheck(round)) return;
+    if (!await this.closeMigratedOppositeSide(round)) return;
     if (round.tradingPaused) {
       if (round.phase === 'WAITING_ENTRY' && round.pendingDirection) {
         await this.openSingleSide(round.pendingDirection, { action: 'POST_TP_OPEN' });
@@ -1738,7 +1762,6 @@ module.exports = {
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
   initialState,
-  calculateGapFromCandles,
   migratePreviousStrategyState,
   maxLeverageForNotional,
   sweepSequence,

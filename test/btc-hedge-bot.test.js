@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const {
   BtcHedgeBot,
   STRATEGY,
-  calculateGapFromCandles,
   migratePreviousStrategyState,
   maxLeverageForNotional,
 } = require('../btc-hedge-bot');
@@ -71,21 +70,13 @@ function makeFixture() {
       asks: [[mark + 0.1, 100], [mark + 0.2, 100]],
     }),
   };
+  let candleCalls = 0;
   const referenceApi = {
-    candles: async (_coin, interval, at, count) => {
-      assert.equal(interval, '5m');
-      assert.equal(count, 4);
-      return [0, 1, 2].map((index) => {
-        const start = at - 15 * 60_000 + index * 5 * 60_000;
-        return {
-          t: start,
-          T: start + 5 * 60_000 - 1,
-          h: String(50_000 + range),
-          l: '50000',
-          c: '50050',
-        };
-      });
+    candles: async () => {
+      candleCalls += 1;
+      throw new Error('The fixed-gap strategy must not request candle ranges.');
     },
+    get candleCalls() { return candleCalls; },
   };
   const bot = new BtcHedgeBot({ api, referenceApi, clock: clock.now });
   return { bot, api, referenceApi, clock };
@@ -97,26 +88,24 @@ test('strategy is BTC-only, paper-only, cross-margin at 50x with one-sided 1% ma
   assert.equal(STRATEGY.leverage, 50);
   assert.equal(STRATEGY.marginMode, 'CROSS');
   assert.equal(STRATEGY.roundMarginFraction, 0.01);
-  assert.equal(STRATEGY.gapFraction, 0.5);
-  assert.equal(STRATEGY.gapRefreshIntervalMs, 5 * 60_000);
+  assert.equal(STRATEGY.fixedGapUsd, 250);
+  assert.equal(STRATEGY.costCheckRefreshIntervalMs, 5 * 60_000);
   assert.equal(STRATEGY.costCoverageMultiple, 2);
   assert.equal(STRATEGY.netProfitTargetPercent, 0.25);
   assert.equal(STRATEGY.stuckExitDelayMs, 2 * 60 * 60_000);
   assert.equal(STRATEGY.stuckExitNetTargetUsd, 200);
 });
 
-test('trailing candle range is absolute, recent, and rounded up to market tick size', () => {
-  const now = 1_800_000_000_000;
-  const candles = [0, 1, 2].map((index) => {
-    const start = now - 15 * 60_000 + index * 5 * 60_000;
-    return { t: start, T: start + 5 * 60_000 - 1, h: '50100.04', l: '50000', c: '50050' };
-  });
-  const result = calculateGapFromCandles(candles, now, 1);
-  assert.equal(result.gapUsd, 50.1);
-  assert.ok(Math.abs(result.rawRangeUsd - 100.04) < 1e-6);
-  assert.equal(result.candleCount, 3);
-  assert.equal(result.source, STRATEGY.gapSource);
-  assert.throws(() => calculateGapFromCandles([], now, 1), /Need at least 3/);
+test('fixed $250 gap is not derived from or changed by candle data', async () => {
+  const { bot, referenceApi, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  assert.equal(bot.state.round.gapUsd, 250);
+  clock.setRange(10);
+  clock.advance(5 * 60_000);
+  await bot.tick();
+  assert.equal(bot.state.round.gapUsd, 250);
+  assert.equal(referenceApi.candleCalls, 0);
 });
 
 test('BTC risk tier blocks 50x once notional reaches the 250k lower bound', () => {
@@ -124,7 +113,7 @@ test('BTC risk tier blocks 50x once notional reaches the 250k lower bound', () =
   assert.equal(maxLeverageForNotional(INSTRUMENT, 250_000), 25);
 });
 
-test('waits for the first one-gap move and opens one full-size side only', async () => {
+test('waits for a fixed $250 BTC move and opens one full-size side only', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -133,13 +122,13 @@ test('waits for the first one-gap move and opens one full-size side only', async
   assert.equal(state.strategy.id, STRATEGY.id);
   assert.equal(state.positions.length, 0);
   assert.equal(state.round.phase, 'WAITING_ENTRY');
-  assert.equal(state.round.gapUsd, 500);
+  assert.equal(state.round.gapUsd, 250);
   assert.equal(state.round.baseMarginTotal, 50);
   assert.equal(state.round.baseMarginPerSide, 50);
   assert.equal(state.round.baseUnitNotional, 2500);
   assert.equal(state.trades.length, 0);
 
-  clock.setMark(50_500);
+  clock.setMark(50_250);
   await bot.tick();
   assert.equal(bot.state.round.phase, 'DIRECTIONAL');
   assert.equal(bot.state.round.activeDirection, 'LONG');
@@ -150,29 +139,32 @@ test('waits for the first one-gap move and opens one full-size side only', async
   assert.ok(account.initialMargin > 49 && account.initialMargin < 51);
   assert.equal(bot.state.trades.length, 1);
 
-  clock.setMark(49_500);
+  clock.setMark(50_000);
   await bot.tick();
   assert.equal(bot.state.round.activeDirection, 'SHORT');
   assert.equal(bot.state.round.activeUnits, 2);
-  assert.equal(bot.state.positions.length, 2);
-  assert.deepEqual(bot.state.positions.map((position) => position.direction), ['LONG', 'SHORT']);
+  assert.equal(bot.state.positions.length, 1);
+  assert.deepEqual(bot.state.positions.map((position) => position.direction), ['SHORT']);
+  assert.equal(bot.state.trades.filter((trade) =>
+    trade.exitReason === 'DOUBLED_REVERSAL').length, 1);
 });
 
-test('adverse reversals retain prior legs and TP closes the whole round only after its net target', async () => {
+test('a double reversal closes the old side before opening the doubled side', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
   const firstRoundId = bot.state.round.id;
 
-  clock.setMark(50_500);
+  clock.setMark(50_250);
   await bot.tick();
   assert.equal(bot.state.round.phase, 'DIRECTIONAL');
   assert.equal(bot.state.round.activeDirection, 'LONG');
   assert.equal(bot.state.round.activeUnits, 1);
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].direction, 'LONG');
-  assert.equal(bot.state.round.activeEntryMark, 50_500);
-  assert.equal(bot.state.round.targetPrice, 51_000);
+  assert.equal(bot.state.round.activeEntryMark, 50_250);
+  assert.equal(bot.state.round.gapUsd, 250);
+  assert.equal(bot.state.round.targetPrice, 50_500);
   assert.equal(bot.state.round.reversalPrice, 50_000);
 
   clock.setMark(50_000);
@@ -180,25 +172,18 @@ test('adverse reversals retain prior legs and TP closes the whole round only aft
   assert.equal(bot.state.round.activeDirection, 'SHORT');
   assert.equal(bot.state.round.activeUnits, 2);
   assert.equal(bot.state.round.reversalCount, 1);
-  assert.equal(bot.state.round.targetPrice, 49_500);
-  assert.equal(bot.state.round.reversalPrice, 50_500);
-  assert.equal(bot.state.positions.length, 2);
+  assert.equal(bot.state.round.targetPrice, 49_750);
+  assert.equal(bot.state.round.reversalPrice, 50_250);
+  assert.equal(bot.state.positions.length, 1);
   assert.deepEqual(bot.state.positions.map((position) => [position.direction, position.units]), [
-    ['LONG', 1],
     ['SHORT', 2],
   ]);
-  assert.equal(bot.state.round.activePositionId, bot.state.positions[1].id);
-  assert.equal(bot.state.round.realizedGross, 0);
-  assert.equal(bot.state.trades.filter((trade) => trade.action === 'CLOSE').length, 0);
+  assert.equal(bot.state.round.activePositionId, bot.state.positions[0].id);
+  assert.ok(bot.state.round.realizedGross < 0);
+  assert.equal(bot.state.trades.filter((trade) =>
+    trade.exitReason === 'DOUBLED_REVERSAL').length, 1);
 
   clock.setMark(49_500);
-  await bot.tick();
-  assert.equal(bot.state.round.id, firstRoundId);
-  assert.equal(bot.state.positions.length, 2);
-  assert.equal(bot.state.round.takeProfitProfitCheck.passed, false);
-  assert.equal(bot.state.trades.filter((trade) => trade.action === 'CLOSE').length, 0);
-
-  clock.setMark(48_900);
   await bot.tick();
   assert.equal(bot.state.completedRounds.length, 1);
   assert.equal(bot.state.completedRounds[0].id, firstRoundId);
@@ -209,13 +194,39 @@ test('adverse reversals retain prior legs and TP closes the whole round only aft
       >= bot.state.completedRounds[0].takeProfitProfitCheck.requiredNetProfit,
   );
   assert.equal(bot.state.round.id, 'btc-round-2');
-  assert.equal(bot.state.round.gapUsd, 500);
+  assert.equal(bot.state.round.gapUsd, 250);
   assert.equal(bot.state.round.phase, 'DIRECTIONAL');
   assert.equal(bot.state.round.activeDirection, 'LONG');
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].direction, 'LONG');
   assert.equal(bot.state.account.closedNetEquity > 5000, true);
   assert.equal(bot.state.round.baseEquity, bot.state.account.closedNetEquity);
+});
+
+test('a double reversal waits without closing the active side if remaining book depth is insufficient', async () => {
+  const { bot, api, clock } = makeFixture();
+  await bot.initialize();
+  await bot.tick();
+  clock.setMark(50_250);
+  await bot.tick();
+  const original = structuredClone(bot.state.positions[0]);
+  let sequence = 100;
+  api.book = async (instrumentId) => ({
+    instrument_id: instrumentId,
+    timestamp: clock.now(),
+    sequence: ++sequence,
+    bids: [[49_999.9, original.quantity]],
+    asks: [[50_000.1, 100]],
+  });
+
+  clock.setMark(50_000);
+  await bot.tick();
+  assert.equal(bot.state.round.activeDirection, 'LONG');
+  assert.equal(bot.state.positions.length, 1);
+  assert.equal(bot.state.positions[0].id, original.id);
+  assert.equal(bot.state.trades.some((trade) =>
+    trade.exitReason === 'DOUBLED_REVERSAL'), false);
+  assert.match(bot.state.round.lastDecision, /waiting for enough remaining book depth/);
 });
 
 test('a gap touch cannot close or restart until whole-round net clears 0.25% of current notional', async () => {
@@ -258,7 +269,7 @@ test('a gap touch cannot close or restart until whole-round net clears 0.25% of 
   assert.equal(bot.state.round.activeDirection, 'SHORT');
 });
 
-test('each new reversal doubles the latest leg while preserving every earlier leg', async () => {
+test('each double closes the previous side and leaves one doubled side open', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -274,19 +285,17 @@ test('each new reversal doubles the latest leg while preserving every earlier le
 
   assert.equal(bot.state.round.activeDirection, 'SHORT');
   assert.equal(bot.state.round.activeUnits, 8);
-  assert.equal(bot.state.positions.length, 4);
+  assert.equal(bot.state.positions.length, 1);
   assert.deepEqual(bot.state.positions.map((position) => [position.direction, position.units]), [
-    ['LONG', 1],
-    ['SHORT', 2],
-    ['LONG', 4],
     ['SHORT', 8],
   ]);
   assert.equal(bot.state.round.reversalCount, 3);
-  assert.equal(bot.state.round.realizedGross, 0);
-  assert.equal(bot.state.trades.filter((trade) => trade.action === 'CLOSE').length, 0);
+  assert.notEqual(bot.state.round.realizedGross, 0);
+  assert.equal(bot.state.trades.filter((trade) =>
+    trade.exitReason === 'DOUBLED_REVERSAL').length, 3);
 });
 
-test('combined take-profit checks shared book depth before closing any retained leg', async () => {
+test('take-profit checks fresh depth before closing the active side', async () => {
   const { bot, api, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -306,16 +315,16 @@ test('combined take-profit checks shared book depth before closing any retained 
       instrument_id: instrumentId,
       timestamp: clock.now(),
       sequence,
-      bids: shallow ? [[51_399.9, 0.1], [51_399.8, 0.1]] : [[51_399.9, 100]],
+      bids: shallow ? [[51_399.9, 0.05], [51_399.8, 0.05]] : [[51_399.9, 100]],
       asks: [[51_400.1, 100]],
     };
   };
   clock.setMark(51_400);
   await bot.tick();
   assert.equal(bot.state.round.id, firstRoundId);
-  assert.equal(bot.state.positions.length, 3);
+  assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.trades.filter((trade) =>
-    trade.roundId === firstRoundId && trade.action === 'CLOSE').length, 0);
+    trade.roundId === firstRoundId && trade.action === 'CLOSE').length, 2);
   assert.match(bot.state.round.lastDecision, /waiting for sufficient fresh depth/);
 
   shallow = false;
@@ -328,7 +337,7 @@ test('combined take-profit checks shared book depth before closing any retained 
     trade.roundId === firstRoundId && trade.action === 'CLOSE').length, 3);
 });
 
-test('the round snapshot reports aggregate net and the target across retained legs', async () => {
+test('the round snapshot reports aggregate net and target for the active side', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -339,13 +348,13 @@ test('the round snapshot reports aggregate net and the target across retained le
 
   const state = bot.snapshot();
   const roundNotional = state.positions.reduce((sum, position) => sum + position.notional, 0);
-  assert.equal(state.positions.length, 2);
+  assert.equal(state.positions.length, 1);
   assert.ok(Math.abs(state.round.openNotional - roundNotional) < 1e-9);
   assert.ok(Math.abs(state.round.requiredNetProfit - roundNotional * 0.0025) < 1e-9);
   assert.ok(Number.isFinite(state.round.liveNetPnl));
 });
 
-test('restart restores multiple legs and keeps the active doubled leg without resetting history', async () => {
+test('restart restores the active doubled side without resetting history', async () => {
   const { bot, api, referenceApi, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -363,7 +372,7 @@ test('restart restores multiple legs and keeps the active doubled leg without re
   const restored = new BtcHedgeBot({ api, referenceApi, store, clock: clock.now });
   await restored.initialize();
 
-  assert.equal(restored.state.positions.length, 2);
+  assert.equal(restored.state.positions.length, 1);
   assert.equal(restored.state.round.activeDirection, 'SHORT');
   assert.equal(restored.state.round.activePositionId, activeId);
   assert.equal(restored.state.round.activeUnits, 2);
@@ -389,12 +398,12 @@ test('an unaffordable double reversal leaves the current side open', async () =>
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].direction, 'LONG');
   assert.equal(bot.state.positions[0].units, 1);
-  assert.match(bot.state.round.lastDecision, /all existing positions and targets remain unchanged/);
+  assert.match(bot.state.round.lastDecision, /existing LONG side remains open/);
   assert.equal(bot.state.round.stuckExit.maxSizeReachedAt, clock.now());
   assert.equal(bot.state.round.stuckExit.status, 'WAITING_TWO_HOURS');
 });
 
-test('two-hour maximum-size exit harvests net-green legs and records their realized P&L', async () => {
+test('two-hour recovery waits for the whole-round target when only one side remains', async () => {
   const { bot, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -413,22 +422,19 @@ test('two-hour maximum-size exit harvests net-green legs and records their reali
 
   assert.equal(bot.state.round.id, roundId);
   assert.equal(bot.state.round.stuckExit.startedAt, null);
-  assert.equal(bot.state.positions.length, 2);
+  assert.equal(bot.state.positions.length, 1);
 
   clock.advance(STRATEGY.stuckExitDelayMs);
   await bot.tick();
   assert.equal(bot.state.round.id, roundId);
-  assert.equal(bot.state.round.stuckExit.status, 'HARVESTING_GREEN_LEGS');
+  assert.equal(bot.state.round.stuckExit.status, 'WAITING_FOR_200_NET');
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.positions[0].direction, 'SHORT');
-  assert.equal(bot.state.round.stuckExit.harvestedCount, 1);
-  assert.ok(bot.state.round.stuckExit.harvestedNetPnl > 0);
+  assert.equal(bot.state.round.stuckExit.harvestedCount, 0);
+  assert.equal(bot.state.round.stuckExit.harvestedNetPnl, 0);
   assert.equal(bot.snapshot().round.netProfitTargetType, 'STUCK_EXIT_NET_USD');
   assert.equal(bot.snapshot().round.requiredNetProfit, STRATEGY.stuckExitNetTargetUsd);
-  const harvest = bot.state.trades.find((trade) => trade.exitReason === 'STUCK_GREEN_HARVEST');
-  assert.ok(harvest);
-  assert.ok(harvest.netPnl > 0);
-  assert.equal(harvest.fillStatus, 'FULL_FILL');
+  assert.match(bot.state.round.stuckExit.lastDecision, /No profitable green leg/);
 });
 
 test('two-hour exit closes all and restarts only when executable whole-round net reaches $200', async () => {
@@ -523,7 +529,7 @@ test('funding settlements are counted once and included in the open round', asyn
   assert.equal(bot.state.round.fundingPnl, afterFirst);
 });
 
-test('legacy v1 migration updates the gap and preserves history without opening a hedge', async () => {
+test('legacy v1 migration fixes the gap and preserves history without opening a second side', async () => {
   const { bot } = makeFixture();
   await bot.initialize();
   await bot.tick();
@@ -535,9 +541,9 @@ test('legacy v1 migration updates the gap and preserves history without opening 
   previous.round.lowerTrigger = previous.round.anchorPrice - 1000;
   const migrated = migratePreviousStrategyState(previous);
   assert.equal(migrated.strategyId, STRATEGY.id);
-  assert.equal(migrated.round.gapUsd, 500);
-  assert.equal(migrated.round.upperTrigger, migrated.round.anchorPrice + 500);
-  assert.equal(migrated.round.lowerTrigger, migrated.round.anchorPrice - 500);
+  assert.equal(migrated.round.gapUsd, 250);
+  assert.equal(migrated.round.upperTrigger, migrated.round.anchorPrice + 250);
+  assert.equal(migrated.round.lowerTrigger, migrated.round.anchorPrice - 250);
   assert.equal(migrated.round.phase, 'WAITING_ENTRY');
   assert.equal(migrated.positions.length, 0);
   assert.equal(migrated.strategyMigration.historyPreserved, true);
@@ -545,7 +551,7 @@ test('legacy v1 migration updates the gap and preserves history without opening 
   assert.equal(migrated.trades.length, previous.trades.length);
   assert.equal(migrated.account.cash, previous.account.cash);
   assert.equal(migrated.historyReset.requestId, previous.historyReset.requestId);
-  assert.equal(migrated.events[0].type, 'SINGLE_SIDE_STRATEGY_MIGRATION');
+  assert.equal(migrated.events[0].type, 'FIXED_GAP_SINGLE_SIDE_MIGRATION');
 });
 
 test('v2 migration preserves an active position, quantity, trade history, and reset marker', async () => {
@@ -571,33 +577,41 @@ test('v2 migration preserves an active position, quantity, trade history, and re
   assert.deepEqual(migrated.trades, beforeTrades);
   assert.equal(migrated.account.cash, previous.account.cash);
   assert.equal(migrated.historyReset.requestId, previous.historyReset.requestId);
-  assert.equal(migrated.events[0].type, 'SINGLE_SIDE_STRATEGY_MIGRATION');
+  assert.equal(migrated.events[0].type, 'FIXED_GAP_SINGLE_SIDE_MIGRATION');
 });
 
-test('every 5-minute refresh updates the active gap and target even below the cost benchmark', async () => {
-  const { bot, api, referenceApi, clock } = makeFixture();
+test('five-minute cost refresh leaves the active $250 gap and target fixed', async () => {
+  const { bot, referenceApi, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
-  clock.setMark(50_500);
+  clock.setMark(50_250);
   await bot.tick();
-  assert.equal(bot.state.round.targetPrice, 51_000);
+  assert.equal(bot.state.round.gapUsd, 250);
+  assert.equal(bot.state.round.targetPrice, 50_500);
+  assert.equal(bot.state.round.reversalPrice, 50_000);
   clock.advance(5 * 60_000);
   clock.setRange(10);
+  clock.setMark(50_260);
   await bot.tick();
-  assert.equal(bot.state.round.gapUsd, 5);
-  assert.equal(bot.state.round.targetPrice, 50_505);
-  assert.equal(bot.state.round.reversalPrice, 50_495);
+  assert.equal(bot.state.round.gapUsd, 250);
+  assert.equal(bot.state.round.targetPrice, 50_500);
+  assert.equal(bot.state.round.reversalPrice, 50_000);
   assert.equal(bot.state.round.tradingPaused, false);
-  assert.equal(bot.state.round.costCheck.viable, false);
-  assert.match(bot.state.round.lastDecision, /advisory only; strategy actions continue/);
+  assert.equal(bot.state.round.costCheck.checkedAt, clock.now());
+  assert.equal(referenceApi.candleCalls, 0);
 });
 
-test('below-benchmark cost estimates do not block the first entry or a double-size reversal', async () => {
+test('an advisory cost warning does not block entry or a double-side switch', async () => {
   const { bot, clock } = makeFixture();
-  clock.setRange(10);
+  bot.estimateTargetCosts = () => ({
+    viable: false,
+    grossTargetPnl: 1,
+    estimatedCosts: 10,
+    reason: 'Test advisory warning.',
+  });
   await bot.initialize();
   await bot.tick();
-  clock.setMark(50_005);
+  clock.setMark(50_250);
   await bot.tick();
   assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.round.activeDirection, 'LONG');
@@ -606,54 +620,15 @@ test('below-benchmark cost estimates do not block the first entry or a double-si
 
   clock.setMark(50_000);
   await bot.tick();
-  assert.equal(bot.state.positions.length, 2);
+  assert.equal(bot.state.positions.length, 1);
   assert.equal(bot.state.round.activeDirection, 'SHORT');
   assert.equal(bot.state.round.activeUnits, 2);
   assert.equal(bot.state.round.reversalCount, 1);
   assert.equal(bot.state.round.costCheck.viable, false);
   assert.equal(bot.state.round.tradingPaused, false);
+  assert.equal(bot.state.trades.filter((trade) =>
+    trade.exitReason === 'DOUBLED_REVERSAL').length, 1);
   assert.ok(bot.state.trades.some((trade) => trade.action === 'REVERSE_OPEN'));
-});
-
-test('gap refresh evaluates cost coverage across every retained leg, not the first same-side leg', async () => {
-  const { bot, clock } = makeFixture();
-  await bot.initialize();
-  await bot.tick();
-  clock.setMark(50_500);
-  await bot.tick();
-  clock.setMark(50_000);
-  await bot.tick();
-  clock.setMark(50_500);
-  await bot.tick();
-
-  const active = bot.state.positions.find((position) =>
-    position.id === bot.state.round.activePositionId);
-  const olderLong = bot.state.positions.find((position) =>
-    position.direction === 'LONG' && position.id !== active.id);
-  assert.ok(active);
-  assert.ok(olderLong);
-  assert.equal(bot.state.round.activeDirection, 'LONG');
-
-  olderLong.entryPrice = 50_700;
-  active.entryPrice = 50_300;
-  for (const position of bot.state.positions.filter((row) => row.direction === 'SHORT')) {
-    position.entryPrice = 51_000;
-  }
-  bot.state.round.fees = 0;
-  bot.state.round.realizedGross = 0;
-  bot.state.round.fundingPnl = 0;
-
-  clock.advance(5 * 60_000);
-  clock.setRange(200);
-  clock.setMark(50_500);
-  await bot.tick();
-
-  assert.equal(bot.state.round.tradingPaused, false);
-  assert.equal(bot.state.round.gapUsd, 100);
-  assert.equal(bot.state.round.targetPrice, 50_600);
-  assert.equal(bot.state.round.costCheck.positionCount, 3);
-  assert.ok(bot.state.round.costCheck.grossTargetPnl > 0);
-  assert.equal(bot.state.round.costCheck.viable, true);
 });
 
 test('startup migrates a v2 ledger without resetting the active BTC position', async () => {
@@ -680,21 +655,55 @@ test('startup migrates a v2 ledger without resetting the active BTC position', a
   );
   assert.equal(upgraded.state.trades.length, beforeTrades);
   assert.equal(upgraded.state.historyReset.requestId, saved.historyReset.requestId);
-  assert.equal(upgraded.state.events[0].type, 'SINGLE_SIDE_STRATEGY_MIGRATION');
+  assert.equal(upgraded.state.events[0].type, 'FIXED_GAP_SINGLE_SIDE_MIGRATION');
 });
 
-test('legacy paired active state is rejected rather than silently flattened', async () => {
-  const { bot } = makeFixture();
+test('legacy paired active state preserves history and schedules a paper close of the opposite side', async () => {
+  const { bot, api, clock } = makeFixture();
   await bot.initialize();
   await bot.tick();
+  clock.setMark(50_250);
+  await bot.tick();
   const previous = structuredClone(bot.state);
-  previous.strategyId = 'polymarket-btc-half-range-double-reversal-v2';
-  previous.positions = [
-    { id: 'long', direction: 'LONG', quantity: 0.01, entryPrice: 50_000 },
-    { id: 'short', direction: 'SHORT', quantity: 0.01, entryPrice: 50_000 },
-  ];
-  assert.throws(
-    () => migratePreviousStrategyState(previous),
-    /multiple legacy BTC positions/,
-  );
+  previous.strategyId = 'polymarket-btc-half-range-single-side-double-reversal-v3';
+  const long = structuredClone(previous.positions[0]);
+  const short = {
+    ...structuredClone(long),
+    id: 'legacy-short',
+    direction: 'SHORT',
+    units: 2,
+    quantity: long.quantity * 2,
+    initialQuantity: long.quantity * 2,
+    entryPrice: 50_250,
+    entryNotional: long.quantity * 2 * 50_250,
+    entryAt: clock.now(),
+    lastAddAt: clock.now(),
+  };
+  previous.positions.push(short);
+  previous.round.activeDirection = 'SHORT';
+  previous.round.activeUnits = 2;
+  previous.round.activePositionId = short.id;
+  previous.round.activeEntryMark = 50_250;
+  previous.round.targetPrice = 50_000;
+  previous.round.reversalPrice = 50_500;
+  const previousTrades = previous.trades.length;
+  const resetMarker = structuredClone(previous.historyReset);
+  let saved = previous;
+  const migratedBot = new BtcHedgeBot({
+    api,
+    clock: clock.now,
+    store: {
+      load: async () => structuredClone(saved),
+      save: async (state) => { saved = structuredClone(state); },
+    },
+  });
+  await migratedBot.initialize();
+  assert.equal(migratedBot.state.round.singleSideCleanupPending, true);
+  await migratedBot.tick();
+  assert.equal(migratedBot.state.positions.length, 1);
+  assert.equal(migratedBot.state.positions[0].direction, 'SHORT');
+  assert.equal(migratedBot.state.trades.length, previousTrades + 1);
+  assert.deepEqual(migratedBot.state.historyReset, resetMarker);
+  assert.ok(migratedBot.state.events.some((event) =>
+    event.type === 'SINGLE_SIDE_CLEANUP_COMPLETE'));
 });

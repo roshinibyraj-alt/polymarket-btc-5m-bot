@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PerpsPublicApi } = require('./perps-public-api');
 const { PerpsPaperStore } = require('./perps-paper-store');
-const { HyperliquidReferenceApi } = require('./hyperliquid-reference-api');
 const { BtcHedgeBot, STRATEGY, HISTORY_RESET_REQUEST_ID } = require('./btc-hedge-bot');
 const startServer = require('./server');
 
@@ -52,7 +51,6 @@ async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
   api = null,
-  referenceApi = null,
   store = null,
   bot = null,
   listen = true,
@@ -94,7 +92,6 @@ async function startApplication({
 
   const resolvedBot = bot || new BtcHedgeBot({
     api: api || new PerpsPublicApi(),
-    referenceApi: referenceApi || new HyperliquidReferenceApi(),
     store: resolvedStore,
     historyReset: resetMetadata,
     resetLedger,

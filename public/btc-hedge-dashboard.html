@@ -3,33 +3,35 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#07090b">
-<title>BTC Rolling-Gap Desk · Paper Perps</title>
+<meta name="theme-color" content="#081126">
+<title>BTC $250 Strategy · Paper Perps</title>
 <style>
-:root{color-scheme:dark;--bg:#07090b;--panel:#101417;--panel2:#171d20;--line:#283136;--text:#f3f6f7;--muted:#96a3a9;--green:#55d69c;--red:#ff7280;--amber:#ffd166;--blue:#80bfff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
-main{max-width:1120px;margin:0 auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 15px;border-bottom:1px solid var(--line)}
-h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,5vw,31px);letter-spacing:-.7px}.sub{font-size:12px;color:var(--muted);margin-top:4px}
-.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #287d5c;background:#10221b;color:var(--green);font:800 10px var(--mono);letter-spacing:.06em;padding:7px 9px;border-radius:999px;white-space:nowrap}.dot{width:7px;height:7px;background:currentColor;border-radius:50%}.badge.wait{color:var(--amber);border-color:#705b2e;background:#282113}.badge.bad{color:var(--red);border-color:#713641;background:#2b1519}
-.status{margin-top:12px;padding:11px 13px;background:#0d1113;border:1px solid var(--line);border-radius:11px;color:var(--muted);font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:11px}.card{min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}
-.label{color:var(--muted);font:800 9px var(--mono);letter-spacing:.08em;text-transform:uppercase}.metric{font:750 clamp(20px,5.8vw,28px)/1.15 var(--mono);margin-top:7px;letter-spacing:-1px;font-variant-numeric:tabular-nums}.meta{color:var(--muted);font-size:10px;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
-.section{margin-top:13px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 8px}.section-head h2{font-size:15px;letter-spacing:-.2px}.small{font-size:10px;color:var(--muted)}
-.frame{background:var(--panel);border:1px solid var(--line);border-radius:13px;padding:13px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:13px}.chip{font:800 9px var(--mono);padding:4px 7px;border-radius:999px;background:#1c242a;color:var(--muted);white-space:nowrap}.chip.LONG{background:#113025;color:var(--green)}.chip.SHORT{background:#30191c;color:var(--red)}.chip.WAIT{background:#302814;color:var(--amber)}
- .reason{color:var(--muted);font-size:10px;margin-top:5px}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.stat{background:var(--panel2);border-radius:8px;padding:8px;min-width:0}.stat span{display:block;color:var(--muted);font:8px var(--mono);letter-spacing:.05em;text-transform:uppercase}.stat b{display:block;font:650 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}.stat .small{display:block;margin-top:5px;line-height:1.35;overflow-wrap:anywhere}
-.positions{display:grid;grid-template-columns:1fr;gap:8px}.position{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:11px;min-width:0;border-left:3px solid var(--blue)}.position.LONG{border-left-color:var(--green)}.position.SHORT{border-left-color:var(--red)}.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:750 13px var(--mono)}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.detail div{background:var(--panel2);padding:7px;border-radius:7px;min-width:0}.detail span{display:block;color:var(--muted);font:8px var(--mono);text-transform:uppercase;letter-spacing:.04em}.detail b{display:block;font:650 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
-.chart-wrap{height:260px;position:relative;margin-top:8px}.chart-wrap svg{width:100%;height:100%;overflow:visible}.chart-grid{stroke:#283136;stroke-width:1}.chart-line{fill:none;stroke:var(--blue);stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.chart-start{stroke:#7f8b91;stroke-width:1;stroke-dasharray:5 5}.chart-axis{fill:var(--muted);font:10px var(--mono)}.chart-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:11px;text-align:center;padding:18px}
-.table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:10px;min-width:680px}.table th,.table td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:800 8px var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.05em}.table td.num{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums}
-.rules{display:grid;grid-template-columns:1fr;gap:7px;margin-top:9px}.rule{background:var(--panel2);padding:9px;border-radius:8px;font-size:10px;color:var(--muted)}.rule b{display:block;color:var(--text);font:800 9px var(--mono);margin-bottom:4px}
-details{margin-top:10px}summary{cursor:pointer;color:var(--muted);font:800 9px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:5px 0}.event{background:var(--panel2);padding:8px;border-radius:7px;margin-top:6px}.event b{font:800 8px var(--mono);color:var(--blue)}.event span{display:block;font-size:10px;color:var(--muted);margin-top:3px}.empty{padding:16px;text-align:center;border:1px dashed var(--line);border-radius:9px;color:var(--muted);font-size:11px}
-footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 4px}
-@media(min-width:680px){body{padding-left:20px;padding-right:20px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}}
+:root{color-scheme:dark;--bg:#081126;--panel:#111c37;--panel2:#182747;--line:#2c416b;--text:#f7fbff;--muted:#b2c4e7;--green:#41e6a4;--red:#ff6d91;--amber:#ffd166;--blue:#55d9ff;--purple:#b7a2ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 90% -10%,#21396a 0%,transparent 65%),var(--bg);color:var(--text);font:700 15px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
+main{max-width:1060px;margin:0 auto}header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 2px 15px;border-bottom:2px solid var(--line)}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(25px,6vw,36px);font-weight:950;letter-spacing:-.9px}.sub{font-size:13px;font-weight:800;color:var(--muted);margin-top:5px}
+.badge{display:inline-flex;align-items:center;gap:8px;border:2px solid #1b9f76;background:#10392e;color:var(--green);font:950 11px var(--mono);letter-spacing:.04em;padding:8px 10px;border-radius:999px;white-space:nowrap}.dot{width:8px;height:8px;background:currentColor;border-radius:50%}.badge.wait{color:var(--amber);border-color:#a27b22;background:#382b0e}.badge.bad{color:var(--red);border-color:#a33a5a;background:#3a1427}
+.status{margin-top:12px;padding:13px 14px;background:linear-gradient(110deg,#152849,#162238);border:2px solid var(--line);border-radius:14px;color:var(--text);font-size:13px;font-weight:850}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:12px}.card{min-width:0;background:linear-gradient(155deg,#172746,#101a31);border:1px solid var(--line);border-radius:16px;padding:13px;box-shadow:0 8px 24px #02081755}.grid .card:first-child{border-top:4px solid var(--blue)}.grid .card:nth-child(2){border-top:4px solid var(--purple)}.grid .card:nth-child(3){border-top:4px solid var(--green)}.grid .card:nth-child(4){border-top:4px solid var(--amber)}.grid .card:nth-child(5){border-top:4px solid #ff8f70}
+.label{color:var(--muted);font:950 10px var(--mono);letter-spacing:.04em;text-transform:uppercase}.metric{font:950 clamp(19px,6vw,30px)/1.1 var(--mono);margin-top:8px;letter-spacing:-1px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.meta{color:var(--muted);font-size:11px;font-weight:750;margin-top:6px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:15px}.section-head{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin:0 1px 9px}.section-head h2{font-size:18px;font-weight:950;letter-spacing:-.3px}.small{font-size:11px;font-weight:750;color:var(--muted)}
+.frame{background:linear-gradient(145deg,#162745,#111c35);border:2px solid var(--line);border-radius:16px;padding:14px}.frame-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.frame h3{font-size:16px;font-weight:950}.chip{font:950 10px var(--mono);padding:6px 9px;border-radius:999px;background:#283a5b;color:var(--text);white-space:nowrap}.chip.LONG{background:#104d38;color:var(--green)}.chip.SHORT{background:#59203b;color:var(--red)}.chip.WAIT{background:#55400f;color:var(--amber)}
+.reason{color:var(--muted);font-size:12px;font-weight:750;margin-top:7px}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:12px}.stat{background:#0c1730;border:1px solid #2a3d63;border-radius:11px;padding:10px;min-width:0}.stat span{display:block;color:var(--muted);font:900 9px var(--mono);letter-spacing:.02em;text-transform:uppercase}.stat b{display:block;font:950 13px var(--mono);margin-top:5px;overflow-wrap:anywhere}.stat .small{display:block;margin-top:5px;line-height:1.35;overflow-wrap:anywhere}
+.positions{display:grid;grid-template-columns:1fr;gap:9px}.position{background:linear-gradient(140deg,#132540,#101a30);border:1px solid var(--line);border-radius:14px;padding:13px;min-width:0;border-left:5px solid var(--blue)}.position.LONG{border-left-color:var(--green)}.position.SHORT{border-left-color:var(--red)}.pos-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.symbol{font:950 15px var(--mono)}.detail{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.detail div{background:#0b1730;padding:9px;border-radius:9px;min-width:0}.detail span{display:block;color:var(--muted);font:900 9px var(--mono);text-transform:uppercase;letter-spacing:.02em}.detail b{display:block;font:900 12px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.chart-wrap{height:230px;position:relative;margin-top:8px}.chart-wrap svg{width:100%;height:100%;overflow:visible}.chart-grid{stroke:#2b3e62;stroke-width:1}.chart-line{fill:none;stroke:var(--blue);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.chart-start{stroke:#869ac1;stroke-width:1;stroke-dasharray:5 5}.chart-axis{fill:var(--muted);font:10px var(--mono)}.chart-empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:12px;text-align:center;padding:18px}
+.table-wrap{overflow-x:auto}.table{width:100%;border-collapse:collapse;font-size:11px;min-width:680px}.table th,.table td{text-align:left;padding:9px 7px;border-bottom:1px solid var(--line);white-space:nowrap}.table th{font:950 9px var(--mono);color:var(--blue);text-transform:uppercase;letter-spacing:.04em}.table td.num{text-align:right;font-family:var(--mono);font-weight:900;font-variant-numeric:tabular-nums}
+.rules{display:grid;grid-template-columns:1fr;gap:8px;margin-top:10px}.rule{background:#0c1730;border:1px solid #2a3d63;padding:11px;border-radius:11px;font-size:12px;font-weight:750;color:var(--muted)}.rule b{display:block;color:var(--text);font:950 11px var(--mono);margin-bottom:5px}
+details{margin-top:11px}summary{cursor:pointer;color:var(--blue);font:950 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;padding:7px 0}.event{background:#0c1730;border:1px solid #2a3d63;padding:9px;border-radius:9px;margin-top:7px}.event b{font:950 10px var(--mono);color:var(--blue)}.event span{display:block;font-size:11px;font-weight:700;color:var(--muted);margin-top:4px}.empty{padding:18px;text-align:center;border:2px dashed var(--line);border-radius:12px;color:var(--muted);font-size:12px;font-weight:800}
+footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18px 0 4px}
+@media(min-width:700px){body{padding-left:22px;padding-right:22px}.grid{grid-template-columns:repeat(5,minmax(0,1fr));gap:11px}.positions{grid-template-columns:repeat(2,minmax(0,1fr))}.rules{grid-template-columns:repeat(2,minmax(0,1fr))}.detail{grid-template-columns:repeat(3,minmax(0,1fr))}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:560px){.table{min-width:0}.table thead{display:none}.table tbody{display:grid;gap:9px}.table tbody tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:#0c1730;border:1px solid var(--line);border-radius:12px;padding:8px}.table td{white-space:normal;border:0;padding:6px;overflow-wrap:anywhere}.table td:before{content:attr(data-label);display:block;color:var(--muted);font:900 9px var(--mono);text-transform:uppercase;margin-bottom:3px}.table td:first-child{grid-column:1/-1;border-bottom:1px solid var(--line)}}
+@media(max-width:360px){body{padding-left:8px;padding-right:8px}.grid{gap:7px}.card{padding:10px}.metric{font-size:18px}.stats{gap:6px}.stat{padding:8px}}
 </style>
 </head>
 <body>
 <main>
   <header>
-    <div><h1>BTC Rolling-Gap Desk</h1><p class="sub">One BTC side at a time · 15-minute volatility gap refreshed every 5 minutes · paper-only</p></div>
+    <div><h1>BTC $250 Strategy</h1><p class="sub">One active side · fixed $250 BTC moves · paper only</p></div>
     <span id="badge" class="badge wait"><i class="dot"></i><span id="badgeText">CONNECTING</span></span>
   </header>
   <div id="status" class="status">Loading paper account…</div>
@@ -42,35 +44,34 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     <article class="card"><div class="label">BTC mark</div><div id="mark" class="metric">—</div><div id="markMeta" class="meta">Waiting for a fresh Polymarket mark</div></article>
   </section>
 
-  <section class="section card">
-    <div class="section-head"><h2>Equity curve</h2><span id="curveMeta" class="small">30-second snapshots</span></div>
-    <div class="reason">Estimated account equity includes floating P&amp;L and estimated exit fees. Round sizing uses closed net equity only.</div>
-    <div id="curveWrap" class="chart-wrap" role="img" aria-label="Estimated net account equity over time"><div class="chart-empty">Collecting equity snapshots</div></div>
-  </section>
-
   <section class="section">
     <div class="section-head"><h2>Current round</h2><span id="roundMeta" class="small">No round yet</span></div>
     <article class="frame">
-        <div class="frame-top"><h3 id="roundTitle">Waiting for first one-gap move</h3><span id="phase" class="chip WAIT">WAITING</span></div>
-      <div id="roundReason" class="reason">The first one-gap move chooses long or short. The rolling gap refreshes every 5 minutes; cost estimates are advisory only.</div>
+      <div class="frame-top"><h3 id="roundTitle">Waiting for a $250 BTC move</h3><span id="phase" class="chip WAIT">WAITING</span></div>
+      <div id="roundReason" class="reason">The first $250 move chooses LONG or SHORT. No 15-minute volatility calculation is used.</div>
       <div class="stats">
         <div class="stat"><span>Round anchor</span><b id="anchorGap">—</b></div>
-        <div class="stat"><span>Initial up / down triggers</span><b id="initialTriggers">—</b></div>
-        <div class="stat"><span>Latest leg · side / units</span><b id="activeSide">—</b></div>
-        <div class="stat"><span>Target · reversal threshold</span><b id="targetReverse">—</b></div>
-        <div class="stat"><span>Latest 15-minute gap candidate</span><b id="candidateGap">—</b><small id="candidateGapMeta" class="small">—</small></div>
-        <div class="stat"><span>Active gap in use</span><b id="activeGap">—</b><small id="activeGapMeta" class="small">—</small></div>
-        <div class="stat"><span>Combined round net / target · fees · funding</span><b id="roundPnl">—</b></div>
-         <div class="stat"><span>Max size blocked · time</span><b id="stuckStatus">—</b><small id="stuckMeta" class="small">—</small></div>
-         <div class="stat"><span>Green-leg net closed · all fees and funding</span><b id="stuckNet">—</b></div>
+        <div class="stat"><span>First LONG / SHORT trigger</span><b id="initialTriggers">—</b></div>
+        <div class="stat"><span>Active side / units</span><b id="activeSide">—</b></div>
+        <div class="stat"><span>Fixed gap</span><b id="activeGap">—</b><small id="activeGapMeta" class="small">Fixed $250 · no volatility feed</small></div>
+        <div class="stat"><span>Target / next double</span><b id="targetReverse">—</b></div>
+        <div class="stat"><span>Round net / required target</span><b id="roundPnl">—</b></div>
+        <div class="stat"><span>Max-size recovery timer</span><b id="stuckStatus">—</b><small id="stuckMeta" class="small">—</small></div>
+        <div class="stat"><span>Profit already harvested</span><b id="stuckNet">—</b></div>
       </div>
       <div id="roundDecision" class="reason"></div>
     </article>
   </section>
 
   <section class="section">
-    <div class="section-head"><h2>Open BTC positions</h2><span id="positionMeta" class="small">Shared cross margin · 50×</span></div>
-    <div id="positions" class="positions"><div class="empty">No open positions; waiting for the first one-gap move.</div></div>
+    <div class="section-head"><h2>Open BTC positions</h2><span id="positionMeta" class="small">One active side · shared 50× cross margin</span></div>
+    <div id="positions" class="positions"><div class="empty">No open positions; waiting for the first $250 move.</div></div>
+  </section>
+
+  <section class="section card">
+    <div class="section-head"><h2>Equity curve</h2><span id="curveMeta" class="small">30-second snapshots</span></div>
+    <div class="reason">Estimated equity includes floating P&amp;L and exit fees. New round sizing uses closed equity.</div>
+    <div id="curveWrap" class="chart-wrap" role="img" aria-label="Estimated net account equity over time"><div class="chart-empty">Collecting equity snapshots</div></div>
   </section>
 
   <section class="section card">
@@ -144,7 +145,7 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     rows=Array.isArray(rows)?rows.slice(0,30):[];
     if(!rows.length){set('trades','<div class="empty">No fills recorded</div>');return}
     set('trades','<table class="table"><thead><tr><th>Time</th><th>Action</th><th>Side</th><th>Units</th><th>Fill price</th><th>Qty</th><th>Notional</th><th>Net / fee</th></tr></thead><tbody>'+
-      rows.map(function(t){var action=esc(t.action)+(t.exitReason?'<div class="small">'+esc(t.exitReason.replaceAll('_',' '))+'</div>':'');return'<tr><td>'+esc(time(t.timestamp))+'</td><td>'+action+'</td><td>'+esc(t.direction||'—')+'</td><td class="num">'+esc(t.units==null?'—':t.units)+'</td><td class="num">'+price(t.price)+'</td><td class="num">'+qty(t.quantity)+'</td><td class="num">'+money(t.notional)+'</td><td class="num '+cls(t.netPnl)+'">'+signed(t.netPnl)+' / '+money(t.fee)+'</td></tr>'}).join('')+'</tbody></table>');
+      rows.map(function(t){var action=esc(t.action)+(t.exitReason?'<div class="small">'+esc(t.exitReason.replaceAll('_',' '))+'</div>':'');return'<tr><td data-label="Time">'+esc(time(t.timestamp))+'</td><td data-label="Action">'+action+'</td><td data-label="Side">'+esc(t.direction||'—')+'</td><td data-label="Units" class="num">'+esc(t.units==null?'—':t.units)+'</td><td data-label="Fill price" class="num">'+price(t.price)+'</td><td data-label="Quantity" class="num">'+qty(t.quantity)+'</td><td data-label="Notional" class="num">'+money(t.notional)+'</td><td data-label="Net / fee" class="num '+cls(t.netPnl)+'">'+signed(t.netPnl)+' / '+money(t.fee)+'</td></tr>'}).join('')+'</tbody></table>');
   }
 
   function render(s){
@@ -163,27 +164,21 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
     $('mark').textContent=price(m.mark);$('markMeta').textContent='Polymarket BTC perp mark · '+esc(time(m.markAt));
     renderCurve(s.equityCurve,a.startingCapital,s.now);
     if(r){
-      $('roundMeta').textContent=esc(r.id)+' · '+esc(r.status||r.phase);
-      $('roundTitle').textContent=esc(r.id)+' · '+esc(r.phase.replaceAll('_',' '));
-      $('phase').textContent=r.tradingPaused?'WAITING FOR DATA':esc(r.phase.replaceAll('_',' '));$('phase').className='chip '+(r.tradingPaused?'WAIT':r.activeDirection||'WAIT');
-      $('roundReason').textContent=(r.tradingPaused?'Waiting for required data: '+(r.pauseReason||'a valid market/range update')+'. Last valid levels remain available for the strategy. ':'Gap = half the rolling 15-minute high-low range; refreshed every 5 minutes. Targets and reversals update even when the 2× cost estimate is below its reference. Cost estimates are advisory only. ')+esc(r.gapSource||'');
+      var roundLabel=String(r.id||'').replace('btc-round-','Round ');
+      var activeText=r.activeDirection?(r.activeDirection+' · '+(r.activeUnits||1)+' units'):'Waiting for the first move';
+      $('roundMeta').textContent=esc(roundLabel)+' · '+esc(r.status||r.phase);
+      $('roundTitle').textContent=r.activeDirection?esc(activeText):'Waiting for a $250 BTC move';
+      $('phase').textContent=r.singleSideCleanupPending?'CLOSING OTHER SIDE':r.tradingPaused?'WAITING FOR DATA':r.activeDirection||'WAITING';$('phase').className='chip '+(r.singleSideCleanupPending?'WAIT':r.tradingPaused?'WAIT':r.activeDirection||'WAIT');
+      $('roundReason').textContent=r.singleSideCleanupPending
+        ? 'Closing the old '+esc(r.singleSideCleanupDirection||'opposite')+' side at paper book prices; the active '+esc(r.activeDirection||'')+' side and history are preserved.'
+        : 'Fixed $250 BTC moves. No 15-minute volatility data is used. When a double opens, the old side closes first. Costs and margin checks remain in place.';
       $('anchorGap').textContent=price(r.anchorPrice);
       $('initialTriggers').textContent=price(r.upperTrigger)+' / '+price(r.lowerTrigger);
-      $('activeSide').textContent=(r.activeDirection||r.pendingDirection||'NONE')+' · '+(r.activeUnits==null?(r.pendingDirection?'entry pending':'waiting for first move'):r.activeUnits);
+      $('activeSide').textContent=(r.activeDirection||r.pendingDirection||'NONE')+' · '+(r.activeUnits==null?(r.pendingDirection?'entry pending':'waiting'):r.activeUnits);
       $('targetReverse').textContent=price(r.targetPrice)+' / '+price(r.reversalPrice);
-      var latestRange=m.latestRange||{};
-      var candidateGap=num(latestRange.gapUsd)?latestRange.gapUsd:r.candidateGapUsd;
-      $('candidateGap').textContent=money(candidateGap);
-      var candidateMeta=[];
-      if(num(latestRange.low)&&num(latestRange.high))candidateMeta.push(price(latestRange.low)+'–'+price(latestRange.high));
-      if(num(latestRange.rawRangeUsd))candidateMeta.push(money(latestRange.rawRangeUsd)+' ÷ 2');
-      if(num(latestRange.asOf))candidateMeta.push('source '+time(latestRange.asOf));
-      if(r.costCheck&&r.costCheck.viable===false)candidateMeta.push('below 2× cost benchmark · advisory only');
-      if(r.costCheck&&r.costCheck.viable===null)candidateMeta.push('cost estimate unavailable · gap remains active');
-      $('candidateGapMeta').textContent=candidateMeta.join(' · ')||'Latest rolling-range sample';
-      $('activeGap').textContent=money(r.gapUsd)+' · '+(r.tradingPaused?'LAST VALID':'IN USE');
-      $('activeGapMeta').textContent='Applied range source '+time(r.gapAsOf)+(r.tradingPaused?' · awaiting required data':'');
-      $('roundPnl').textContent=(r.liveNetPnl==null?'— / —':signed(r.liveNetPnl)+' / '+money(r.requiredNetProfit))+' · '+money(r.fees)+' · '+signed(r.fundingPnl);
+      $('activeGap').textContent=money(st.fixedGapUsd||250)+' FIXED';
+      $('activeGapMeta').textContent='Same $250 step · no volatility feed';
+      $('roundPnl').textContent=(r.liveNetPnl==null?'— / —':signed(r.liveNetPnl)+' / '+money(r.requiredNetProfit))+' net · fees '+money(r.fees);
       var cost=r.costCheck?' Cost estimate (advisory): gross '+money(r.costCheck.grossTargetPnl)+' vs 2× costs '+(num(r.costCheck.estimatedCosts)?money(Number(r.costCheck.estimatedCosts)*2):'not available')+'.':'';
       var profitCheck=r.takeProfitProfitCheck;
       var stuck=r.stuckExit||{};
@@ -194,24 +189,22 @@ footer{color:var(--muted);font:9px var(--mono);text-align:center;padding:16px 0 
       $('roundDecision').textContent=(r.lastDecision||'')+cost+profitGate+(stuck.startedAt?' Stuck exit active since '+time(stuck.startedAt)+'; projected whole-round net '+(num(stuck.projectedRoundNetPnl)?money(stuck.projectedRoundNetPnl):'not available')+' of '+money(stuck.netTargetUsd||200)+'.':'')+(r.blockedReason?' · Blocked: '+r.blockedReason:'');
     }else{
       $('roundMeta').textContent='No active round';$('roundTitle').textContent='Waiting for the next single-side round';
-      $('phase').textContent='WAITING';$('phase').className='chip WAIT';$('roundReason').textContent='The next round starts after the active position closes; the first one-gap move selects its side.';
-      ['anchorGap','initialTriggers','activeSide','targetReverse','candidateGap','candidateGapMeta','activeGap','activeGapMeta','roundPnl','roundDecision','stuckStatus','stuckMeta','stuckNet'].forEach(function(id){$(id).textContent='—'});
+      $('phase').textContent='WAITING';$('phase').className='chip WAIT';$('roundReason').textContent='The next round starts after all positions close; the first $250 move selects LONG or SHORT.';
+      ['anchorGap','initialTriggers','activeSide','targetReverse','activeGap','activeGapMeta','roundPnl','roundDecision','stuckStatus','stuckMeta','stuckNet'].forEach(function(id){$(id).textContent='—'});
     }
     renderPositions(s.positions);
     var openCount=Number(a.openPositionCount)||0;
-    $('positionMeta').textContent=openCount+' open '+(openCount===1?'position':'positions')+' · '+money(a.openLongNotional)+' long / '+money(a.openShortNotional)+' short · shared 50× cross margin';
+    var activePosition=(s.positions||[])[0];
+    $('positionMeta').textContent=openCount?openCount+' '+(activePosition?activePosition.direction:'')+' leg(s) · '+money(a.initialMargin)+' margin · 50× cross':'No open side · 50× cross margin';
     $('tradeMeta').textContent=(s.trades||[]).length+' fills in active history';
     renderTrades(s.trades);
     var rules=[
-      ['Choose one side','Anchor at the current BTC mark; open only after a one-gap rise or fall. The initial margin is 1% of closed net equity.'],
-      ['Refresh volatility gap','Set the gap to half the rolling 15-minute BTC candle high-low range. Recalculate every 5 minutes.'],
-      ['Adjust target and reversal','Every 5 minutes, update both levels from the active entry mark, regardless of the cost estimate.'],
-      ['Take profit and switch','At a one-gap favorable move, close all round legs only when projected whole-round net after fees, funding, and executable exit costs reaches 0.25% of current gross BTC notional; then start the opposite round.'],
-      ['Adverse reversal','Keep every earlier leg open. At a one-gap move against the active leg, add the opposite side at twice that leg’s units, subject to cross-margin and risk-tier checks.'],
-      ['Two-hour stuck-round exit','After a risk-tier or cross-margin block stops the next add for two hours, close net-profitable legs first and record each close. Close all remaining legs and restart opposite-side when projected whole-round net reaches +$200 after costs.'],
-      ['Cost estimate is advisory','The 2× estimate is shown for context only. It never blocks an entry, reversal, or gap/target update.'],
-      ['Realistic paper fills','Trigger on Polymarket BTC perp mark; simulate book-depth sweeps, taker fees, slippage, and funding.'],
-      ['Compounding and risk','Recalculate the 1% base only from closed net equity. Paper-only 50× cross margin; no liquidation simulation or guaranteed capital protection.']
+      ['Fixed gap','Every entry, target, and reversal step uses exactly $250 of BTC price movement. No 15-minute candle range changes it.'],
+      ['One side at a time','The first $250 move chooses LONG or SHORT. Initial margin stays 1% of closed net equity.'],
+      ['Double and switch','After a $250 adverse move, close the old side, then open the opposite side at 2× the active units. Book depth, cross margin, and risk-tier checks still apply.'],
+      ['Profit and recovery','The target remains 0.25% of current gross BTC notional after fees and costs. If the next double is blocked for two hours, harvest profitable legs when another remains, then close and restart when whole-round net reaches +$200.'],
+      ['Paper execution','Polymarket mark triggers simulated book sweeps, taker fees, slippage, and funding. The 2× cost estimate is advisory. No live orders.'],
+      ['Compounding and risk','The 1% base uses closed equity only. Paper-only 50× cross margin; no liquidation simulation or guaranteed capital protection.']
     ];
     set('rules',rules.map(function(x){return'<div class="rule"><b>'+esc(x[0])+'</b>'+esc(x[1])+'</div>'}).join(''));
     var reset=s.historyReset||{};

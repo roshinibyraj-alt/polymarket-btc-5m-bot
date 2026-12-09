@@ -45,31 +45,31 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains the rolling-gap single-side strategy and displays the equity curve', async (t) => {
+test('dashboard explains the fixed-gap single-side strategy and displays the equity curve', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC Rolling-Gap Desk/);
+  assert.match(html, /BTC \$250 Strategy/);
   assert.match(html, /Equity curve/);
   assert.match(html, /renderCurve/);
   assert.match(html, /chart-start/);
-  assert.match(html, /refreshed every 5 minutes/);
-  assert.match(html, /Adverse reversal/);
+  assert.match(html, /fixed \$250/i);
+  assert.match(html, /Double and switch/);
   assert.match(html, /2× cost estimate/);
-  assert.match(html, /Cost estimates are advisory only/);
+  assert.match(html, /2× cost estimate is advisory/i);
   assert.doesNotMatch(html, /new adds\/reversals are held|frozen target|Pause when costs dominate/);
   assert.match(html, /0\.25% of current gross BTC notional/);
   assert.match(html, /projected whole-round net/);
-  assert.match(html, /Keep every earlier leg open/);
-  assert.match(html, /Two-hour stuck-round exit/);
+  assert.match(html, /close the old side, then open/i);
+  assert.match(html, /Profit and recovery/);
   assert.match(html, /whole-round net reaches \+\$200/);
-  assert.match(html, /Green-leg net closed · all fees and funding/);
+  assert.match(html, /Profit already harvested/);
   assert.match(html, /stuckExit/);
-  assert.match(html, /Combined round net \/ target/);
-  assert.match(html, /closed net equity only/i);
+  assert.match(html, /Round net \/ required target/);
+  assert.match(html, /New round sizing uses closed equity/i);
   assert.match(html, /shared 50× cross margin/i);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
