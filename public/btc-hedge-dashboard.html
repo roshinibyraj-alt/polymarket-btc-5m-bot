@@ -65,13 +65,14 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
 
   <section class="section card" aria-label="Equity curve and risk statistics">
     <div class="section-head"><h2>Equity curve</h2><span id="curveMeta" class="small">30-second snapshots</span></div>
+    <div id="riskPeriod" class="reason">Fixed-$250 strategy period since the current ledger reset; older strategy history excluded.</div>
     <div class="stats risk-stats" aria-label="Drawdown and reversal size">
-      <div class="stat"><span>Maximum drawdown</span><b id="maxDrawdown">—</b><small id="maxDrawdownMeta" class="small">High-water decline from saved account marks</small></div>
+      <div class="stat"><span>Maximum drawdown</span><b id="maxDrawdown">—</b><small id="maxDrawdownMeta" class="small">High-water decline from saved account marks</small><small id="maxDrawdownTiming" class="small">Peak/trough timestamps from 30-second samples</small></div>
       <div class="stat"><span>Current drawdown</span><b id="currentDrawdown">—</b><small id="currentDrawdownMeta" class="small">Distance below the current equity peak</small></div>
       <div class="stat"><span>Largest reversal leg</span><b id="maxReversalNotional">—</b><small id="maxReversalMeta" class="small">Largest recorded doubled entry</small></div>
       <div class="stat"><span>Deepest reversal chain</span><b id="maxReversalDepth">—</b><small id="maxReversalDepthMeta" class="small">Most reversal steps in a saved round</small></div>
     </div>
-    <div class="reason">Estimated equity includes floating P&amp;L and estimated exit fees; next-round sizing uses closed equity. Maximum drawdown uses bot account high-water marks; the chart marker uses 30-second samples. Reversal size and depth use retained history.</div>
+    <div class="reason">Risk cards and curve use only the fixed-$250 ledger period. The engine maximum uses account high-water marks; peak/trough times and the chart marker are sampled every 30 seconds. Reversal statistics exclude earlier strategy history.</div>
     <div id="curveWrap" class="chart-wrap" role="img" aria-label="Estimated net account equity with largest sampled pullback marked"><div class="chart-empty">Collecting equity snapshots</div></div>
   </section>
 
@@ -107,19 +108,39 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
   var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch(e){return'—'}};
   var set=function(id,html){if($(id))$(id).innerHTML=html};
 
-  function renderRiskStats(s){
+  function strategyPeriodStart(s){
+    var marker=s.historyReset||{};
+    return num(marker.at)?Number(marker.at):0;
+  }
+
+  function equityPointsForPeriod(rows,periodStart){
+    return(Array.isArray(rows)?rows:[]).filter(function(p){return p&&Number.isFinite(Number(p.at))&&Number.isFinite(Number(p.equity))&&(!periodStart||Number(p.at)>=periodStart)});
+  }
+
+  function sampledDrawdown(points){
+    var high=-Infinity,highPoint=null,max=0,bestPeak=null,bestTrough=null;
+    (Array.isArray(points)?points:[]).forEach(function(p){var value=Number(p.equity);if(value>high){high=value;highPoint=p}var drop=high-value;if(drop>max){max=drop;bestPeak=highPoint;bestTrough=p}});
+    return{amount:max,peakAt:bestPeak?Number(bestPeak.at):null,troughAt:bestTrough?Number(bestTrough.at):null,peakEquity:bestPeak?Number(bestPeak.equity):null,troughEquity:bestTrough?Number(bestTrough.equity):null};
+  }
+
+  function renderRiskStats(s,periodStart){
     var a=s.account||{},start=Number(a.startingCapital)||0;
-    var maxDd=num(a.maxDrawdown)?Math.max(0,Number(a.maxDrawdown)):null;
+    var points=equityPointsForPeriod(s.equityCurve,periodStart),sampled=sampledDrawdown(points);
+    var startLabel=periodStart?time(periodStart):(points.length?time(points[0].at):'available history');
+    $('riskPeriod').textContent='Fixed $250 strategy period · since '+startLabel+' · earlier strategy history excluded';
+    var maxDd=num(a.maxDrawdown)?Math.max(0,Number(a.maxDrawdown)):sampled.amount;
     var peak=num(a.peakEquity)?Number(a.peakEquity):null,equity=num(a.equity)?Number(a.equity):null;
     var currentDd=peak!==null&&equity!==null?Math.max(0,peak-equity):null;
     var currentPct=currentDd!==null&&peak>0?currentDd/peak*100:null;
-    $('maxDrawdown').textContent=maxDd===null?'—':money(maxDd);
-    $('maxDrawdown').className='metric '+(maxDd>0?'negative':'positive');
-    $('maxDrawdownMeta').textContent=maxDd===null?'Waiting for valid equity marks':(start>0?(maxDd/start*100).toFixed(1)+'% of '+money(start)+' starting capital':'High-water decline from saved account marks');
+    $('maxDrawdown').textContent=num(maxDd)?money(maxDd):'—';
+    $('maxDrawdown').className='metric '+(Number(maxDd)>0?'negative':'positive');
+    $('maxDrawdownMeta').textContent=start>0?((Number(maxDd)/start*100).toFixed(1)+'% of '+money(start)+' starting capital'):'High-water decline since fixed-$250 period start';
+    $('maxDrawdownTiming').textContent=sampled.amount>0&&sampled.peakAt!==null&&sampled.troughAt!==null?'30s sampled drop '+money(sampled.amount)+' · peak '+time(sampled.peakAt)+' → trough '+time(sampled.troughAt):'Waiting for a post-reset peak-to-trough move';
     $('currentDrawdown').textContent=currentDd===null?'—':money(currentDd);
     $('currentDrawdown').className='metric '+(currentDd>0?'negative':'positive');
     $('currentDrawdownMeta').textContent=currentPct===null?'Peak/equity data unavailable':currentPct.toFixed(2)+'% below peak '+money(peak);
-    var trades=Array.isArray(s.trades)?s.trades:[];
+    var allTrades=Array.isArray(s.trades)?s.trades:[];
+    var trades=allTrades.filter(function(t){var at=Number(t&& (t.timestamp||t.at||t.createdAt));return num(at)&&(!periodStart||at>=periodStart)});
     var reversals=trades.filter(function(t){return t&&t.action==='REVERSE_OPEN'&&num(t.notional)});
     var largest=reversals.reduce(function(best,t){return!best||Number(t.notional)>Number(best.notional)?t:best},null);
     if(largest){
@@ -128,10 +149,10 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
       $('maxReversalMeta').textContent=qty(largest.units)+' units · '+qty(largest.quantity)+' BTC · '+roundLabel;
     }else{
       $('maxReversalNotional').textContent='—';
-      $('maxReversalMeta').textContent='No reversal leg recorded yet';
+      $('maxReversalMeta').textContent='No post-reset reversal leg recorded yet';
     }
-    var rounds=(Array.isArray(s.completedRounds)?s.completedRounds:[]).slice();
-    if(s.round)rounds.push(s.round);
+    var rounds=(Array.isArray(s.completedRounds)?s.completedRounds:[]).filter(function(r){return r&&num(r.startedAt)&&(!periodStart||Number(r.startedAt)>=periodStart)});
+    if(s.round&&num(s.round.startedAt)&&(!periodStart||Number(s.round.startedAt)>=periodStart))rounds.push(s.round);
     var deepest=rounds.reduce(function(best,r){return!best||Number(r.reversalCount||0)>Number(best.reversalCount||0)?r:best},null);
     if(deepest&&Number(deepest.reversalCount)>0){
       var depthUnits=trades.filter(function(t){return t.roundId===deepest.id&&t.action==='REVERSE_OPEN'}).reduce(function(max,t){return Math.max(max,Number(t.units)||0)},0);
@@ -139,14 +160,14 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
       $('maxReversalDepthMeta').textContent=String(deepest.id||'Round').replace(/^btc-round-/i,'Round ')+(depthUnits?' · '+qty(depthUnits)+' units reached':' · fixed $250 steps');
     }else{
       $('maxReversalDepth').textContent='0 steps';
-      $('maxReversalDepthMeta').textContent='No adverse reversal recorded yet';
+      $('maxReversalDepthMeta').textContent='No post-reset adverse reversal recorded yet';
     }
   }
 
-  function renderCurve(rows,startingCapital,now){
-    var points=(Array.isArray(rows)?rows:[]).filter(function(p){return p&&Number.isFinite(Number(p.at))&&Number.isFinite(Number(p.equity))});
-    $('curveMeta').textContent=points.length+' snapshots · latest '+time(now);
-    if(!points.length){set('curveWrap','<div class="chart-empty">No equity snapshots available yet.</div>');return}
+  function renderCurve(rows,startingCapital,now,periodStart){
+    var points=equityPointsForPeriod(rows,periodStart);
+    $('curveMeta').textContent=points.length+' fixed-$250 samples · latest '+time(now);
+    if(!points.length){set('curveWrap','<div class="chart-empty">No fixed-$250 equity samples available yet.</div>');return}
     var w=840,h=250,l=70,r=14,t=16,b=28,pw=w-l-r,ph=h-t-b;
     var values=points.map(function(p){return Number(p.equity)}),lo=Math.min.apply(null,values.concat([Number(startingCapital)])),hi=Math.max.apply(null,values.concat([Number(startingCapital)]));
     if(hi-lo<1){hi=lo+1}
@@ -154,16 +175,15 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
     function x(i){return l+(points.length<2?pw/2:(i/(points.length-1))*pw)}
     function y(v){return t+((hi-v)/(hi-lo))*ph}
     var d=points.map(function(p,i){return(i?'L':'M')+x(i).toFixed(1)+' '+y(Number(p.equity)).toFixed(1)}).join(' ');
-    var runningPeak=values[0],runningPeakIndex=0,sampledMaxDd=0,ddPeakIndex=0,ddTroughIndex=0;
-    for(var i=1;i<values.length;i++){if(values[i]>runningPeak){runningPeak=values[i];runningPeakIndex=i}var drawdown=runningPeak-values[i];if(drawdown>sampledMaxDd){sampledMaxDd=drawdown;ddPeakIndex=runningPeakIndex;ddTroughIndex=i}}
+    var dd=sampledDrawdown(points),ddPeakIndex=points.findIndex(function(p){return Number(p.at)===dd.peakAt}),ddTroughIndex=points.findIndex(function(p){return Number(p.at)===dd.troughAt});
     var stroke=values[values.length-1]>=Number(startingCapital)?'#55d69c':'#ff7280';
     var baseY=y(Number(startingCapital));
     var marker='';
-    if(sampledMaxDd>0&&ddPeakIndex<ddTroughIndex){
-      var peakX=x(ddPeakIndex),peakY=y(values[ddPeakIndex]),troughX=x(ddTroughIndex),troughY=y(values[ddTroughIndex]);
+    if(dd.amount>0&&ddPeakIndex>=0&&ddTroughIndex>ddPeakIndex){
+      var peakX=x(ddPeakIndex),peakY=y(dd.peakEquity),troughX=x(ddTroughIndex),troughY=y(dd.troughEquity);
       var labelX=troughX>(w-r-125)?troughX-8:troughX+8,labelAnchor=troughX>(w-r-125)?'end':'start';
       var labelY=Math.max(t+11,Math.min(t+ph-3,(peakY+troughY)/2));
-      marker='<line class="chart-dd-line" x1="'+troughX.toFixed(1)+'" y1="'+peakY.toFixed(1)+'" x2="'+troughX.toFixed(1)+'" y2="'+troughY.toFixed(1)+'"/><circle class="chart-dd-dot" cx="'+peakX.toFixed(1)+'" cy="'+peakY.toFixed(1)+'" r="4"/><circle class="chart-dd-dot" cx="'+troughX.toFixed(1)+'" cy="'+troughY.toFixed(1)+'" r="4"/><text class="chart-dd-label" x="'+labelX.toFixed(1)+'" y="'+labelY.toFixed(1)+'" text-anchor="'+labelAnchor+'">Sampled DD '+esc(money(sampledMaxDd))+'</text>';
+      marker='<line class="chart-dd-line" x1="'+troughX.toFixed(1)+'" y1="'+peakY.toFixed(1)+'" x2="'+troughX.toFixed(1)+'" y2="'+troughY.toFixed(1)+'"/><circle class="chart-dd-dot" cx="'+peakX.toFixed(1)+'" cy="'+peakY.toFixed(1)+'" r="4"/><circle class="chart-dd-dot" cx="'+troughX.toFixed(1)+'" cy="'+troughY.toFixed(1)+'" r="4"/><text class="chart-dd-label" x="'+labelX.toFixed(1)+'" y="'+labelY.toFixed(1)+'" text-anchor="'+labelAnchor+'">Sampled DD '+esc(money(dd.amount))+'</text>';
     }
     var html='<svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" aria-hidden="true">'+
       '<line class="chart-grid" x1="'+l+'" y1="'+t+'" x2="'+(w-r)+'" y2="'+t+'"/>'+
@@ -177,7 +197,7 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
       '<text class="chart-axis" x="'+l+'" y="'+(h-5)+'">'+esc(time(points[0].at))+'</text>'+
       '<text class="chart-axis" x="'+(w-r)+'" y="'+(h-5)+'" text-anchor="end">'+esc(time(points[points.length-1].at))+'</text></svg>';
     set('curveWrap',html);
-    $('curveMeta').textContent=points.length+' snapshots · sampled pullback '+money(sampledMaxDd)+' · latest '+time(now);
+    $('curveMeta').textContent=points.length+' fixed-$250 samples · sampled drop '+money(dd.amount)+' · latest '+time(now);
   }
 
   function renderPositions(rows){
@@ -216,8 +236,9 @@ footer{color:var(--muted);font:800 10px var(--mono);text-align:center;padding:18
     $('realized').textContent=signed(a.realizedPnl);$('realized').className='metric '+cls(a.realizedPnl);
     $('feesMeta').textContent='Fees '+money(a.fees)+' · funding '+signed(a.fundingPnl);
     $('mark').textContent=price(m.mark);$('markMeta').textContent='Polymarket BTC perp mark · '+esc(time(m.markAt));
-    renderCurve(s.equityCurve,a.startingCapital,s.now);
-    renderRiskStats(s);
+    var fixedPeriodStart=strategyPeriodStart(s);
+    renderCurve(s.equityCurve,a.startingCapital,s.now,fixedPeriodStart);
+    renderRiskStats(s,fixedPeriodStart);
     if(r){
       var roundLabel=String(r.id||'').replace('btc-round-','Round ');
       var activeText=r.activeDirection?(r.activeDirection+' · '+(r.activeUnits||1)+' units'):'Waiting for the first move';
