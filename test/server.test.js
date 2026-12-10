@@ -60,6 +60,11 @@ test('dashboard explains the fixed-gap single-side strategy and displays the equ
   assert.match(html, /Current drawdown/);
   assert.match(html, /Largest reversal leg/);
   assert.match(html, /Deepest reversal chain/);
+  assert.match(html, /id="riskPeriod"/);
+  assert.match(html, /id="maxDrawdownTiming"/);
+  assert.match(html, /strategyPeriodStart/);
+  assert.match(html, /equityPointsForPeriod/);
+  assert.match(html, /Fixed $250 strategy period/);
   assert.match(html, /chart-dd-line/);
   assert.match(html, /REVERSE_OPEN/);
   assert.match(html, /fixed \$250/i);
