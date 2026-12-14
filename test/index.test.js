@@ -9,6 +9,8 @@ const { archivePreviousLedger, startApplication } = require('../index');
 const {
   BtcLimitMartingaleBot,
   HISTORY_RESET_REQUEST_ID,
+  PAPER_LEDGER_FILENAME,
+  PREVIOUS_PAPER_LEDGER_FILENAME,
   STRATEGY,
   initialState,
 } = require('../btc-limit-martingale-bot');
@@ -299,7 +301,7 @@ test('one filled window without TP triples the multiplier; unfilled windows do n
   assert.equal(bot.state.round.noTpWindows, 2);
 });
 
-test('TP clears only the miss counter; multiplier and round persist until round net is positive', () => {
+test('a profitable TP resets sizing to base while a negative round stays open', () => {
   const { bot } = createBot();
   bot.state.round.sizeMultiplier = 3;
   bot.state.round.consecutiveNoTpWindows = 1;
@@ -310,10 +312,24 @@ test('TP clears only the miss counter; multiplier and round persist until round 
   setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 10 });
   bot.fillTakeProfits(window, 61_000);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
   assert.equal(bot.state.round.id, 1);
   assert.equal(bot.state.round.netPnl, -97);
   assert.equal(position.status, 'TAKE_PROFIT');
+});
+
+test('a profitable final resolution resets sizing to base before round completion', () => {
+  const { bot } = createBot();
+  bot.state.round.sizeMultiplier = 9;
+  bot.state.round.netPnl = -100;
+  const window = addWindow(bot);
+  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
+  position.status = 'PENDING_RESOLUTION';
+  bot.finalizePositionResolution(position, 'UP', 70_000);
+  assert.equal(position.status, 'RESOLVED_WIN');
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.id, 1);
+  assert.equal(bot.state.round.netPnl, -97);
 });
 
 test('profitable completed round resets size and compounds base stake from closed capital', () => {
@@ -330,7 +346,7 @@ test('profitable completed round resets size and compounds base stake from close
 
 test('reset archives the old ledger and starts a separate empty $1,000 paper ledger', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-limit-reset-'));
-  const previousPath = path.join(directory, 'top-movers-paper-v5.json');
+  const previousPath = path.join(directory, PREVIOUS_PAPER_LEDGER_FILENAME);
   const previous = JSON.stringify({
     state: {
       strategyId: 'old-btc-perps-strategy',
@@ -362,7 +378,7 @@ test('reset archives the old ledger and starts a separate empty $1,000 paper led
     assert.match(state.historyReset.requestId, /limit-70-martingale-reset/);
     assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
     assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
-    const ledgerPath = path.join(directory, 'btc-5m-limit-martingale-paper-v1.json');
+    const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
     const saved = JSON.parse(await fs.readFile(ledgerPath, 'utf8'));
     assert.equal(saved.strategyId, STRATEGY.id);
     assert.equal(saved.account.cash, 1000);

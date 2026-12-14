@@ -7,6 +7,8 @@ const {
   BtcLimitMartingaleBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
+  PAPER_LEDGER_FILENAME,
+  PREVIOUS_PAPER_LEDGER_FILENAME,
 } = require('./btc-limit-martingale-bot');
 const startServer = require('./server');
 
@@ -69,12 +71,17 @@ async function startApplication({
     ? '/data'
     : (configuredPath ? path.dirname(configuredPath) : (env.BOT_STATE_DIR || path.join(__dirname, '.data')));
   const resolvedStore = store || new PaperLedgerStore(
-    path.join(stateDir, 'btc-5m-limit-martingale-paper-v1.json'),
+    path.join(stateDir, PAPER_LEDGER_FILENAME),
   );
   let resetMetadata = null;
   if (!store && !fs.existsSync(resolvedStore.filePath)) {
-    const previousLedgerPath = path.join(stateDir, 'top-movers-paper-v5.json');
-    resetMetadata = await archivePreviousLedger(previousLedgerPath);
+    const previousLedgerPaths = [
+      path.join(stateDir, PREVIOUS_PAPER_LEDGER_FILENAME),
+      path.join(stateDir, 'top-movers-paper-v5.json'),
+    ];
+    const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
+      || previousLedgerPaths[previousLedgerPaths.length - 1];
+    resetMetadata = await archivePreviousLedger(previousLedgerPath, HISTORY_RESET_REQUEST_ID);
   }
   if (railwayRuntime && !fs.existsSync(stateDir)) {
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);

@@ -3,7 +3,7 @@
 const defaultMarketData = require('./wick-market-data');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v2',
+  id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v3',
   name: 'BTC 5-minute $0.70 limit / $0.99 take-profit',
   mode: 'PAPER ONLY',
   startingCapital: 1000,
@@ -31,8 +31,13 @@ const MAX_TRADES = 5000;
 const MAX_ORDERS = 5000;
 const MAX_WINDOWS = 1500;
 const MAX_EQUITY_POINTS = 5000;
-const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-5m-limit-70-martingale-reset-20261214-v1';
-const PREVIOUS_STRATEGY_ID = 'polymarket-btc-5m-limit-70-tp-99-martingale-v1';
+const PAPER_LEDGER_FILENAME = 'btc-5m-limit-martingale-paper-v2.json';
+const PREVIOUS_PAPER_LEDGER_FILENAME = 'btc-5m-limit-martingale-paper-v1.json';
+const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-5m-limit-70-martingale-reset-20261215-v2';
+const PREVIOUS_STRATEGY_IDS = [
+  'polymarket-btc-5m-limit-70-tp-99-martingale-v2',
+  'polymarket-btc-5m-limit-70-tp-99-martingale-v1',
+];
 
 function roundShares(value) {
   return Math.floor((Number(value) + Number.EPSILON) * 100) / 100;
@@ -168,14 +173,16 @@ class BtcLimitMartingaleBot {
     const saved = this.store?.load?.();
     if (saved) {
       if (saved.schemaVersion !== 1
-        || ![STRATEGY.id, PREVIOUS_STRATEGY_ID].includes(saved.strategyId)) {
+        || ![STRATEGY.id, ...PREVIOUS_STRATEGY_IDS].includes(saved.strategyId)) {
         throw new Error('The active BTC binary paper ledger does not match the new strategy reset.');
       }
       this.state = saved;
-      if (this.state.strategyId === PREVIOUS_STRATEGY_ID) {
+      if (PREVIOUS_STRATEGY_IDS.includes(this.state.strategyId)) {
+        const priorStrategyId = this.state.strategyId;
         this.state.strategyId = STRATEGY.id;
         const activeWindow = this.currentWindow;
-        if (activeWindow
+        if (priorStrategyId === 'polymarket-btc-5m-limit-70-tp-99-martingale-v1'
+          && activeWindow
           && this.now() < activeWindow.end
           && activeWindow.entryDecisionStatus === 'NO_QUALIFYING_SIDE') {
           const priorDecisionAt = activeWindow.entryDecisionAt;
@@ -698,6 +705,7 @@ class BtcLimitMartingaleBot {
     this.state.account.realizedPnl += pnl;
     this.state.round.netPnl += pnl;
     this.state.round.consecutiveNoTpWindows = 0;
+    this.resetSizingAfterWin(position, pnl, 'TAKE_PROFIT', now);
     if (firstTakeProfitFill) this.state.round.takeProfitHits += 1;
     window.takeProfitHit = true;
     window.takeProfitAt = window.takeProfitAt || now;
@@ -818,6 +826,7 @@ class BtcLimitMartingaleBot {
     this.state.account.cash += proceeds;
     this.state.account.realizedPnl += pnl;
     this.state.round.netPnl += pnl;
+    this.resetSizingAfterWin(position, pnl, 'SETTLEMENT', now);
     position.settlementProceeds += proceeds;
     position.realizedPnl += pnl;
     position.remainingShares = 0;
@@ -839,6 +848,24 @@ class BtcLimitMartingaleBot {
       roundId: position.roundId,
     });
     this.maybeCompleteRound(now);
+  }
+
+  resetSizingAfterWin(position, realizedPnl, source, now) {
+    if (!(Number(realizedPnl) > EPSILON)) return false;
+    const previousMultiplier = Number(this.state.round?.sizeMultiplier) || 1;
+    this.state.round.sizeMultiplier = 1;
+    this.state.round.consecutiveNoTpWindows = 0;
+    if (previousMultiplier !== 1) {
+      this.log('SIZE_RESET_AFTER_WIN', {
+        positionId: position.id,
+        roundId: this.state.round.id,
+        source,
+        realizedPnl,
+        previousMultiplier,
+        multiplier: 1,
+      });
+    }
+    return previousMultiplier !== 1;
   }
 
   finishPosition(position, outcome, now) {
@@ -1034,7 +1061,7 @@ class BtcLimitMartingaleBot {
         ...STRATEGY,
         execution: 'PAPER ONLY; no wallet signing or live order placement.',
         sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. Each filled window that closes without TP triples the current multiplier.',
-        progression: 'A TP does not reduce the current multiplier. Size and round remain unchanged until cumulative realized round P&L is positive and all round positions have closed.',
+        progression: 'Any profitable take-profit fill or official settlement resets the multiplier to 1x. The round remains until cumulative realized round P&L is positive and all round positions have closed.',
         settlement: 'Unfilled entry orders cancel at window end; open positions without TP wait for official market resolution.',
       },
       account: {
@@ -1087,6 +1114,8 @@ module.exports = {
   BtcLimitMartingaleBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
+  PAPER_LEDGER_FILENAME,
+  PREVIOUS_PAPER_LEDGER_FILENAME,
   initialState,
   quoteFromBook,
   normalizeLevels,
