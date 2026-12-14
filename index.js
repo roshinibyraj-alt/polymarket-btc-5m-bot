@@ -2,24 +2,27 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { PerpsPublicApi } = require('./perps-public-api');
-const { PerpsPaperStore } = require('./perps-paper-store');
-const { BtcHedgeBot, STRATEGY, HISTORY_RESET_REQUEST_ID } = require('./btc-hedge-bot');
+const PaperLedgerStore = require('./paper-ledger-store');
+const {
+  BtcLimitMartingaleBot,
+  STRATEGY,
+  HISTORY_RESET_REQUEST_ID,
+} = require('./btc-limit-martingale-bot');
 const startServer = require('./server');
 
-async function archivePreviousLedger(previousPath) {
+async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
   try {
     const contents = await fs.promises.readFile(previousPath, 'utf8');
     const saved = JSON.parse(contents);
     const oldState = saved?.state || saved;
-    const archivePath = `${previousPath}.archive-${HISTORY_RESET_REQUEST_ID}`;
+    const archivePath = `${previousPath}.archive-${requestId}`;
     try {
       await fs.promises.copyFile(previousPath, archivePath, fs.constants.COPYFILE_EXCL);
     } catch (error) {
       if (error.code !== 'EEXIST') throw error;
     }
     return {
-      requestId: HISTORY_RESET_REQUEST_ID,
+      requestId,
       archived: true,
       archiveName: path.basename(archivePath),
       previousStrategyId: oldState?.strategyId || null,
@@ -32,9 +35,10 @@ async function archivePreviousLedger(previousPath) {
   } catch (error) {
     if (error.code === 'ENOENT') {
       return {
-        requestId: HISTORY_RESET_REQUEST_ID,
+        requestId,
         archived: false,
         archiveName: null,
+        previousStrategyId: null,
         previousTradeCount: 0,
         previousTradeCounter: 0,
         previousOpenPositionCount: 0,
@@ -50,13 +54,13 @@ async function archivePreviousLedger(previousPath) {
 async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
-  api = null,
   store = null,
   bot = null,
+  marketData = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: this strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the BTC binary strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -64,44 +68,29 @@ async function startApplication({
   const stateDir = railwayRuntime
     ? '/data'
     : (configuredPath ? path.dirname(configuredPath) : (env.BOT_STATE_DIR || path.join(__dirname, '.data')));
-  const resolvedStore = store || new PerpsPaperStore(path.join(stateDir, 'top-movers-paper-v5.json'));
-  const priorLedgerPaths = [
-    path.join(stateDir, 'top-movers-paper-v4.json'),
-    path.join(stateDir, 'top-movers-paper-v3.json'),
-    path.join(stateDir, 'top-movers-paper-v2.json'),
-    path.join(stateDir, 'top-movers-paper-v1.json'),
-  ];
+  const resolvedStore = store || new PaperLedgerStore(
+    path.join(stateDir, 'btc-5m-limit-martingale-paper-v1.json'),
+  );
   let resetMetadata = null;
-  let resetLedger = false;
-  if (!store && fs.existsSync(resolvedStore.filePath)) {
-    const saved = JSON.parse(fs.readFileSync(resolvedStore.filePath, 'utf8'));
-    const savedState = saved?.state || saved;
-    if (savedState?.historyReset?.requestId !== HISTORY_RESET_REQUEST_ID) {
-      resetMetadata = await archivePreviousLedger(resolvedStore.filePath);
-      resetLedger = true;
-    }
-  } else if (!store) {
-    const priorPath = priorLedgerPaths.find((filePath) => fs.existsSync(filePath));
-    resetMetadata = await archivePreviousLedger(
-      priorPath || priorLedgerPaths[0],
-    );
+  if (!store && !fs.existsSync(resolvedStore.filePath)) {
+    const previousLedgerPath = path.join(stateDir, 'top-movers-paper-v5.json');
+    resetMetadata = await archivePreviousLedger(previousLedgerPath);
   }
-  if (railwayRuntime && !fs.existsSync(path.dirname(resolvedStore.filePath))) {
-    throw new Error(`Perps paper-history storage is unavailable at ${path.dirname(resolvedStore.filePath)}.`);
+  if (railwayRuntime && !fs.existsSync(stateDir)) {
+    throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new BtcHedgeBot({
-    api: api || new PerpsPublicApi(),
+  const resolvedBot = bot || new BtcLimitMartingaleBot({
+    marketData: marketData || undefined,
     store: resolvedStore,
     historyReset: resetMetadata,
-    resetLedger,
   });
   await resolvedBot.initialize();
   resolvedBot.start();
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using separate ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using fresh BTC binary ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {

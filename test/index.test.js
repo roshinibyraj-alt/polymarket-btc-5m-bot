@@ -6,395 +6,342 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { archivePreviousLedger, startApplication } = require('../index');
-const { HISTORY_RESET_REQUEST_ID, STRATEGY, initialState } = require('../btc-hedge-bot');
+const { BtcLimitMartingaleBot, HISTORY_RESET_REQUEST_ID, STRATEGY } = require('../btc-limit-martingale-bot');
 
-test('first movers startup archives prior paper history without changing its source file', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'movers-index-'));
-  try {
-    const legacyPath = path.join(directory, 'top-movers-paper-v1.json');
-    const previous = JSON.stringify({
-      state: {
-        trades: [{ id: 'one' }, { id: 'two' }],
-        tradeCounter: 17,
-        positions: [{ id: 'open-one' }],
-      },
-    });
-    await fs.writeFile(legacyPath, previous);
-    const marker = await archivePreviousLedger(legacyPath);
-    assert.equal(marker.archived, true);
-    assert.equal(marker.previousTradeCount, 2);
-    assert.equal(marker.previousTradeCounter, 17);
-    assert.equal(marker.previousOpenPositionCount, 1);
-    assert.equal(await fs.readFile(legacyPath, 'utf8'), previous);
-    assert.equal(await fs.readFile(path.join(directory, marker.archiveName), 'utf8'), previous);
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
+const quietMarketData = {
+  getBtcMarket: async () => null,
+  getBook: async () => ({ bids: [], asks: [] }),
+  getMarket: async () => null,
+  resolvedWinner: () => null,
+};
+
+function createBot(now = 60_000) {
+  let clock = now;
+  const bot = new BtcLimitMartingaleBot({
+    now: () => clock,
+    marketData: quietMarketData,
+    pollIntervalMs: 60_000,
+  });
+  return { bot, setNow: (value) => { clock = value; } };
+}
+
+function addWindow(bot, start = 0) {
+  const window = bot.getOrCreateWindow(start, start);
+  window.marketId = `market-${start}`;
+  window.marketSlug = `btc-updown-5m-${start / 1000}`;
+  window.marketTitle = 'Bitcoin Up or Down';
+  return window;
+}
+
+function setQuote(bot, side, { ask = 0.5, bid = 0.49, askSize = 100, bidSize = 100 } = {}, at = 60_000) {
+  const asks = ask == null ? [] : [{ price: ask, size: askSize, availableSize: askSize }];
+  const bids = bid == null ? [] : [{ price: bid, size: bidSize, availableSize: bidSize }];
+  bot.books[side] = { asks, bids, updatedAt: at };
+  bot.quotes[side] = {
+    status: asks.length || bids.length ? 'LIVE' : 'EMPTY',
+    bestAsk: asks[0]?.price ?? null,
+    askSize: asks[0]?.availableSize ?? 0,
+    bestBid: bids[0]?.price ?? null,
+    bidSize: bids[0]?.availableSize ?? 0,
+    updatedAt: at,
+  };
+}
+
+function addOpenPosition(bot, window, {
+  side = 'UP',
+  shares = 10,
+  cost = 7,
+  id = `position-${window.start}`,
+} = {}) {
+  const order = {
+    id: `order-${window.start}`,
+    windowStart: window.start,
+    windowEnd: window.end,
+    marketId: window.marketId,
+    side,
+    status: 'FILLED',
+    filledShares: shares,
+    requestedShares: shares,
+    remainingShares: 0,
+    fills: [],
+  };
+  const position = {
+    id,
+    roundId: bot.state.round.id,
+    orderId: order.id,
+    windowStart: window.start,
+    windowEnd: window.end,
+    marketId: window.marketId,
+    marketSlug: window.marketSlug,
+    side,
+    status: 'OPEN',
+    shares,
+    remainingShares: shares,
+    totalEntryCost: cost,
+    remainingCostBasis: cost,
+    averageEntryPrice: cost / shares,
+    takeProfitLimit: 0.99,
+    takeProfitPayout: 1,
+    takeProfitHit: false,
+    takeProfitShares: 0,
+    takeProfitProceeds: 0,
+    settlementProceeds: 0,
+    realizedPnl: 0,
+    openedAt: window.start + 60_000,
+    updatedAt: window.start + 60_000,
+    entryFills: [],
+    exitFills: [],
+    markBid: null,
+    markUpdatedAt: null,
+    resolutionWinner: null,
+  };
+  bot.state.orders.unshift(order);
+  bot.state.positions.unshift(position);
+  window.orderId = order.id;
+  window.positionId = position.id;
+  window.selectedSide = side;
+  return position;
+}
+
+test('fresh strategy starts paper-only at $1,000 with a 1% stake', () => {
+  const { bot } = createBot();
+  const state = bot.snapshot();
+  assert.equal(state.strategy.id, STRATEGY.id);
+  assert.equal(state.mode, 'PAPER ONLY');
+  assert.equal(state.account.startingCapital, 1000);
+  assert.equal(state.account.cash, 1000);
+  assert.equal(state.round.baseStake, 10);
+  assert.equal(state.round.sizeMultiplier, 1);
+  assert.equal(state.round.nextStake, 10);
 });
 
-test('BTC strategy reset archives the active v2 ledger and counts archived open positions', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-reset-'));
-  try {
-    const previousPath = path.join(directory, 'top-movers-paper-v2.json');
-    const previous = JSON.stringify({
-      version: 1,
-      state: {
-        strategyId: 'polymarket-top-crypto-movers-dollar-exits-v2',
-        trades: [{ id: 'old-trade' }],
-        tradeCounter: 41,
-        positions: [{ id: 'open-long' }, { id: 'open-short' }],
-        account: { cash: 4970.13 },
-      },
-    });
-    await fs.writeFile(previousPath, previous);
-    const marker = await archivePreviousLedger(previousPath);
-    assert.equal(marker.archived, true);
-    assert.equal(marker.previousStrategyId, 'polymarket-top-crypto-movers-dollar-exits-v2');
-    assert.equal(marker.previousTradeCount, 1);
-    assert.equal(marker.previousTradeCounter, 41);
-    assert.equal(marker.previousOpenPositionCount, 2);
-    assert.equal(marker.previousCash, 4970.13);
-    assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
-    assert.equal(await fs.readFile(path.join(directory, marker.archiveName), 'utf8'), previous);
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
+test('entry check waits until one minute and places one $0.70 limit on the only qualifying side', () => {
+  const { bot, setNow } = createBot(59_999);
+  const window = addWindow(bot);
+  setQuote(bot, 'UP', { ask: 0.70 });
+  setQuote(bot, 'DOWN', { ask: 0.69 });
+  bot.checkEntry(window, 59_999);
+  assert.equal(window.entryDecisionAt, null);
+  setNow(60_000);
+  bot.checkEntry(window, 60_000);
+  assert.equal(window.selectedSide, 'UP');
+  assert.equal(window.entryDecisionStatus, 'RESTING_ORDER_PLACED');
+  const order = bot.getOrder(window.orderId);
+  assert.equal(order.limitPrice, 0.70);
+  assert.equal(order.requestedShares, 14.28);
+  assert.equal(order.targetStake, 10);
 });
 
-test('BTC strategy startup archives old history, waits for the first move, and serves the dashboard', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-app-start-'));
-  const previousPath = path.join(directory, 'top-movers-paper-v4.json');
+test('entry skips when neither side qualifies or both sides unexpectedly qualify', () => {
+  const { bot } = createBot();
+  const neither = addWindow(bot, 0);
+  setQuote(bot, 'UP', { ask: 0.69 });
+  setQuote(bot, 'DOWN', { ask: 0.68 });
+  bot.checkEntry(neither, 60_000);
+  assert.equal(neither.entryDecisionStatus, 'NO_QUALIFYING_SIDE');
+
+  const both = addWindow(bot, 300_000);
+  setQuote(bot, 'UP', { ask: 0.70 }, 360_000);
+  setQuote(bot, 'DOWN', { ask: 0.71 }, 360_000);
+  bot.checkEntry(both, 360_000);
+  assert.equal(both.entryDecisionStatus, 'AMBIGUOUS_BOTH_SIDES');
+  assert.equal(bot.state.orders.length, 0);
+});
+
+test('entry fills only on visible asks at or below $0.69 and records executable ask prices', () => {
+  const { bot } = createBot();
+  const window = addWindow(bot);
+  setQuote(bot, 'UP', { ask: 0.71 });
+  setQuote(bot, 'DOWN', { ask: 0.30 });
+  bot.checkEntry(window, 60_000);
+  setQuote(bot, 'UP', { ask: 0.69, bid: 0.68, askSize: 100 });
+  bot.fillRestingEntry(window, 61_000);
+  const position = bot.state.positions[0];
+  assert.ok(position);
+  assert.equal(position.side, 'UP');
+  assert.equal(position.shares, 14.28);
+  assert.ok(Math.abs(position.averageEntryPrice - 0.70) < 1e-9);
+  assert.ok(Math.abs(bot.state.account.cash - (1000 - 14.28 * 0.70)) < 1e-8);
+  assert.equal(bot.state.orders[0].status, 'FILLED');
+});
+
+test('entry size is reduced to remaining demo cash', () => {
+  const { bot } = createBot();
+  bot.state.account.cash = 2;
+  bot.state.round.baseStake = 100;
+  const window = addWindow(bot);
+  setQuote(bot, 'UP', { ask: 0.75 });
+  setQuote(bot, 'DOWN', { ask: 0.20 });
+  bot.checkEntry(window, 60_000);
+  assert.equal(bot.getOrder(window.orderId).requestedShares, 2.85);
+});
+
+test('TP requires visible bid depth at $0.99 and credits $1 per share without fees', () => {
+  const { bot } = createBot();
+  const window = addWindow(bot);
+  const position = addOpenPosition(bot, window);
+  bot.state.account.cash = 993;
+  setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 10 });
+  bot.fillTakeProfits(window, 61_000);
+  assert.equal(position.status, 'TAKE_PROFIT');
+  assert.equal(position.takeProfitProceeds, 10);
+  assert.equal(position.realizedPnl, 3);
+  assert.equal(bot.state.account.cash, 1003);
+  assert.equal(bot.state.account.totalFees, 0);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
+});
+
+test('partial TP uses a stable average cost basis and counts one TP per position', () => {
+  const { bot } = createBot();
+  const window = addWindow(bot);
+  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
+  bot.state.account.cash = 993;
+  bot.state.round.netPnl = -10;
+  setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 3 });
+  bot.fillTakeProfits(window, 61_000);
+  assert.equal(position.remainingShares, 7);
+  assert.ok(Math.abs(position.remainingCostBasis - 4.9) < 1e-8);
+  assert.equal(bot.state.round.takeProfitHits, 1);
+  setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 7 }, 62_000);
+  bot.fillTakeProfits(window, 62_000);
+  assert.equal(position.status, 'TAKE_PROFIT');
+  assert.equal(bot.state.round.takeProfitHits, 1);
+  assert.ok(Math.abs(position.realizedPnl - 3) < 1e-8);
+});
+
+test('two consecutive filled windows without TP triple the multiplier; unfilled windows do not count', async () => {
+  const { bot, setNow } = createBot();
+  const first = addWindow(bot, 0);
+  addOpenPosition(bot, first, { id: 'position-first' });
+  setNow(300_000);
+  await bot.finishExpiredWindows(300_000);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+
+  const unfilled = addWindow(bot, 300_000);
+  const unfilledOrder = {
+    id: 'unfilled-order', status: 'RESTING', remainingShares: 10, windowStart: 300_000,
+  };
+  bot.state.orders.unshift(unfilledOrder);
+  unfilled.orderId = unfilledOrder.id;
+  unfilled.entryDecisionStatus = 'RESTING_ORDER_PLACED';
+  setNow(600_000);
+  await bot.finishExpiredWindows(600_000);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+
+  const second = addWindow(bot, 600_000);
+  addOpenPosition(bot, second, { id: 'position-second' });
+  setNow(900_000);
+  await bot.finishExpiredWindows(900_000);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
+  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.noTpWindows, 2);
+});
+
+test('TP clears only the miss counter; multiplier and round persist until round net is positive', () => {
+  const { bot } = createBot();
+  bot.state.round.sizeMultiplier = 3;
+  bot.state.round.consecutiveNoTpWindows = 1;
+  bot.state.round.netPnl = -100;
+  const window = addWindow(bot);
+  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
+  bot.state.account.cash = 993;
+  setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 10 });
+  bot.fillTakeProfits(window, 61_000);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
+  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.id, 1);
+  assert.equal(bot.state.round.netPnl, -97);
+  assert.equal(position.status, 'TAKE_PROFIT');
+});
+
+test('profitable completed round resets size and compounds base stake from closed capital', () => {
+  const { bot } = createBot();
+  bot.state.account.realizedPnl = 25;
+  bot.state.round.netPnl = 25;
+  bot.state.round.sizeMultiplier = 9;
+  assert.equal(bot.maybeCompleteRound(70_000), true);
+  assert.equal(bot.state.round.id, 2);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.baseStake, 10.25);
+  assert.equal(bot.state.completedRounds[0].netPnl, 25);
+});
+
+test('reset archives the old ledger and starts a separate empty $1,000 paper ledger', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-limit-reset-'));
+  const previousPath = path.join(directory, 'top-movers-paper-v5.json');
   const previous = JSON.stringify({
-    version: 1,
-    savedAt: 'before-reset',
     state: {
-      strategyId: 'polymarket-15m-trend-5m-breakout-atr-trail-v1',
-      trades: [{ id: 'previous-trade' }],
-      tradeCounter: 42,
-      positions: Array.from({ length: 20 }, (_, index) => ({ id: `old-${index}` })),
-      account: { startingCapital: 5000, cash: 4800 },
+      strategyId: 'old-btc-perps-strategy',
+      trades: [{ id: 'old-1' }, { id: 'old-2' }],
+      tradeCounter: 2,
+      positions: [{ id: 'old-open' }],
+      account: { cash: 812.5 },
     },
   });
   await fs.writeFile(previousPath, previous);
-  let sequence = 0;
-  const instrument = {
-    instrument_id: 6,
-    symbol: 'BTC-USD',
-    base_asset: 'BTC',
-    instrument_type: 'perpetual',
-    category: 'crypto',
-    close_only: false,
-    post_only: false,
-    max_leverage: 50,
-    quantity_decimals: 5,
-    price_decimals: 1,
-    min_notional: '10',
-    funding_interval: '1h',
-    risk_tiers: [{ lower_bound: '0', max_leverage: 50 }, { lower_bound: '250000', max_leverage: 25 }],
-  };
-  const api = {
-    instruments: async () => [instrument],
-    fees: async () => ({ fee_schedule: [] }),
-    tickers: async () => [{
-      instrument_id: 6, symbol: 'BTC-USD', mark_price: '50000', index_price: '50000',
-      timestamp: Date.now(), funding_rate: '0.00001', next_funding: Date.now() + 3_600_000,
-    }],
-    book: async () => ({
-      instrument_id: 6, timestamp: Date.now(), sequence: ++sequence,
-      bids: [[49999.9, 1]], asks: [[50000.1, 1]],
-    }),
-  };
-  const referenceApi = {
-    candles: async () => {
-      const now = Date.now();
-      return [0, 1, 2].map((index) => ({
-        t: now - (3 - index) * 5 * 60_000,
-        T: now - (2 - index) * 5 * 60_000 - 1,
-        h: '50100', l: '50000', c: '50050',
-      }));
-    },
-  };
   let application;
   try {
     application = await startApplication({
       env: { BOT_STATE_DIR: directory },
       port: 0,
-      api,
-      referenceApi,
-      listen: true,
-    });
-    for (let attempt = 0; attempt < 50 && !application.bot.snapshot().round; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-
-    const state = application.bot.snapshot();
-    assert.equal(state.strategyId, STRATEGY.id);
-    assert.equal(state.account.startingCapital, 5000);
-    assert.equal(state.account.closedNetEquity, 5000);
-    assert.equal(state.positions.length, 0);
-    assert.equal(state.trades.length, 0);
-    assert.equal(state.round.gapUsd, 250);
-    assert.equal(state.round.phase, 'WAITING_ENTRY');
-    assert.equal(state.historyReset.archived, true);
-    assert.equal(state.historyReset.previousTradeCount, 1);
-    assert.equal(state.historyReset.previousOpenPositionCount, 20);
-    assert.match(state.historyReset.requestId, /rolling-range-double-reversal-reset/);
-    assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
-    assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
-
-    const address = application.server.address();
-    const health = await fetch(`http://127.0.0.1:${address.port}/api/healthz`);
-    assert.equal(health.status, 200);
-    const snapshot = await fetch(`http://127.0.0.1:${address.port}/api/state`);
-    assert.equal(snapshot.status, 200);
-    assert.equal((await snapshot.json()).strategy.id, STRATEGY.id);
-    const page = await fetch(`http://127.0.0.1:${address.port}/`);
-    const dashboard = await page.text();
-    assert.match(dashboard, /BTC \$250 Strategy/);
-    assert.match(dashboard, /Equity curve/);
-    assert.match(dashboard, /fixed \$250/i);
-    assert.match(dashboard, /2× cost estimate is advisory/i);
-    assert.match(dashboard, /0\.25% of current gross BTC notional/);
-    assert.match(dashboard, /close the old side, then open/i);
-    assert.doesNotMatch(dashboard, /15m trend structure|swing rejection/);
-
-    const saved = JSON.parse(await fs.readFile(path.join(directory, 'top-movers-paper-v5.json'), 'utf8'));
-    assert.equal(saved.state.strategyId, STRATEGY.id);
-    assert.equal(saved.state.positions.length, 0);
-  } finally {
-    if (application) {
-      await application.bot.stopAndFlush();
-      if (application.server.listening) {
-        await new Promise((resolve) => application.server.close(resolve));
-      }
-    }
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
-
-test('current reset marker migrates the existing position without archiving or resetting it', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-preserve-ledger-'));
-  const ledgerPath = path.join(directory, 'top-movers-paper-v5.json');
-  const now = Date.now();
-  const saved = initialState(now, {
-    requestId: HISTORY_RESET_REQUEST_ID,
-    archived: true,
-    archiveName: 'prior-ledger.archive.json',
-    previousTradeCount: 195,
-    previousOpenPositionCount: 0,
-    at: now,
-  });
-  saved.strategyId = 'polymarket-btc-half-range-double-reversal-v2';
-  saved.account.cash = 4998.75;
-  saved.account.closedNetEquity = 5000;
-  saved.account.closedNetPnl = 0;
-  saved.account.fees = 1.25;
-  saved.roundCounter = 11;
-  saved.tradeCounter = 1;
-  saved.trades = [{ id: 'existing-trade', timestamp: now - 1000 }];
-  saved.market.mark = 50_000;
-  saved.market.markAt = now;
-  saved.round = {
-    id: 'btc-round-11',
-    status: 'ACTIVE',
-    phase: 'DIRECTIONAL',
-    startedAt: now - 60_000,
-    anchorPrice: 50_000,
-    gapUsd: 1000,
-    gapRawRangeUsd: 2000,
-    gapFraction: 0.5,
-    gapAsOf: now,
-    gapHigh: 52_000,
-    gapLow: 50_000,
-    gapCandleCount: 3,
-    gapUpdatedAt: now,
-    baseEquity: 5000,
-    baseMarginTotal: 50,
-    baseMarginPerSide: 25,
-    baseUnitNotional: 1250,
-    upperTrigger: 51_000,
-    lowerTrigger: 49_000,
-    activeDirection: 'LONG',
-    activeUnits: 2,
-    activeEntryMark: 50_000,
-    targetPrice: 51_000,
-    reversalPrice: 49_000,
-    reversalCount: 0,
-    reversalBlocked: false,
-    realizedGross: 0,
-    fees: 1.25,
-    fundingPnl: 0,
-  };
-  saved.positions = [{
-    id: 'existing-long',
-    roundId: 'btc-round-11',
-    instrumentId: 6,
-    symbol: 'BTC-USD',
-    direction: 'LONG',
-    units: 2,
-    quantity: 0.05,
-    entryPrice: 50_000,
-    entryNotional: 2500,
-    entryFee: 1.25,
-    mark: 50_000,
-    markAt: now,
-    realizedPnl: 0,
-    exitFees: 0,
-    fundingPnl: 0,
-    fundingQuote: null,
-  }];
-  await fs.writeFile(ledgerPath, JSON.stringify({ version: 1, state: saved }));
-
-  const instrument = {
-    instrument_id: 6,
-    symbol: 'BTC-USD',
-    base_asset: 'BTC',
-    instrument_type: 'perpetual',
-    category: 'crypto',
-    close_only: false,
-    post_only: false,
-    max_leverage: 50,
-    quantity_decimals: 5,
-    price_decimals: 1,
-    min_notional: '10',
-    funding_interval: '1h',
-    risk_tiers: [{ lower_bound: '0', max_leverage: 50 }],
-  };
-  const api = {
-    instruments: async () => [instrument],
-    fees: async () => ({ fee_schedule: [] }),
-    tickers: async () => [{
-      instrument_id: 6,
-      symbol: 'BTC-USD',
-      mark_price: '50000',
-      index_price: '50000',
-      timestamp: Date.now(),
-      funding_rate: '0.00001',
-      next_funding: Date.now() + 3_600_000,
-    }],
-    book: async () => ({
-      instrument_id: 6,
-      timestamp: Date.now(),
-      sequence: 1,
-      bids: [[49_999.9, 1]],
-      asks: [[50_000.1, 1]],
-    }),
-  };
-  const referenceApi = { candles: async () => [] };
-  let application;
-  try {
-    application = await startApplication({
-      env: { BOT_STATE_DIR: directory },
-      port: 0,
-      api,
-      referenceApi,
+      marketData: quietMarketData,
       listen: false,
     });
-    await new Promise((resolve) => setTimeout(resolve, 25));
     const state = application.bot.snapshot();
-    assert.equal(state.strategyId, STRATEGY.id);
-    assert.equal(state.positions.length, 1);
-    assert.equal(state.positions[0].id, 'existing-long');
-    assert.equal(state.positions[0].quantity, 0.05);
-    assert.equal(state.positions[0].units, 2);
-    assert.equal(state.trades.length, 1);
-    assert.equal(state.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
-    assert.equal(state.historyReset.previousTradeCount, 195);
-    assert.equal(state.round.activeDirection, 'LONG');
-    assert.equal(state.round.baseUnitNotional, 2500);
-    await assert.rejects(fs.access(`${ledgerPath}.archive-${HISTORY_RESET_REQUEST_ID}`), { code: 'ENOENT' });
+    assert.equal(state.strategy.id, STRATEGY.id);
+    assert.equal(state.account.startingCapital, 1000);
+    assert.equal(state.account.cash, 1000);
+    assert.equal(state.positions.length, 0);
+    assert.equal(state.trades.length, 0);
+    assert.equal(state.historyReset.archived, true);
+    assert.equal(state.historyReset.previousTradeCount, 2);
+    assert.equal(state.historyReset.previousOpenPositionCount, 1);
+    assert.equal(state.historyReset.previousCash, 812.5);
+    assert.match(state.historyReset.requestId, /limit-70-martingale-reset/);
+    assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
+    assert.equal(await fs.readFile(path.join(directory, state.historyReset.archiveName), 'utf8'), previous);
+    const ledgerPath = path.join(directory, 'btc-5m-limit-martingale-paper-v1.json');
+    const saved = JSON.parse(await fs.readFile(ledgerPath, 'utf8'));
+    assert.equal(saved.strategyId, STRATEGY.id);
+    assert.equal(saved.account.cash, 1000);
+    assert.equal(saved.trades.length, 0);
   } finally {
     if (application) await application.bot.stopAndFlush();
     await fs.rm(directory, { recursive: true, force: true });
   }
 });
 
-test('explicit reset archives active v5 history once and starts fresh at $5,000', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'trend-active-reset-'));
-  const activePath = path.join(directory, 'top-movers-paper-v5.json');
-  const previousState = {
-    schemaVersion: 1,
-    strategyId: STRATEGY.id,
-    historyReset: { requestId: 'polymarket-btc-rolling-range-double-reversal-reset-previous-v1' },
-    account: { startingCapital: 5000, cash: 4789.88, closedNetEquity: 4532.71 },
-    trades: [{ id: 'closed-one' }, { id: 'closed-two' }],
-    tradeCounter: 18,
-    positions: Array.from({ length: 6 }, (_, index) => ({ id: `open-short-${index}` })),
-  };
-  const previous = JSON.stringify({ version: 1, state: previousState });
-  await fs.writeFile(activePath, previous);
-  const api = {
-    instruments: async () => [],
-    fees: async () => ({ fee_schedule: [] }),
-    tickers: async () => [],
-    book: async () => { throw new Error('no instruments should request a book'); },
-  };
-  const referenceApi = {
-    marketSnapshot: async () => [
-      { universe: [{ name: 'BTC' }] },
-      [{ markPx: '100', prevDayPx: '100' }],
-    ],
-    candles: async () => { throw new Error('no instruments should request candles'); },
-  };
-  let application;
-  let restarted;
-  try {
-    application = await startApplication({
-      env: { BOT_STATE_DIR: directory },
-      port: 0,
-      api,
-      referenceApi,
-      listen: true,
-    });
-    for (let attempt = 0; attempt < 30 && application.bot.snapshot().status === 'starting'; attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-
-    const reset = application.bot.snapshot();
-    assert.equal(reset.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
-    assert.equal(reset.historyReset.archived, true);
-    assert.equal(reset.historyReset.previousTradeCount, 2);
-    assert.equal(reset.historyReset.previousOpenPositionCount, 6);
-    assert.equal(reset.account.startingCapital, 5000);
-    assert.equal(reset.account.cash, 5000);
-    assert.equal(reset.account.closedNetEquity, 5000);
-    assert.equal(reset.positions.length, 0);
-    assert.equal(reset.trades.length, 0);
-    assert.equal(await fs.readFile(path.join(directory, reset.historyReset.archiveName), 'utf8'), previous);
-
-    application.bot.state.trades.push({ id: 'fresh-trade' });
-    await application.bot.persist();
-    await application.bot.stopAndFlush();
-    await new Promise((resolve) => application.server.close(resolve));
-    application = null;
-
-    restarted = await startApplication({
-      env: { BOT_STATE_DIR: directory },
-      port: 0,
-      api,
-      referenceApi,
-      listen: false,
-    });
-    const restored = restarted.bot.snapshot();
-    assert.equal(restored.historyReset.requestId, HISTORY_RESET_REQUEST_ID);
-    assert.equal(restored.trades.length, 1);
-    assert.equal(restored.trades[0].id, 'fresh-trade');
-    assert.equal(restored.account.closedNetEquity, 5000);
-  } finally {
-    if (application) {
-      await application.bot.stopAndFlush();
-      if (application.server.listening) {
-        await new Promise((resolve) => application.server.close(resolve));
-      }
-    }
-    if (restarted) await restarted.bot.stopAndFlush();
-    await fs.rm(directory, { recursive: true, force: true });
-  }
+test('startup refuses any accidental live-trading mode', async () => {
+  await assert.rejects(
+    startApplication({ env: { LIVE_TRADING: 'true', BOT_STATE_DIR: os.tmpdir() }, listen: false }),
+    /paper-only/,
+  );
 });
 
-test('startup refuses live trading mode before creating a service', async () => {
-  await assert.rejects(
-    startApplication({ env: { LIVE_TRADING: 'true' }, listen: false }),
-    /paper-only; LIVE_TRADING must not be enabled/,
-  );
+test('archivePreviousLedger preserves prior records in a separate archive file', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-limit-archive-'));
+  const sourcePath = path.join(directory, 'old-ledger.json');
+  const previous = JSON.stringify({
+    version: 1,
+    state: {
+      strategyId: 'old-strategy',
+      trades: [{ id: 'old-trade' }],
+      positions: [{ id: 'old-position' }],
+      account: { cash: 1200 },
+    },
+  });
+  try {
+    await fs.writeFile(sourcePath, previous);
+    const result = await archivePreviousLedger(sourcePath, HISTORY_RESET_REQUEST_ID);
+    assert.equal(result.archived, true);
+    assert.equal(result.previousTradeCount, 1);
+    assert.equal(result.previousOpenPositionCount, 1);
+    assert.equal(result.previousCash, 1200);
+    assert.equal(await fs.readFile(sourcePath, 'utf8'), previous);
+    assert.equal(await fs.readFile(path.join(directory, result.archiveName), 'utf8'), previous);
+  } finally {
+    await fs.rm(directory, { recursive: true, force: true });
+  }
 });
