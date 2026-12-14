@@ -267,14 +267,15 @@ test('partial TP uses a stable average cost basis and counts one TP per position
   assert.ok(Math.abs(position.realizedPnl - 3) < 1e-8);
 });
 
-test('two consecutive filled windows without TP triple the multiplier; unfilled windows do not count', async () => {
+test('one filled window without TP triples the multiplier; unfilled windows do not count', async () => {
   const { bot, setNow } = createBot();
   const first = addWindow(bot, 0);
   addOpenPosition(bot, first, { id: 'position-first' });
   setNow(300_000);
   await bot.finishExpiredWindows(300_000);
-  assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
+  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.noTpWindows, 1);
 
   const unfilled = addWindow(bot, 300_000);
   const unfilledOrder = {
@@ -285,15 +286,16 @@ test('two consecutive filled windows without TP triple the multiplier; unfilled 
   unfilled.entryDecisionStatus = 'RESTING_ORDER_PLACED';
   setNow(600_000);
   await bot.finishExpiredWindows(600_000);
-  assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
+  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.noTpWindows, 1);
 
   const second = addWindow(bot, 600_000);
   addOpenPosition(bot, second, { id: 'position-second' });
   setNow(900_000);
   await bot.finishExpiredWindows(900_000);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.sizeMultiplier, 9);
   assert.equal(bot.state.round.noTpWindows, 2);
 });
 

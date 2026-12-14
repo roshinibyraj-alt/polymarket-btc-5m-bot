@@ -3,27 +3,27 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#07111f">
+<meta name="theme-color" content="#091523">
 <title>BTC 5m Limit Bot · Paper</title>
 <style>
-:root{color-scheme:dark;--bg:#07111f;--panel:#101e31;--panel2:#15263c;--line:#263d5a;--text:#f3f8ff;--muted:#a9bad0;--green:#45e0a0;--red:#ff7188;--amber:#ffd166;--blue:#63c9ff;--purple:#bea4ff;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(800px 450px at 95% -10%,#20385d 0%,transparent 65%),var(--bg);color:var(--text);font:650 14px/1.45 Inter,system-ui,-apple-system,Segoe UI,sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(22px,env(safe-area-inset-bottom))}
-main{max-width:920px;margin:0 auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:5px 2px 14px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1{font-size:clamp(22px,6vw,32px);font-weight:950;letter-spacing:-.8px}.sub{color:var(--muted);font-size:12px;font-weight:750;margin-top:4px}
-.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #16865f;background:#103528;color:var(--green);font:900 10px var(--mono);padding:7px 9px;border-radius:999px;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#80631c;background:#34290e}.badge.bad{color:var(--red);border-color:#8a3044;background:#32131e}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
-.status{margin-top:11px;border:1px solid var(--line);border-radius:13px;padding:11px 12px;background:linear-gradient(110deg,#152a44,#111d30);font-size:12px;font-weight:800}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:10px}.card{min-width:0;background:linear-gradient(150deg,#15263c,#101b2d);border:1px solid var(--line);border-radius:14px;padding:12px}.metric-card:nth-child(1){border-top:3px solid var(--blue)}.metric-card:nth-child(2){border-top:3px solid var(--purple)}.metric-card:nth-child(3){border-top:3px solid var(--green)}.metric-card:nth-child(4){border-top:3px solid var(--amber)}
-.label{color:var(--muted);font:900 9px var(--mono);text-transform:uppercase;letter-spacing:.05em}.metric{font:950 clamp(19px,5vw,27px)/1.1 var(--mono);margin-top:7px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.meta{color:var(--muted);font-size:10px;font-weight:750;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
-.section{margin-top:13px}.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 1px 8px}.head h2{font-size:16px;font-weight:950}.small{font-size:10px;color:var(--muted);font-weight:750}
-.window{border:2px solid #304866;background:linear-gradient(145deg,#172c47,#101c30);border-radius:16px;padding:13px}.window-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.window-title{font-size:15px;font-weight:950}.chip{font:900 9px var(--mono);background:#253b59;border-radius:999px;padding:6px 8px;white-space:nowrap}.chip.live{color:var(--green);background:#123c31}.chip.wait{color:var(--amber);background:#41330f}.reason{font-size:11px;color:var(--muted);font-weight:750;margin-top:7px}
-.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:11px}.quote{background:#0b1728;border:1px solid #2a4160;border-radius:11px;padding:10px}.quote-name{font:900 10px var(--mono);color:var(--muted)}.quote-price{font:950 clamp(20px,6vw,28px) var(--mono);margin-top:4px}.quote-meta{font-size:9px;color:var(--muted);margin-top:3px}
-.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.fact{background:#0b1728;border:1px solid #263d59;border-radius:10px;padding:9px;min-width:0}.fact span{display:block;font:850 9px var(--mono);text-transform:uppercase;color:var(--muted)}.fact b{display:block;font:900 12px var(--mono);margin-top:4px;overflow-wrap:anywhere}
-.rows{display:grid;gap:8px}.row{background:#0d1a2d;border:1px solid var(--line);border-radius:12px;padding:11px}.row-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.row-title{font:900 12px var(--mono)}.row-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}.row-grid div{background:#071321;border-radius:8px;padding:7px;min-width:0}.row-grid span{display:block;color:var(--muted);font:850 8px var(--mono);text-transform:uppercase}.row-grid b{display:block;font:850 11px var(--mono);margin-top:3px;overflow-wrap:anywhere}
-.chart{height:170px;margin-top:8px;position:relative}.chart svg{width:100%;height:100%;overflow:visible}.gridline{stroke:#263d59;stroke-width:1}.line{fill:none;stroke:var(--blue);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.axis{fill:var(--muted);font:9px var(--mono)}.empty{padding:15px;text-align:center;border:1px dashed var(--line);border-radius:11px;color:var(--muted);font-size:11px;font-weight:750}
-.rules{display:grid;gap:7px}.rule{background:#0b1728;border:1px solid var(--line);padding:10px;border-radius:10px;color:var(--muted);font-size:10px;font-weight:700}.rule b{display:block;color:var(--text);font:900 10px var(--mono);margin-bottom:4px}
-details{margin-top:10px}summary{color:var(--blue);cursor:pointer;font:900 10px var(--mono);padding:7px 0}.event{border-top:1px solid var(--line);padding:7px 0;font-size:10px;color:var(--muted)}.event b{color:var(--blue);font:850 9px var(--mono)}
-footer{text-align:center;color:var(--muted);font:800 9px var(--mono);padding:16px 0 3px}
-@media(min-width:700px){body{padding-left:22px;padding-right:22px}.cards{grid-template-columns:repeat(4,minmax(0,1fr))}.facts{grid-template-columns:repeat(4,minmax(0,1fr))}.rows.two{grid-template-columns:repeat(2,minmax(0,1fr))}}
-@media(max-width:350px){body{padding-left:8px;padding-right:8px}.card,.window{padding:10px}.metric{font-size:18px}.fact{padding:7px}}
+:root{color-scheme:dark;--bg:#091523;--surface:#101f2e;--surface-raised:#14283a;--surface-deep:#0b1825;--line:#294254;--text:#edf5f3;--muted:#9bb2b9;--green:#8be0b6;--red:#ff8790;--amber:#f2c878;--cyan:#70d8d0;--lilac:#b7b9df;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(820px 420px at 95% -15%,#21404b 0%,transparent 63%),linear-gradient(180deg,#0b1927 0%,var(--bg) 48%);color:var(--text);font:650 14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(24px,env(safe-area-inset-bottom))}
+main{max-width:1020px;margin:0 auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:5px 2px 13px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,6vw,34px);font-weight:900;letter-spacing:-1.2px;line-height:1.05}.sub{color:var(--muted);font-size:11px;font-weight:750;margin-top:6px}
+.badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #347965;background:#17372f;color:var(--green);font:900 9px var(--mono);letter-spacing:.04em;padding:7px 9px;border-radius:999px;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#76633d;background:#342c1b}.badge.bad{color:var(--red);border-color:#804650;background:#351c25}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.status{margin-top:10px;border-left:3px solid var(--cyan);border-radius:0 10px 10px 0;padding:10px 12px;background:#142735;color:#c8d9d9;font-size:11px;font-weight:750}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.card{min-width:0;background:linear-gradient(150deg,#14283a,#101e2c);border:1px solid var(--line);border-radius:13px;padding:11px}.metric-card:nth-child(1){border-top:2px solid var(--cyan)}.metric-card:nth-child(2){border-top:2px solid var(--lilac)}.metric-card:nth-child(3){border-top:2px solid var(--green)}.metric-card:nth-child(4){border-top:2px solid var(--amber)}
+.label{color:var(--muted);font:850 8px var(--mono);text-transform:uppercase;letter-spacing:.08em}.metric{font:900 clamp(18px,5vw,26px)/1.1 var(--mono);margin-top:7px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;letter-spacing:-.7px}.meta{color:var(--muted);font-size:9px;font-weight:700;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:14px}.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 1px 7px}.head h2{font-size:15px;font-weight:900;letter-spacing:-.25px}.small{font:700 9px var(--mono);color:var(--muted);text-align:right}
+.window{border:1px solid #43606d;background:linear-gradient(145deg,#173444,#112332);border-radius:15px;padding:12px;box-shadow:0 10px 30px #04101b55}.window-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.window-title{font-size:14px;font-weight:900;line-height:1.25}.chip{font:900 8px var(--mono);letter-spacing:.04em;background:#2b4050;border-radius:999px;padding:6px 8px;white-space:nowrap}.chip.live{color:var(--green);background:#173d33}.chip.wait{color:var(--amber);background:#41361f}.reason{font-size:10px;color:var(--muted);font-weight:700;margin-top:7px;line-height:1.5}
+.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.quote{background:#0c1b27;border:1px solid #294754;border-radius:10px;padding:9px}.quote-name{font:850 8px var(--mono);letter-spacing:.06em;color:var(--muted)}.quote-price{font:900 clamp(21px,6vw,29px)/1.15 var(--mono);margin-top:5px;letter-spacing:-.8px}.quote-meta{font-size:8px;color:var(--muted);margin-top:4px;line-height:1.4}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.fact{background:#0d1c28;border:1px solid #253e4b;border-radius:9px;padding:8px;min-width:0}.fact span{display:block;font:800 8px var(--mono);text-transform:uppercase;letter-spacing:.025em;color:var(--muted)}.fact b{display:block;font:850 11px var(--mono);margin-top:4px;overflow-wrap:anywhere}
+.rows{display:grid;gap:7px}.row{background:linear-gradient(145deg,#142838,#101e2b);border:1px solid var(--line);border-left:3px solid var(--cyan);border-radius:11px;padding:10px}.row-top{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.row-title{font:850 11px var(--mono)}.row-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.row-grid div{background:#0a1722;border-radius:7px;padding:7px;min-width:0}.row-grid span{display:block;color:var(--muted);font:800 7px var(--mono);text-transform:uppercase;letter-spacing:.03em}.row-grid b{display:block;font:850 10px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.chart{height:170px;margin-top:8px;position:relative}.chart svg{width:100%;height:100%;overflow:visible}.gridline{stroke:#294254;stroke-width:1}.line{fill:none;stroke:var(--cyan);stroke-width:3;stroke-linecap:round;stroke-linejoin:round}.axis{fill:var(--muted);font:9px var(--mono)}.empty{padding:15px;text-align:center;border:1px dashed #395260;border-radius:10px;color:var(--muted);font-size:10px;font-weight:700;background:#0d1b27}
+.rules{display:grid;gap:6px}.rule{background:#0d1c28;border:1px solid var(--line);padding:9px;border-radius:9px;color:var(--muted);font-size:9px;font-weight:700;line-height:1.5}.rule b{display:block;color:var(--text);font:850 9px var(--mono);margin-bottom:3px}
+details{margin-top:8px}summary{color:var(--cyan);cursor:pointer;font:850 9px var(--mono);padding:7px 0}.event{border-top:1px solid var(--line);padding:7px 0;font-size:9px;color:var(--muted)}.event b{color:var(--cyan);font:800 8px var(--mono)}
+footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15px 0 3px}
+@media(min-width:700px){body{padding-left:22px;padding-right:22px}.cards{grid-template-columns:repeat(4,minmax(0,1fr));gap:9px}.facts{grid-template-columns:repeat(4,minmax(0,1fr))}.rows.two{grid-template-columns:repeat(2,minmax(0,1fr))}.window{padding:16px}.section{margin-top:17px}}
+@media(max-width:350px){body{padding-left:8px;padding-right:8px}.card,.window{padding:9px}.metric{font-size:17px}.fact{padding:7px}.badge{padding:6px 7px}}
 </style>
 </head>
 <body>
@@ -34,15 +34,8 @@ footer{text-align:center;color:var(--muted);font:800 9px var(--mono);padding:16p
   </header>
   <div id="status" class="status">Loading paper account…</div>
 
-  <section class="cards" aria-label="Paper account">
-    <article class="card metric-card"><div class="label">Closed capital</div><div id="closedCapital" class="metric">—</div><div id="closedMeta" class="meta">Starting capital $1,000.00</div></article>
-    <article class="card metric-card"><div class="label">Available cash</div><div id="cash" class="metric">—</div><div id="cashMeta" class="meta">After filled entry costs</div></article>
-    <article class="card metric-card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="record" class="meta">0 closed trades</div></article>
-    <article class="card metric-card"><div class="label">Round net P&amp;L</div><div id="roundPnl" class="metric">—</div><div id="roundMeta" class="meta">—</div></article>
-  </section>
-
   <section class="section" aria-label="Current BTC window">
-    <div class="head"><h2>Current 5-minute window</h2><span id="timeLeft" class="small">—</span></div>
+    <div class="head"><h2>Live window</h2><span id="timeLeft" class="small">—</span></div>
     <article class="window">
       <div class="window-top"><div class="window-title" id="windowTitle">Waiting for market</div><span id="entryStatus" class="chip wait">WAITING</span></div>
       <div id="entryReason" class="reason">The bot checks best asks after the first minute.</div>
@@ -59,6 +52,18 @@ footer{text-align:center;color:var(--muted);font:800 9px var(--mono);padding:16p
     </article>
   </section>
 
+  <section class="cards" aria-label="Paper account">
+    <article class="card metric-card"><div class="label">Closed capital</div><div id="closedCapital" class="metric">—</div><div id="closedMeta" class="meta">Starting capital $1,000.00</div></article>
+    <article class="card metric-card"><div class="label">Available cash</div><div id="cash" class="metric">—</div><div id="cashMeta" class="meta">After filled entry costs</div></article>
+    <article class="card metric-card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="record" class="meta">0 closed trades</div></article>
+    <article class="card metric-card"><div class="label">Round net P&amp;L</div><div id="roundPnl" class="metric">—</div><div id="roundMeta" class="meta">—</div></article>
+  </section>
+
+  <section class="section">
+    <div class="head"><h2>Open position</h2><span id="positionCount" class="small">0</span></div>
+    <div id="positions" class="rows"><div class="empty">No open positions</div></div>
+  </section>
+
   <section class="section">
     <div class="head"><h2>Current sizing round</h2><span id="roundLabel" class="small">—</span></div>
     <article class="card">
@@ -66,15 +71,10 @@ footer{text-align:center;color:var(--muted);font:800 9px var(--mono);padding:16p
         <div class="fact"><span>Base stake</span><b id="baseStake">—</b></div>
         <div class="fact"><span>Size multiplier</span><b id="multiplier">—</b></div>
         <div class="fact"><span>Next stake</span><b id="nextStake">—</b></div>
-        <div class="fact"><span>Misses toward triple</span><b id="misses">—</b></div>
+        <div class="fact"><span>No-TP window tracker</span><b id="misses">—</b></div>
       </div>
-      <div id="roundReason" class="reason">One TP clears the consecutive-miss counter, but the round stays at its current size until cumulative round P&amp;L is positive.</div>
+      <div id="roundReason" class="reason">One filled window that closes without TP triggers tripling. The round and size reset only after positive cumulative net P&amp;L.</div>
     </article>
-  </section>
-
-  <section class="section">
-    <div class="head"><h2>Open positions</h2><span id="positionCount" class="small">0</span></div>
-    <div id="positions" class="rows"><div class="empty">No open positions</div></div>
   </section>
 
   <section class="section card">
@@ -90,9 +90,9 @@ footer{text-align:center;color:var(--muted);font:800 9px var(--mono);padding:16p
   <section class="section card">
     <div class="head"><h2>Strategy rules</h2></div>
     <div class="rules">
-      <div class="rule"><b>Entry</b>At 1:00 into each window, check the two best asks once. If exactly one is at or above $0.70, place one resting buy limit at $0.70.</div>
+      <div class="rule"><b>Entry</b>After 1:00, keep monitoring both best asks until one side reaches $0.70 or the window ends. Place one resting buy limit at $0.70 on that side.</div>
       <div class="rule"><b>Fill and take-profit</b>Confirm entry only when visible ask reaches $0.69 or lower. Rest a $0.99 sell; credit $1.00 per share when the visible bid reaches $0.99 with depth.</div>
-      <div class="rule"><b>Compounding and round</b>Base stake is 1% of closed capital, converted to shares. Two consecutive filled windows without TP triple the current multiplier. A TP resets only the miss count; the round and size reset only after positive cumulative net P&amp;L.</div>
+      <div class="rule"><b>Compounding and round</b>Base stake is 1% of closed capital, converted to shares. Each filled window that closes without TP triples the size multiplier. A TP does not reduce sizing; the round resets only after positive cumulative net P&amp;L and closed positions.</div>
       <div class="rule"><b>Window end</b>Cancel unfilled entry orders. Positions without TP wait for official market resolution. Orders are simulated only; no live trading or maker rebates are used.</div>
     </div>
     <details><summary>Ledger reset and recent events</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>

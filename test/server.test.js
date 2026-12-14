@@ -57,7 +57,9 @@ test('dashboard shows the new limit-entry rules, current state, and equity chart
   assert.match(html, /renderCurve/);
   assert.match(html, /Resting \$0\.70 entry/);
   assert.match(html, /visible ask reaches \$0\.69 or lower/i);
+  assert.match(html, /monitoring both best asks until one side reaches \$0\.70 or the window ends/i);
   assert.match(html, /1% of closed capital/);
+  assert.match(html, /Each filled window that closes without TP triples the size multiplier/);
   assert.match(html, /take-profit/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);

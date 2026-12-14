@@ -9,8 +9,8 @@ This service simulates one BTC Up/Down binary position per 5-minute window. It i
 - Confirm a buy only when the visible best ask reaches `$0.69` or lower. A confirmed resting-limit fill is recorded at the `$0.70` order price; visible ask depth determines whether the fill is partial or complete.
 - Place a simulated resting take-profit sell at `$0.99`. Confirm it only when visible bid depth is available at `$0.99` or higher, and credit `$1.00` per filled share. No taker fees or maker rebates are applied to these modeled resting orders.
 - Start with `$1,000`. The base stake is 1% of closed capital as a dollar amount, converted to shares at the `$0.70` entry limit. Reduce it to available cash if needed.
-- Count filled windows that end without a take-profit. Two consecutive misses triple the current size multiplier; each later pair of misses triples it again. Unfilled windows do not count.
-- A take-profit resets the consecutive-miss counter, but it does not reset the multiplier or round. Keep the round open until cumulative realized round P&L is positive and every position in that round has closed. Then reset the multiplier and calculate the next base stake from updated closed capital.
+- Count filled windows that end without a take-profit. Each such window triples the current size multiplier. Unfilled windows do not count.
+- A take-profit does not reduce the multiplier or reset the round. Keep the round open until cumulative realized round P&L is positive and every position in that round has closed. Then reset the multiplier and calculate the next base stake from updated closed capital.
 - Cancel unfilled entry orders at window end. Positions without a take-profit remain open until the market’s official resolution is available.
 
 ## Dashboard and history

@@ -15,7 +15,7 @@ const STRATEGY = Object.freeze({
   takeProfitLimit: 0.99,
   takeProfitPayout: 1,
   baseStakeFraction: 0.01,
-  missesBeforeTriple: 2,
+  missesBeforeTriple: 1,
   sizeMultiplier: 3,
   cashCap: true,
   pollingMs: 1000,
@@ -1033,8 +1033,8 @@ class BtcLimitMartingaleBot {
       strategy: {
         ...STRATEGY,
         execution: 'PAPER ONLY; no wallet signing or live order placement.',
-        sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. After two consecutive filled windows without TP, triple the current multiplier.',
-        progression: 'A TP resets only the consecutive-miss counter. Size and round remain unchanged until cumulative realized round P&L is positive and all round positions have closed.',
+        sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. Each filled window that closes without TP triples the current multiplier.',
+        progression: 'A TP does not reduce the current multiplier. Size and round remain unchanged until cumulative realized round P&L is positive and all round positions have closed.',
         settlement: 'Unfilled entry orders cancel at window end; open positions without TP wait for official market resolution.',
       },
       account: {
