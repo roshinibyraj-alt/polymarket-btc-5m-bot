@@ -11,7 +11,7 @@
 main{max-width:1020px;margin:0 auto}header{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:5px 2px 13px;border-bottom:1px solid var(--line)}h1,h2,h3,p{margin:0}h1{font-size:clamp(23px,6vw,34px);font-weight:900;letter-spacing:-1.2px;line-height:1.05}.sub{color:var(--muted);font-size:11px;font-weight:750;margin-top:6px}
 .badge{display:inline-flex;align-items:center;gap:7px;border:1px solid #347965;background:#17372f;color:var(--green);font:900 9px var(--mono);letter-spacing:.04em;padding:7px 9px;border-radius:999px;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#76633d;background:#342c1b}.badge.bad{color:var(--red);border-color:#804650;background:#351c25}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
 .status{margin-top:10px;border-left:3px solid var(--cyan);border-radius:0 10px 10px 0;padding:10px 12px;background:#142735;color:#c8d9d9;font-size:11px;font-weight:750}
-.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.card{min-width:0;background:linear-gradient(150deg,#14283a,#101e2c);border:1px solid var(--line);border-radius:13px;padding:11px}.metric-card:nth-child(1){border-top:2px solid var(--cyan)}.metric-card:nth-child(2){border-top:2px solid var(--lilac)}.metric-card:nth-child(3){border-top:2px solid var(--green)}.metric-card:nth-child(4){border-top:2px solid var(--amber)}
+.cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.card{min-width:0;background:linear-gradient(150deg,#14283a,#101e2c);border:1px solid var(--line);border-radius:13px;padding:11px}.metric-card:nth-child(1){border-top:2px solid var(--cyan)}.metric-card:nth-child(2){border-top:2px solid var(--lilac)}.metric-card:nth-child(3){border-top:2px solid var(--green)}.metric-card:nth-child(4){border-top:2px solid var(--amber)}.metric-card:nth-child(5){border-top:2px solid var(--red)}
 .label{color:var(--muted);font:850 8px var(--mono);text-transform:uppercase;letter-spacing:.08em}.metric{font:900 clamp(18px,5vw,26px)/1.1 var(--mono);margin-top:7px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums;letter-spacing:-.7px}.meta{color:var(--muted);font-size:9px;font-weight:700;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
 .section{margin-top:14px}.head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 1px 7px}.head h2{font-size:15px;font-weight:900;letter-spacing:-.25px}.small{font:700 9px var(--mono);color:var(--muted);text-align:right}
 .window{border:1px solid #43606d;background:linear-gradient(145deg,#173444,#112332);border-radius:15px;padding:12px;box-shadow:0 10px 30px #04101b55}.window-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.window-title{font-size:14px;font-weight:900;line-height:1.25}.chip{font:900 8px var(--mono);letter-spacing:.04em;background:#2b4050;border-radius:999px;padding:6px 8px;white-space:nowrap}.chip.live{color:var(--green);background:#173d33}.chip.wait{color:var(--amber);background:#41361f}.reason{font-size:10px;color:var(--muted);font-weight:700;margin-top:7px;line-height:1.5}
@@ -57,6 +57,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     <article class="card metric-card"><div class="label">Available cash</div><div id="cash" class="metric">—</div><div id="cashMeta" class="meta">After filled entry costs</div></article>
     <article class="card metric-card"><div class="label">Realized P&amp;L</div><div id="realized" class="metric">—</div><div id="record" class="meta">0 closed trades</div></article>
     <article class="card metric-card"><div class="label">Round net P&amp;L</div><div id="roundPnl" class="metric">—</div><div id="roundMeta" class="meta">—</div></article>
+    <article class="card metric-card"><div class="label">Longest loss streak</div><div id="lossStreak" class="metric">—</div><div id="lossStreakMeta" class="meta">Current: — completed losses</div></article>
   </section>
 
   <section class="section">
@@ -144,6 +145,9 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     set('cash',money(a.cash));set('cashMeta',(a.openPositions||0)+' open positions · '+(a.unmarkedPositions||0)+' unmarked');
     set('realized',signed(a.realizedPnl));$('realized').className='metric '+cls(a.realizedPnl);
     set('record',(a.totalTrades||0)+' closed trades · '+(a.wins||0)+' wins / '+(a.losses||0)+' losses');
+    var streak=s.lossStreak||{};
+    set('lossStreak',Number(streak.highest)||0);
+    set('lossStreakMeta','Current: '+(Number(streak.current)||0)+' completed losses');
     set('roundPnl',signed(r.netPnl));$('roundPnl').className='metric '+cls(r.netPnl);
     set('roundMeta','Round '+(r.id||'—')+' · '+(r.status||'—'));
     set('windowTitle',w.marketTitle||'Waiting for market');

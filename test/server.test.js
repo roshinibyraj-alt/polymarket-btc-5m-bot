@@ -60,6 +60,8 @@ test('dashboard shows the new limit-entry rules, current state, and equity chart
   assert.match(html, /monitoring both best asks until one side reaches \$0\.70 or the window ends/i);
   assert.match(html, /1% of closed capital/);
   assert.match(html, /Any profitable TP fill or official resolution resets sizing to 1× base/);
+  assert.match(html, /Longest loss streak/);
+  assert.match(html, /lossStreakMeta/);
   assert.match(html, /take-profit/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);

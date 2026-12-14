@@ -122,6 +122,19 @@ test('fresh strategy starts paper-only at $1,000 with a 1% stake', () => {
   assert.equal(state.round.nextStake, 10);
 });
 
+test('loss-streak dashboard record tracks completed trade outcomes', () => {
+  const { bot } = createBot();
+  const outcomes = [-1, -2, 4, -1, 0, -5, -6, -7];
+  outcomes.forEach((realizedPnl, index) => {
+    const start = index * STRATEGY.windowMs;
+    const window = addWindow(bot, start);
+    const position = addOpenPosition(bot, window, { id: `streak-${index}` });
+    position.realizedPnl = realizedPnl;
+    bot.finishPosition(position, realizedPnl < 0 ? 'RESOLVED_LOSS' : 'CLOSED', start + STRATEGY.windowMs);
+  });
+  assert.deepEqual(bot.snapshot().lossStreak, { current: 3, highest: 3 });
+});
+
 test('entry check waits until one minute and places one $0.70 limit on the only qualifying side', () => {
   const { bot, setNow } = createBot(59_999);
   const window = addWindow(bot);
@@ -187,6 +200,21 @@ test('migrating the old one-check ledger resumes monitoring without resetting hi
   assert.equal(bot.currentWindow.entryDecisionStatus, 'MONITORING_FOR_QUALIFYING_SIDE');
   assert.equal(bot.state.trades.length, 1);
   assert.equal(savedAgain.trades[0].id, 'preserved-history');
+});
+
+test('loading a ledger without loss-streak fields derives the record from completed trades', async () => {
+  const saved = initialState(60_000);
+  saved.trades = [
+    { id: 'newest-loss', closedAt: 300, realizedPnl: -2 },
+    { id: 'win', closedAt: 200, realizedPnl: 1 },
+    { id: 'older-loss-2', closedAt: 100, realizedPnl: -3 },
+    { id: 'older-loss-1', closedAt: 50, realizedPnl: -1 },
+  ];
+  delete saved.lossStreak;
+  const { bot } = createBot(70_000);
+  bot.store = { load: () => saved, save: async () => {} };
+  await bot.initialize();
+  assert.deepEqual(bot.snapshot().lossStreak, { current: 1, highest: 2 });
 });
 
 test('entry monitors when neither side qualifies and skips if both unexpectedly qualify', async () => {

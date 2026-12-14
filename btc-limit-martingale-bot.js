@@ -43,6 +43,24 @@ function roundShares(value) {
   return Math.floor((Number(value) + Number.EPSILON) * 100) / 100;
 }
 
+function calculateLossStreak(trades) {
+  const completedTrades = (Array.isArray(trades) ? trades : [])
+    .filter((trade) => trade?.closedAt != null && Number.isFinite(Number(trade.closedAt)))
+    .slice()
+    .sort((a, b) => Number(a.closedAt) - Number(b.closedAt));
+  let current = 0;
+  let highest = 0;
+  for (const trade of completedTrades) {
+    if (Number(trade.realizedPnl) < -EPSILON) {
+      current += 1;
+      highest = Math.max(highest, current);
+    } else {
+      current = 0;
+    }
+  }
+  return { current, highest };
+}
+
 function normalizeLevels(levels, side) {
   return (Array.isArray(levels) ? levels : [])
     .map((level) => ({
@@ -110,6 +128,7 @@ function initialState(now = Date.now(), historyReset = null) {
     positions: [],
     orders: [],
     trades: [],
+    lossStreak: { current: 0, highest: 0 },
     completedRounds: [],
     events: [],
     equityCurve: [{ at: now, equity: STRATEGY.startingCapital }],
@@ -177,6 +196,14 @@ class BtcLimitMartingaleBot {
         throw new Error('The active BTC binary paper ledger does not match the new strategy reset.');
       }
       this.state = saved;
+      const derivedLossStreak = calculateLossStreak(this.state.trades);
+      this.state.lossStreak = {
+        current: derivedLossStreak.current,
+        highest: Math.max(
+          derivedLossStreak.highest,
+          Number(this.state.lossStreak?.highest) || 0,
+        ),
+      };
       if (PREVIOUS_STRATEGY_IDS.includes(this.state.strategyId)) {
         const priorStrategyId = this.state.strategyId;
         this.state.strategyId = STRATEGY.id;
@@ -900,6 +927,15 @@ class BtcLimitMartingaleBot {
     if (existing >= 0) this.state.trades[existing] = trade;
     else this.state.trades.unshift(trade);
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
+    if (Number(trade.realizedPnl) < -EPSILON) {
+      this.state.lossStreak.current += 1;
+      this.state.lossStreak.highest = Math.max(
+        this.state.lossStreak.highest,
+        this.state.lossStreak.current,
+      );
+    } else {
+      this.state.lossStreak.current = 0;
+    }
     this.state.account.totalFees = 0;
   }
 
@@ -1085,6 +1121,7 @@ class BtcLimitMartingaleBot {
         losses: this.state.trades.filter((trade) => Number(trade.realizedPnl) < 0).length,
         fees: this.state.account.totalFees,
       },
+      lossStreak: { ...this.state.lossStreak },
       round: { ...this.state.round, nextStake: this.state.round.baseStake * this.state.round.sizeMultiplier },
       currentWindow: currentWindow ? {
         ...currentWindow,
@@ -1119,4 +1156,5 @@ module.exports = {
   initialState,
   quoteFromBook,
   normalizeLevels,
+  calculateLossStreak,
 };

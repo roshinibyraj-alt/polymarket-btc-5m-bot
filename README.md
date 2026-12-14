@@ -15,7 +15,7 @@ This service simulates one BTC Up/Down binary position per 5-minute window. It i
 
 ## Dashboard and history
 
-The mobile-first dashboard shows cash, closed capital, realized P&L, the active round and sizing, current UP/DOWN asks, open positions, recent trades, and the closed-equity curve. It identifies the execution mode as paper-only.
+The mobile-first dashboard shows cash, closed capital, realized P&L, the longest and current consecutive losing-trade streaks, the active round and sizing, current UP/DOWN asks, open positions, recent trades, and the closed-equity curve. A losing streak counts consecutive completed positions with negative realized P&L; a win or break-even position ends the current streak. The all-time high is retained in the active paper ledger. It identifies the execution mode as paper-only.
 
 The current strategy uses a separate ledger at `/data/btc-5m-limit-martingale-paper-v2.json`. At the requested history reset, the prior active v1 ledger is archived before the new `$1,000` paper ledger is initialized. The dashboard displays archive counts when available.
 
