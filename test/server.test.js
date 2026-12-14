@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v1' },
+    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v2' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);

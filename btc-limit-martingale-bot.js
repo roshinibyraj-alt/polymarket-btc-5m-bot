@@ -3,7 +3,7 @@
 const defaultMarketData = require('./wick-market-data');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v1',
+  id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v2',
   name: 'BTC 5-minute $0.70 limit / $0.99 take-profit',
   mode: 'PAPER ONLY',
   startingCapital: 1000,
@@ -32,6 +32,7 @@ const MAX_ORDERS = 5000;
 const MAX_WINDOWS = 1500;
 const MAX_EQUITY_POINTS = 5000;
 const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-5m-limit-70-martingale-reset-20261214-v1';
+const PREVIOUS_STRATEGY_ID = 'polymarket-btc-5m-limit-70-tp-99-martingale-v1';
 
 function roundShares(value) {
   return Math.floor((Number(value) + Number.EPSILON) * 100) / 100;
@@ -166,10 +167,28 @@ class BtcLimitMartingaleBot {
   async initialize() {
     const saved = this.store?.load?.();
     if (saved) {
-      if (saved.schemaVersion !== 1 || saved.strategyId !== STRATEGY.id) {
+      if (saved.schemaVersion !== 1
+        || ![STRATEGY.id, PREVIOUS_STRATEGY_ID].includes(saved.strategyId)) {
         throw new Error('The active BTC binary paper ledger does not match the new strategy reset.');
       }
       this.state = saved;
+      if (this.state.strategyId === PREVIOUS_STRATEGY_ID) {
+        this.state.strategyId = STRATEGY.id;
+        const activeWindow = this.currentWindow;
+        if (activeWindow
+          && this.now() < activeWindow.end
+          && activeWindow.entryDecisionStatus === 'NO_QUALIFYING_SIDE') {
+          const priorDecisionAt = activeWindow.entryDecisionAt;
+          activeWindow.entryDecisionAt = null;
+          activeWindow.entryDecisionStatus = 'MONITORING_FOR_QUALIFYING_SIDE';
+          activeWindow.status = 'WAITING_FOR_PRICE_GATE';
+          activeWindow.reason = 'No side qualified at the 1-minute check; monitoring continues until a side qualifies or the window ends.';
+          this.log('ENTRY_MONITORING_RESUMED_AFTER_UPDATE', {
+            windowStart: activeWindow.start,
+            priorDecisionAt,
+          });
+        }
+      }
     }
     this.state.status = 'running';
     this.state.persistence.enabled = Boolean(this.store);
@@ -425,13 +444,20 @@ class BtcLimitMartingaleBot {
     if (!window || window.entryDecisionAt || now < window.entryCheckAt || now >= window.end) return;
     const up = this.freshQuote('UP', now);
     const down = this.freshQuote('DOWN', now);
-    if (!up || !down || !Number.isFinite(Number(up.bestAsk)) || !Number.isFinite(Number(down.bestAsk))) {
+    const quotes = { UP: up, DOWN: down };
+    const validAskSides = ['UP', 'DOWN'].filter((side) =>
+      quotes[side]
+      && Number.isFinite(quotes[side].bestAsk)
+      && Number(quotes[side].bestAsk) > 0
+      && Number(quotes[side].bestAsk) < 1);
+    if (!validAskSides.length) {
       window.entryDecisionStatus = 'WAITING_FOR_FRESH_QUOTES';
       window.status = 'WAITING_FOR_FRESH_QUOTES';
       return;
     }
     const qualifies = ['UP', 'DOWN'].filter((side) =>
-      Number(this.quotes[side]?.bestAsk) + EPSILON >= STRATEGY.eligibleBestAsk);
+      validAskSides.includes(side)
+      && Number(quotes[side].bestAsk) + EPSILON >= STRATEGY.eligibleBestAsk);
     if (qualifies.length > 1) {
       window.entryDecisionAt = now;
       window.entryDecisionStatus = 'AMBIGUOUS_BOTH_SIDES';
@@ -440,18 +466,27 @@ class BtcLimitMartingaleBot {
       this.log('ENTRY_SKIPPED_AMBIGUOUS_QUOTES', { windowStart: window.start });
       return;
     }
-    window.entryDecisionAt = now;
     if (!qualifies.length) {
-      window.entryDecisionStatus = 'NO_QUALIFYING_SIDE';
-      window.status = 'NO_QUALIFYING_SIDE';
-      window.reason = 'Neither best ask was at or above $0.70 at the 1-minute check.';
-      this.log('ENTRY_SKIPPED_PRICE_GATE', {
-        windowStart: window.start,
-        upBestAsk: up.bestAsk,
-        downBestAsk: down.bestAsk,
-      });
+      if (validAskSides.length < 2) {
+        window.entryDecisionStatus = 'WAITING_FOR_FRESH_QUOTES';
+        window.status = 'WAITING_FOR_FRESH_QUOTES';
+        window.reason = 'Waiting for both best asks before deciding that no side qualifies.';
+        return;
+      }
+      window.entryDecisionStatus = 'MONITORING_FOR_QUALIFYING_SIDE';
+      window.status = 'WAITING_FOR_PRICE_GATE';
+      window.reason = 'Neither side has reached a $0.70 best ask yet; monitoring continues until a side qualifies or the window ends.';
+      if (!window.priceGateMonitoringLoggedAt) {
+        window.priceGateMonitoringLoggedAt = now;
+        this.log('ENTRY_MONITORING_PRICE_GATE', {
+          windowStart: window.start,
+          upBestAsk: up.bestAsk,
+          downBestAsk: down.bestAsk,
+        });
+      }
       return;
     }
+    window.entryDecisionAt = now;
     const side = qualifies[0];
     const round = this.state.round;
     const targetStake = Math.max(0, Number(round.baseStake) * Number(round.sizeMultiplier));
@@ -734,6 +769,11 @@ class BtcLimitMartingaleBot {
       if (!window.positionId && window.entryDecisionStatus === 'WAITING') {
         window.entryDecisionStatus = 'WINDOW_ENDED_BEFORE_CHECK';
       }
+      if (!window.positionId && window.entryDecisionStatus === 'MONITORING_FOR_QUALIFYING_SIDE') {
+        window.entryDecisionStatus = 'WINDOW_ENDED_NO_QUALIFYING_SIDE';
+        window.reason = 'No side reached the $0.70 best-ask gate before the window ended.';
+        this.log('WINDOW_ENDED_NO_QUALIFYING_SIDE', { windowStart: window.start });
+      }
       if (window.status !== 'SKIPPED_AMBIGUOUS_QUOTES') window.status = 'WINDOW_ENDED';
       this.maybeCompleteRound(now);
     }
@@ -897,7 +937,15 @@ class BtcLimitMartingaleBot {
         ? `${window.selectedSide} limit order ${order.status.toLowerCase()} at the $0.70 entry limit.`
         : `Resting ${window.selectedSide} buy at $0.70; waiting for a visible ask at or below $0.69.`;
     }
-    if (window.entryDecisionStatus === 'NO_QUALIFYING_SIDE') return 'No side met the $0.70 ask gate at the 1-minute check.';
+    if (window.entryDecisionStatus === 'MONITORING_FOR_QUALIFYING_SIDE') {
+      return 'Monitoring best asks until a side reaches $0.70 or the window ends.';
+    }
+    if (window.entryDecisionStatus === 'WINDOW_ENDED_NO_QUALIFYING_SIDE') {
+      return 'The window ended before either side reached the $0.70 ask gate.';
+    }
+    if (window.entryDecisionStatus === 'NO_QUALIFYING_SIDE') {
+      return 'No side qualified at the previous check; waiting for a $0.70 best ask.';
+    }
     if (window.entryDecisionStatus === 'AMBIGUOUS_BOTH_SIDES') return 'Both asks qualified unexpectedly; this window was skipped.';
     return 'Waiting for fresh UP/DOWN order books for the 1-minute check.';
   }

@@ -6,7 +6,12 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { archivePreviousLedger, startApplication } = require('../index');
-const { BtcLimitMartingaleBot, HISTORY_RESET_REQUEST_ID, STRATEGY } = require('../btc-limit-martingale-bot');
+const {
+  BtcLimitMartingaleBot,
+  HISTORY_RESET_REQUEST_ID,
+  STRATEGY,
+  initialState,
+} = require('../btc-limit-martingale-bot');
 
 const quietMarketData = {
   getBtcMarket: async () => null,
@@ -132,13 +137,66 @@ test('entry check waits until one minute and places one $0.70 limit on the only 
   assert.equal(order.targetStake, 10);
 });
 
-test('entry skips when neither side qualifies or both sides unexpectedly qualify', () => {
-  const { bot } = createBot();
+test('price gate keeps monitoring after 60 seconds and enters when a side qualifies later', () => {
+  const { bot, setNow } = createBot(60_000);
+  const window = addWindow(bot);
+  setQuote(bot, 'UP', { ask: 0.34 });
+  setQuote(bot, 'DOWN', { ask: 0.67 });
+  bot.checkEntry(window, 60_000);
+  assert.equal(window.entryDecisionAt, null);
+  assert.equal(window.entryDecisionStatus, 'MONITORING_FOR_QUALIFYING_SIDE');
+  assert.equal(bot.state.orders.length, 0);
+
+  setNow(70_000);
+  setQuote(bot, 'DOWN', { ask: 0.71 }, 70_000);
+  bot.checkEntry(window, 70_000);
+  assert.equal(window.selectedSide, 'DOWN');
+  assert.equal(window.entryDecisionStatus, 'RESTING_ORDER_PLACED');
+  assert.equal(bot.getOrder(window.orderId).triggerBestAsk, 0.71);
+  assert.equal(bot.getOrder(window.orderId).limitPrice, 0.70);
+
+  setNow(71_000);
+  bot.checkEntry(window, 71_000);
+  assert.equal(bot.state.orders.length, 1);
+});
+
+test('migrating the old one-check ledger resumes monitoring without resetting history', async () => {
+  let savedAgain = null;
+  const saved = initialState(60_000);
+  saved.strategyId = 'polymarket-btc-5m-limit-70-tp-99-martingale-v1';
+  saved.currentWindowStart = 0;
+  saved.windows.push({
+    start: 0,
+    end: 300_000,
+    entryCheckAt: 60_000,
+    entryDecisionAt: 60_000,
+    entryDecisionStatus: 'NO_QUALIFYING_SIDE',
+    status: 'NO_QUALIFYING_SIDE',
+  });
+  saved.trades.push({ id: 'preserved-history' });
+  const { bot } = createBot(70_000);
+  bot.store = {
+    load: () => saved,
+    save: async (value) => { savedAgain = value; },
+  };
+  await bot.initialize();
+  assert.equal(bot.state.strategyId, STRATEGY.id);
+  assert.equal(bot.currentWindow.entryDecisionAt, null);
+  assert.equal(bot.currentWindow.entryDecisionStatus, 'MONITORING_FOR_QUALIFYING_SIDE');
+  assert.equal(bot.state.trades.length, 1);
+  assert.equal(savedAgain.trades[0].id, 'preserved-history');
+});
+
+test('entry monitors when neither side qualifies and skips if both unexpectedly qualify', async () => {
+  const { bot, setNow } = createBot();
   const neither = addWindow(bot, 0);
   setQuote(bot, 'UP', { ask: 0.69 });
   setQuote(bot, 'DOWN', { ask: 0.68 });
   bot.checkEntry(neither, 60_000);
-  assert.equal(neither.entryDecisionStatus, 'NO_QUALIFYING_SIDE');
+  assert.equal(neither.entryDecisionStatus, 'MONITORING_FOR_QUALIFYING_SIDE');
+  setNow(300_000);
+  await bot.finishExpiredWindows(300_000);
+  assert.equal(neither.entryDecisionStatus, 'WINDOW_ENDED_NO_QUALIFYING_SIDE');
 
   const both = addWindow(bot, 300_000);
   setQuote(bot, 'UP', { ask: 0.70 }, 360_000);

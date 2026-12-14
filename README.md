@@ -4,8 +4,8 @@ This service simulates one BTC Up/Down binary position per 5-minute window. It i
 
 ## Strategy
 
-- At one minute after the window opens, inspect fresh best asks for UP and DOWN once.
-- If exactly one side has a best ask of at least `$0.70`, place a simulated resting buy limit at `$0.70` on that side. If neither side qualifies, skip the window. If both unexpectedly qualify, skip to avoid two-sided exposure.
+- After one minute, begin monitoring fresh best asks for UP and DOWN through the rest of the window.
+- When exactly one side reaches a best ask of at least `$0.70`, place a simulated resting buy limit at `$0.70` on that side. If neither side qualifies before the window ends, skip the window. If both unexpectedly qualify, skip to avoid two-sided exposure.
 - Confirm a buy only when the visible best ask reaches `$0.69` or lower. A confirmed resting-limit fill is recorded at the `$0.70` order price; visible ask depth determines whether the fill is partial or complete.
 - Place a simulated resting take-profit sell at `$0.99`. Confirm it only when visible bid depth is available at `$0.99` or higher, and credit `$1.00` per filled share. No taker fees or maker rebates are applied to these modeled resting orders.
 - Start with `$1,000`. The base stake is 1% of closed capital as a dollar amount, converted to shares at the `$0.70` entry limit. Reduce it to available cash if needed.
