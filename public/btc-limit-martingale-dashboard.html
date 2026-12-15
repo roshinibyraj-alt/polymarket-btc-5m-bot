@@ -74,7 +74,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
         <div class="fact"><span>Next stake</span><b id="nextStake">—</b></div>
         <div class="fact"><span>Consecutive wins</span><b id="misses">—</b></div>
       </div>
-      <div id="roundReason" class="reason">Each completed win raises the next stake by 3×, up to three increases (27× base). A loss resets sizing to base; break-even leaves it unchanged.</div>
+      <div id="roundReason" class="reason">Each completed win raises the next stake by 3×, up to two increases (9× base). A win at 9× or any loss resets sizing to base; break-even leaves it unchanged.</div>
     </article>
   </section>
 
@@ -93,7 +93,7 @@ footer{text-align:center;color:var(--muted);font:750 8px var(--mono);padding:15p
     <div class="rules">
       <div class="rule"><b>Entry</b>After 1:00, keep monitoring both best asks until one side reaches $0.70 or the window ends. Place one resting buy limit at $0.70 on that side.</div>
       <div class="rule"><b>Fill and take-profit</b>Confirm entry only when visible ask reaches $0.69 or lower. Rest a $0.99 sell; credit $1.00 per share when the visible bid reaches $0.99 with depth.</div>
-      <div class="rule"><b>Compounding and sizing</b>Base stake is 1% of closed capital, converted to shares. Each completed win raises the next stake by 3×, up to 27× base. A completed loss resets to base; a break-even result leaves sizing unchanged. Profit-round accounting remains separate.</div>
+      <div class="rule"><b>Compounding and sizing</b>Base stake is 1% of closed capital, converted to shares. Each completed win raises the next stake by 3×, up to 9× base. A win at 9× or a completed loss resets to base; a break-even result leaves sizing unchanged. Profit-round accounting remains separate.</div>
       <div class="rule"><b>Window end</b>Cancel unfilled entry orders. Positions without TP wait for official market resolution. Orders are simulated only; no live trading or maker rebates are used.</div>
     </div>
     <details><summary>Ledger reset and recent events</summary><div id="resetInfo" class="rule"></div><div id="events"></div></details>

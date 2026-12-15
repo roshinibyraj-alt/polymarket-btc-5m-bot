@@ -363,21 +363,21 @@ test('a window without TP waits for settlement before changing anti-martingale s
   assert.equal(bot.state.round.consecutiveWins, 0);
 });
 
-test('wins advance sizing through 27x, then a win at 27x resets to base', () => {
+test('wins advance sizing through 9x, then a win at 9x resets to base', () => {
   const { bot } = createBot();
-  for (const [index, expectedMultiplier] of [3, 9, 27, 1].entries()) {
+  for (const [index, expectedMultiplier] of [3, 9, 1].entries()) {
     const window = addWindow(bot, index * STRATEGY.windowMs);
     const position = addOpenPosition(bot, window, { id: `win-${index}`, shares: 10, cost: 7 });
     position.realizedPnl = 3;
     bot.finishPosition(position, 'TAKE_PROFIT', (index + 1) * STRATEGY.windowMs);
-    assert.equal(bot.state.round.consecutiveWins, index < 3 ? index + 1 : 0);
+    assert.equal(bot.state.round.consecutiveWins, index < 2 ? index + 1 : 0);
     assert.equal(bot.state.round.sizeMultiplier, expectedMultiplier);
   }
 
-  const lossWindow = addWindow(bot, 4 * STRATEGY.windowMs);
+  const lossWindow = addWindow(bot, 3 * STRATEGY.windowMs);
   const loss = addOpenPosition(bot, lossWindow, { id: 'reset-after-loss' });
   loss.realizedPnl = -7;
-  bot.finishPosition(loss, 'RESOLVED_LOSS', 5 * STRATEGY.windowMs);
+  bot.finishPosition(loss, 'RESOLVED_LOSS', 4 * STRATEGY.windowMs);
   assert.equal(bot.state.round.sizeMultiplier, 1);
   assert.equal(bot.state.round.consecutiveWins, 0);
 });
@@ -412,16 +412,16 @@ test('profitable round compounds the base stake without resetting anti-martingal
   assert.equal(bot.state.completedRounds[0].netPnl, 25);
 });
 
-test('the final allowed winning step resets only after that position completes', () => {
+test('the final allowed 9x winning step resets only after that position completes', () => {
   const { bot } = createBot();
-  bot.state.round.sizeMultiplier = 27;
-  bot.state.round.consecutiveWins = 3;
+  bot.state.round.sizeMultiplier = 9;
+  bot.state.round.consecutiveWins = 2;
 
   const window = addWindow(bot);
   const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
   position.realizedPnl = 3;
-  assert.equal(bot.state.round.sizeMultiplier, 27);
-  assert.equal(bot.state.round.consecutiveWins, 3);
+  assert.equal(bot.state.round.sizeMultiplier, 9);
+  assert.equal(bot.state.round.consecutiveWins, 2);
 
   bot.finishPosition(position, 'TAKE_PROFIT', 70_000);
 
