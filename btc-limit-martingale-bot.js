@@ -874,6 +874,22 @@ class BtcLimitMartingaleBot {
     const previousWins = Number(this.state.round?.consecutiveWins) || 0;
 
     if (realizedPnl > EPSILON) {
+      if (previousWins >= STRATEGY.maxWinIncreases) {
+        this.state.round.consecutiveWins = 0;
+        this.state.round.sizeMultiplier = 1;
+        this.log('ANTI_MARTINGALE_CYCLE_RESET_AFTER_MAX_WIN', {
+          positionId: position.id,
+          roundId: this.state.round.id,
+          realizedPnl,
+          previousWins,
+          previousMultiplier,
+          maxWinIncreases: STRATEGY.maxWinIncreases,
+          multiplier: 1,
+          nextStake: this.state.round.baseStake,
+        });
+        return;
+      }
+
       const consecutiveWins = Math.min(STRATEGY.maxWinIncreases, previousWins + 1);
       const multiplier = STRATEGY.sizeMultiplier ** consecutiveWins;
       this.state.round.consecutiveWins = consecutiveWins;
@@ -1112,8 +1128,8 @@ class BtcLimitMartingaleBot {
       strategy: {
         ...STRATEGY,
         execution: 'PAPER ONLY; no wallet signing or live order placement.',
-        sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. Each completed winning position raises the next stake multiplier by 3x, up to three increases (27x); a completed loss resets it to 1x.',
-        progression: 'Only completed position outcomes change anti-martingale sizing. Break-even trades leave sizing unchanged. The profit round remains separate and closes after positive cumulative net P&L and all round positions have closed.',
+        sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. Each completed winning position raises the next stake multiplier by 3x, up to three increases (27x); a win at 27x or any completed loss resets it to 1x.',
+        progression: 'Only completed position outcomes change anti-martingale sizing. After the third increase, a completed win at 27x resets the next stake to base. Break-even trades leave sizing unchanged. Profit-round accounting remains separate and closes after positive cumulative net P&L and all round positions have closed.',
         settlement: 'Unfilled entry orders cancel at window end; open positions without TP wait for official market resolution.',
       },
       account: {

@@ -363,14 +363,14 @@ test('a window without TP waits for settlement before changing anti-martingale s
   assert.equal(bot.state.round.consecutiveWins, 0);
 });
 
-test('each completed win advances sizing by 3x up to 27x, then a loss resets it', () => {
+test('wins advance sizing through 27x, then a win at 27x resets to base', () => {
   const { bot } = createBot();
-  for (const [index, expectedMultiplier] of [3, 9, 27, 27].entries()) {
+  for (const [index, expectedMultiplier] of [3, 9, 27, 1].entries()) {
     const window = addWindow(bot, index * STRATEGY.windowMs);
     const position = addOpenPosition(bot, window, { id: `win-${index}`, shares: 10, cost: 7 });
     position.realizedPnl = 3;
     bot.finishPosition(position, 'TAKE_PROFIT', (index + 1) * STRATEGY.windowMs);
-    assert.equal(bot.state.round.consecutiveWins, Math.min(index + 1, 3));
+    assert.equal(bot.state.round.consecutiveWins, index < 3 ? index + 1 : 0);
     assert.equal(bot.state.round.sizeMultiplier, expectedMultiplier);
   }
 
@@ -410,6 +410,23 @@ test('profitable round compounds the base stake without resetting anti-martingal
   assert.equal(bot.state.round.consecutiveWins, 2);
   assert.equal(bot.state.round.baseStake, 10.25);
   assert.equal(bot.state.completedRounds[0].netPnl, 25);
+});
+
+test('the final allowed winning step resets only after that position completes', () => {
+  const { bot } = createBot();
+  bot.state.round.sizeMultiplier = 27;
+  bot.state.round.consecutiveWins = 3;
+
+  const window = addWindow(bot);
+  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
+  position.realizedPnl = 3;
+  assert.equal(bot.state.round.sizeMultiplier, 27);
+  assert.equal(bot.state.round.consecutiveWins, 3);
+
+  bot.finishPosition(position, 'TAKE_PROFIT', 70_000);
+
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveWins, 0);
 });
 
 test('reset archives the old ledger and starts a separate empty $1,000 paper ledger', async () => {
