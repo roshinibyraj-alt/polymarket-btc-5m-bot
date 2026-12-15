@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v3' },
+    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-antimartingale-v1' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -59,7 +59,7 @@ test('dashboard shows the new limit-entry rules, current state, and equity chart
   assert.match(html, /visible ask reaches \$0\.69 or lower/i);
   assert.match(html, /monitoring both best asks until one side reaches \$0\.70 or the window ends/i);
   assert.match(html, /1% of closed capital/);
-  assert.match(html, /Any profitable TP fill or official resolution resets sizing to 1× base/);
+  assert.match(html, /Each completed win raises the next stake by 3×/);
   assert.match(html, /Longest loss streak/);
   assert.match(html, /lossStreakMeta/);
   assert.match(html, /take-profit/);

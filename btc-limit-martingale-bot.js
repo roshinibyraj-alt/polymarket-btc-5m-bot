@@ -3,8 +3,8 @@
 const defaultMarketData = require('./wick-market-data');
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc-5m-limit-70-tp-99-martingale-v3',
-  name: 'BTC 5-minute $0.70 limit / $0.99 take-profit',
+  id: 'polymarket-btc-5m-limit-70-tp-99-antimartingale-v1',
+  name: 'BTC 5-minute anti-martingale $0.70 limit / $0.99 take-profit',
   mode: 'PAPER ONLY',
   startingCapital: 1000,
   windowMs: 5 * 60_000,
@@ -15,8 +15,8 @@ const STRATEGY = Object.freeze({
   takeProfitLimit: 0.99,
   takeProfitPayout: 1,
   baseStakeFraction: 0.01,
-  missesBeforeTriple: 1,
   sizeMultiplier: 3,
+  maxWinIncreases: 3,
   cashCap: true,
   pollingMs: 1000,
   bookRefreshMs: 5000,
@@ -35,6 +35,7 @@ const PAPER_LEDGER_FILENAME = 'btc-5m-limit-martingale-paper-v2.json';
 const PREVIOUS_PAPER_LEDGER_FILENAME = 'btc-5m-limit-martingale-paper-v1.json';
 const HISTORY_RESET_REQUEST_ID = 'polymarket-btc-5m-limit-70-martingale-reset-20261215-v2';
 const PREVIOUS_STRATEGY_IDS = [
+  'polymarket-btc-5m-limit-70-tp-99-martingale-v3',
   'polymarket-btc-5m-limit-70-tp-99-martingale-v2',
   'polymarket-btc-5m-limit-70-tp-99-martingale-v1',
 ];
@@ -99,6 +100,7 @@ function initialRound(id, now, baseStake) {
     completedAt: null,
     baseStake,
     sizeMultiplier: 1,
+    consecutiveWins: 0,
     consecutiveNoTpWindows: 0,
     netPnl: 0,
     takeProfitHits: 0,
@@ -207,6 +209,8 @@ class BtcLimitMartingaleBot {
       if (PREVIOUS_STRATEGY_IDS.includes(this.state.strategyId)) {
         const priorStrategyId = this.state.strategyId;
         this.state.strategyId = STRATEGY.id;
+        this.state.round.sizeMultiplier = 1;
+        this.state.round.consecutiveWins = 0;
         const activeWindow = this.currentWindow;
         if (priorStrategyId === 'polymarket-btc-5m-limit-70-tp-99-martingale-v1'
           && activeWindow
@@ -732,7 +736,6 @@ class BtcLimitMartingaleBot {
     this.state.account.realizedPnl += pnl;
     this.state.round.netPnl += pnl;
     this.state.round.consecutiveNoTpWindows = 0;
-    this.resetSizingAfterWin(position, pnl, 'TAKE_PROFIT', now);
     if (firstTakeProfitFill) this.state.round.takeProfitHits += 1;
     window.takeProfitHit = true;
     window.takeProfitAt = window.takeProfitAt || now;
@@ -774,17 +777,6 @@ class BtcLimitMartingaleBot {
           window.noTpCountedAt = now;
           this.state.round.noTpWindows += 1;
           this.state.round.consecutiveNoTpWindows += 1;
-          if (this.state.round.consecutiveNoTpWindows >= STRATEGY.missesBeforeTriple) {
-            this.state.round.sizeMultiplier *= STRATEGY.sizeMultiplier;
-            this.state.round.consecutiveNoTpWindows = 0;
-            window.multiplierAfterNoTp = this.state.round.sizeMultiplier;
-            this.log('ROUND_SIZE_TRIPLED', {
-              roundId: this.state.round.id,
-              multiplier: this.state.round.sizeMultiplier,
-              baseStake: this.state.round.baseStake,
-              nextStake: this.state.round.baseStake * this.state.round.sizeMultiplier,
-            });
-          }
         }
         position.status = 'PENDING_RESOLUTION';
         position.takeProfitOrderStatus = 'CANCELLED_WINDOW_END';
@@ -853,7 +845,6 @@ class BtcLimitMartingaleBot {
     this.state.account.cash += proceeds;
     this.state.account.realizedPnl += pnl;
     this.state.round.netPnl += pnl;
-    this.resetSizingAfterWin(position, pnl, 'SETTLEMENT', now);
     position.settlementProceeds += proceeds;
     position.realizedPnl += pnl;
     position.remainingShares = 0;
@@ -877,22 +868,43 @@ class BtcLimitMartingaleBot {
     this.maybeCompleteRound(now);
   }
 
-  resetSizingAfterWin(position, realizedPnl, source, now) {
-    if (!(Number(realizedPnl) > EPSILON)) return false;
+  updateAntiMartingaleAfterCompletedTrade(trade, position, now) {
+    const realizedPnl = Number(trade.realizedPnl);
     const previousMultiplier = Number(this.state.round?.sizeMultiplier) || 1;
-    this.state.round.sizeMultiplier = 1;
-    this.state.round.consecutiveNoTpWindows = 0;
-    if (previousMultiplier !== 1) {
-      this.log('SIZE_RESET_AFTER_WIN', {
+    const previousWins = Number(this.state.round?.consecutiveWins) || 0;
+
+    if (realizedPnl > EPSILON) {
+      const consecutiveWins = Math.min(STRATEGY.maxWinIncreases, previousWins + 1);
+      const multiplier = STRATEGY.sizeMultiplier ** consecutiveWins;
+      this.state.round.consecutiveWins = consecutiveWins;
+      this.state.round.sizeMultiplier = multiplier;
+      this.log('ANTI_MARTINGALE_STEP_UP', {
         positionId: position.id,
         roundId: this.state.round.id,
-        source,
         realizedPnl,
+        consecutiveWins,
+        maxWinIncreases: STRATEGY.maxWinIncreases,
+        previousMultiplier,
+        multiplier,
+        baseStake: this.state.round.baseStake,
+        nextStake: this.state.round.baseStake * multiplier,
+      });
+      return;
+    }
+
+    if (realizedPnl < -EPSILON) {
+      this.state.round.consecutiveWins = 0;
+      this.state.round.sizeMultiplier = 1;
+      this.log('ANTI_MARTINGALE_RESET_AFTER_LOSS', {
+        positionId: position.id,
+        roundId: this.state.round.id,
+        realizedPnl,
+        previousWins,
         previousMultiplier,
         multiplier: 1,
+        nextStake: this.state.round.baseStake,
       });
     }
-    return previousMultiplier !== 1;
   }
 
   finishPosition(position, outcome, now) {
@@ -927,6 +939,7 @@ class BtcLimitMartingaleBot {
     if (existing >= 0) this.state.trades[existing] = trade;
     else this.state.trades.unshift(trade);
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
+    this.updateAntiMartingaleAfterCompletedTrade(trade, position, now);
     if (Number(trade.realizedPnl) < -EPSILON) {
       this.state.lossStreak.current += 1;
       this.state.lossStreak.highest = Math.max(
@@ -957,12 +970,15 @@ class BtcLimitMartingaleBot {
       takeProfitHits: round.takeProfitHits,
       noTpWindows: round.noTpWindows,
       endingMultiplier: round.sizeMultiplier,
+      endingConsecutiveWins: round.consecutiveWins,
     });
     this.state.completedRounds.length = Math.min(this.state.completedRounds.length, 1000);
     this.state.roundCounter += 1;
     const closedCapital = STRATEGY.startingCapital + this.state.account.realizedPnl;
     const nextBaseStake = Math.max(0, closedCapital * STRATEGY.baseStakeFraction);
     this.state.round = initialRound(this.state.roundCounter, now, nextBaseStake);
+    this.state.round.sizeMultiplier = round.sizeMultiplier;
+    this.state.round.consecutiveWins = round.consecutiveWins;
     this.log('PROFIT_ROUND_COMPLETED', {
       completedRoundId: round.id,
       netPnl: round.netPnl,
@@ -1096,8 +1112,8 @@ class BtcLimitMartingaleBot {
       strategy: {
         ...STRATEGY,
         execution: 'PAPER ONLY; no wallet signing or live order placement.',
-        sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. Each filled window that closes without TP triples the current multiplier.',
-        progression: 'Any profitable take-profit fill or official settlement resets the multiplier to 1x. The round remains until cumulative realized round P&L is positive and all round positions have closed.',
+        sizing: '1% of closed capital as a USD stake, converted to shares at the $0.70 limit. Each completed winning position raises the next stake multiplier by 3x, up to three increases (27x); a completed loss resets it to 1x.',
+        progression: 'Only completed position outcomes change anti-martingale sizing. Break-even trades leave sizing unchanged. The profit round remains separate and closes after positive cumulative net P&L and all round positions have closed.',
         settlement: 'Unfilled entry orders cancel at window end; open positions without TP wait for official market resolution.',
       },
       account: {
@@ -1122,7 +1138,11 @@ class BtcLimitMartingaleBot {
         fees: this.state.account.totalFees,
       },
       lossStreak: { ...this.state.lossStreak },
-      round: { ...this.state.round, nextStake: this.state.round.baseStake * this.state.round.sizeMultiplier },
+      round: {
+        ...this.state.round,
+        maxWinIncreases: STRATEGY.maxWinIncreases,
+        nextStake: this.state.round.baseStake * this.state.round.sizeMultiplier,
+      },
       currentWindow: currentWindow ? {
         ...currentWindow,
         elapsedMs: Math.max(0, now - currentWindow.start),

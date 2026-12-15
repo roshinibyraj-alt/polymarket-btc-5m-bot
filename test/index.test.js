@@ -119,6 +119,7 @@ test('fresh strategy starts paper-only at $1,000 with a 1% stake', () => {
   assert.equal(state.account.cash, 1000);
   assert.equal(state.round.baseStake, 10);
   assert.equal(state.round.sizeMultiplier, 1);
+  assert.equal(state.round.consecutiveWins, 0);
   assert.equal(state.round.nextStake, 10);
 });
 
@@ -179,6 +180,8 @@ test('migrating the old one-check ledger resumes monitoring without resetting hi
   let savedAgain = null;
   const saved = initialState(60_000);
   saved.strategyId = 'polymarket-btc-5m-limit-70-tp-99-martingale-v1';
+  saved.round.sizeMultiplier = 9;
+  saved.round.consecutiveWins = 2;
   saved.currentWindowStart = 0;
   saved.windows.push({
     start: 0,
@@ -196,10 +199,32 @@ test('migrating the old one-check ledger resumes monitoring without resetting hi
   };
   await bot.initialize();
   assert.equal(bot.state.strategyId, STRATEGY.id);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveWins, 0);
   assert.equal(bot.currentWindow.entryDecisionAt, null);
   assert.equal(bot.currentWindow.entryDecisionStatus, 'MONITORING_FOR_QUALIFYING_SIDE');
   assert.equal(bot.state.trades.length, 1);
   assert.equal(savedAgain.trades[0].id, 'preserved-history');
+});
+
+test('migrating the active martingale ledger preserves history and starts anti-martingale at base', async () => {
+  const saved = initialState(60_000);
+  saved.strategyId = 'polymarket-btc-5m-limit-70-tp-99-martingale-v3';
+  saved.account.cash = 1080;
+  saved.account.realizedPnl = 80;
+  saved.round.sizeMultiplier = 9;
+  saved.trades = [{ id: 'kept-trade', realizedPnl: 4, closedAt: 50_000 }];
+  const { bot } = createBot(70_000);
+  bot.store = { load: () => saved, save: async () => {} };
+
+  await bot.initialize();
+
+  assert.equal(bot.state.strategyId, STRATEGY.id);
+  assert.equal(bot.state.account.cash, 1080);
+  assert.equal(bot.state.account.realizedPnl, 80);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveWins, 0);
+  assert.deepEqual(bot.state.trades.map((trade) => trade.id), ['kept-trade']);
 });
 
 test('loading a ledger without loss-streak fields derives the record from completed trades', async () => {
@@ -277,6 +302,8 @@ test('TP requires visible bid depth at $0.99 and credits $1 per share without fe
   assert.equal(bot.state.account.cash, 1003);
   assert.equal(bot.state.account.totalFees, 0);
   assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
+  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.consecutiveWins, 1);
 });
 
 test('partial TP uses a stable average cost basis and counts one TP per position', () => {
@@ -287,6 +314,7 @@ test('partial TP uses a stable average cost basis and counts one TP per position
   bot.state.round.netPnl = -10;
   setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 3 });
   bot.fillTakeProfits(window, 61_000);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
   assert.equal(position.remainingShares, 7);
   assert.ok(Math.abs(position.remainingCostBasis - 4.9) < 1e-8);
   assert.equal(bot.state.round.takeProfitHits, 1);
@@ -295,16 +323,17 @@ test('partial TP uses a stable average cost basis and counts one TP per position
   assert.equal(position.status, 'TAKE_PROFIT');
   assert.equal(bot.state.round.takeProfitHits, 1);
   assert.ok(Math.abs(position.realizedPnl - 3) < 1e-8);
+  assert.equal(bot.state.round.sizeMultiplier, 3);
 });
 
-test('one filled window without TP triples the multiplier; unfilled windows do not count', async () => {
+test('a window without TP waits for settlement before changing anti-martingale sizing', async () => {
   const { bot, setNow } = createBot();
   const first = addWindow(bot, 0);
-  addOpenPosition(bot, first, { id: 'position-first' });
+  const firstPosition = addOpenPosition(bot, first, { id: 'position-first' });
   setNow(300_000);
   await bot.finishExpiredWindows(300_000);
-  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
   assert.equal(bot.state.round.noTpWindows, 1);
 
   const unfilled = addWindow(bot, 300_000);
@@ -316,58 +345,69 @@ test('one filled window without TP triples the multiplier; unfilled windows do n
   unfilled.entryDecisionStatus = 'RESTING_ORDER_PLACED';
   setNow(600_000);
   await bot.finishExpiredWindows(600_000);
-  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 3);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 1);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
   assert.equal(bot.state.round.noTpWindows, 1);
 
   const second = addWindow(bot, 600_000);
   addOpenPosition(bot, second, { id: 'position-second' });
   setNow(900_000);
   await bot.finishExpiredWindows(900_000);
-  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 9);
+  assert.equal(bot.state.round.consecutiveNoTpWindows, 2);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
   assert.equal(bot.state.round.noTpWindows, 2);
+
+  bot.finalizePositionResolution(firstPosition, 'DOWN', 900_001);
+  assert.equal(firstPosition.status, 'RESOLVED_LOSS');
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveWins, 0);
 });
 
-test('a profitable TP resets sizing to base while a negative round stays open', () => {
+test('each completed win advances sizing by 3x up to 27x, then a loss resets it', () => {
+  const { bot } = createBot();
+  for (const [index, expectedMultiplier] of [3, 9, 27, 27].entries()) {
+    const window = addWindow(bot, index * STRATEGY.windowMs);
+    const position = addOpenPosition(bot, window, { id: `win-${index}`, shares: 10, cost: 7 });
+    position.realizedPnl = 3;
+    bot.finishPosition(position, 'TAKE_PROFIT', (index + 1) * STRATEGY.windowMs);
+    assert.equal(bot.state.round.consecutiveWins, Math.min(index + 1, 3));
+    assert.equal(bot.state.round.sizeMultiplier, expectedMultiplier);
+  }
+
+  const lossWindow = addWindow(bot, 4 * STRATEGY.windowMs);
+  const loss = addOpenPosition(bot, lossWindow, { id: 'reset-after-loss' });
+  loss.realizedPnl = -7;
+  bot.finishPosition(loss, 'RESOLVED_LOSS', 5 * STRATEGY.windowMs);
+  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.consecutiveWins, 0);
+});
+
+test('a profitable final resolution advances the win progression', () => {
   const { bot } = createBot();
   bot.state.round.sizeMultiplier = 3;
-  bot.state.round.consecutiveNoTpWindows = 1;
-  bot.state.round.netPnl = -100;
-  const window = addWindow(bot);
-  const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
-  bot.state.account.cash = 993;
-  setQuote(bot, 'UP', { ask: 0.995, bid: 0.99, bidSize: 10 });
-  bot.fillTakeProfits(window, 61_000);
-  assert.equal(bot.state.round.consecutiveNoTpWindows, 0);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
-  assert.equal(bot.state.round.id, 1);
-  assert.equal(bot.state.round.netPnl, -97);
-  assert.equal(position.status, 'TAKE_PROFIT');
-});
-
-test('a profitable final resolution resets sizing to base before round completion', () => {
-  const { bot } = createBot();
-  bot.state.round.sizeMultiplier = 9;
+  bot.state.round.consecutiveWins = 1;
   bot.state.round.netPnl = -100;
   const window = addWindow(bot);
   const position = addOpenPosition(bot, window, { shares: 10, cost: 7 });
   position.status = 'PENDING_RESOLUTION';
   bot.finalizePositionResolution(position, 'UP', 70_000);
   assert.equal(position.status, 'RESOLVED_WIN');
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.sizeMultiplier, 9);
+  assert.equal(bot.state.round.consecutiveWins, 2);
   assert.equal(bot.state.round.id, 1);
   assert.equal(bot.state.round.netPnl, -97);
 });
 
-test('profitable completed round resets size and compounds base stake from closed capital', () => {
+test('profitable round compounds the base stake without resetting anti-martingale wins', () => {
   const { bot } = createBot();
   bot.state.account.realizedPnl = 25;
   bot.state.round.netPnl = 25;
   bot.state.round.sizeMultiplier = 9;
+  bot.state.round.consecutiveWins = 2;
   assert.equal(bot.maybeCompleteRound(70_000), true);
   assert.equal(bot.state.round.id, 2);
-  assert.equal(bot.state.round.sizeMultiplier, 1);
+  assert.equal(bot.state.round.sizeMultiplier, 9);
+  assert.equal(bot.state.round.consecutiveWins, 2);
   assert.equal(bot.state.round.baseStake, 10.25);
   assert.equal(bot.state.completedRounds[0].netPnl, 25);
 });
