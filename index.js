@@ -4,12 +4,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const {
-  BtcLimitMartingaleBot,
+  TailSweeperBot,
   STRATEGY,
   HISTORY_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
-  PREVIOUS_PAPER_LEDGER_FILENAME,
-} = require('./btc-limit-martingale-bot');
+  PREVIOUS_PAPER_LEDGER_FILENAMES,
+} = require('./tail-sweeper-bot');
 const startServer = require('./server');
 
 async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
@@ -59,10 +59,11 @@ async function startApplication({
   store = null,
   bot = null,
   marketData = null,
+  priceFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC binary strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the Tail Sweeper strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -75,10 +76,8 @@ async function startApplication({
   );
   let resetMetadata = null;
   if (!store && !fs.existsSync(resolvedStore.filePath)) {
-    const previousLedgerPaths = [
-      path.join(stateDir, PREVIOUS_PAPER_LEDGER_FILENAME),
-      path.join(stateDir, 'top-movers-paper-v5.json'),
-    ];
+    const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
+      .map((filename) => path.join(stateDir, filename));
     const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
       || previousLedgerPaths[previousLedgerPaths.length - 1];
     resetMetadata = await archivePreviousLedger(previousLedgerPath, HISTORY_RESET_REQUEST_ID);
@@ -87,8 +86,9 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new BtcLimitMartingaleBot({
+  const resolvedBot = bot || new TailSweeperBot({
     marketData: marketData || undefined,
+    priceFeed: priceFeed || undefined,
     store: resolvedStore,
     historyReset: resetMetadata,
   });
@@ -97,7 +97,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using fresh BTC binary ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using Tail Sweeper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {

@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-limit-martingale-paper",
+  "name": "polymarket-btc-tail-sweeper-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute binary limit-entry and recovery sizing strategy.",
+  "description": "Paper-only BTC 5-minute Tail Sweeper with independent time checkpoints.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

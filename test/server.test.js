@@ -7,7 +7,7 @@ const startServer = require('../server');
 test('state endpoint returns the current paper strategy without caching', async (t) => {
   const expected = {
     mode: 'PAPER ONLY',
-    strategy: { id: 'polymarket-btc-5m-limit-70-tp-99-antimartingale-v1' },
+    strategy: { id: 'polymarket-btc-5m-tail-sweeper-v1' },
     status: 'running',
   };
   const server = startServer({ snapshot: () => expected }, 0);
@@ -45,28 +45,27 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows the new limit-entry rules, current state, and equity chart', async (t) => {
+test('dashboard shows Tail Sweeper rules, paper mode, and mobile-first trading state', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC 5-minute bot/);
-  assert.match(html, /Closed equity/);
+  assert.match(html, /BTC Tail Sweeper/);
+  assert.match(html, /Settled equity/);
   assert.match(html, /renderCurve/);
-  assert.match(html, /Resting \$0\.70 entry/);
-  assert.match(html, /visible ask reaches \$0\.69 or lower/i);
-  assert.match(html, /monitoring both best asks until one side reaches \$0\.70 or the window ends/i);
-  assert.match(html, /1% of closed capital/);
-  assert.match(html, /Each completed win raises the next stake by 3×/);
-  assert.match(html, /Longest loss streak/);
-  assert.match(html, /lossStreakMeta/);
-  assert.match(html, /take-profit/);
+  assert.match(html, /60-second BTC-USD TWAP/i);
+  assert.match(html, /60, 30, and 10 seconds remaining/);
+  assert.match(html, /Coinbase BTC-USD is a public proxy, not Polymarket.s Chainlink settlement feed/i);
+  assert.match(html, /up to \$25 including estimated taker fees/i);
+  assert.match(html, /hold to official market settlement/i);
+  assert.match(html, /Entry checkpoints/);
+  assert.match(html, /Open positions/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/state/);
   assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /fixed \$250|50× cross margin|rolling-range|double reversal/i);
+  assert.doesNotMatch(html, /Resting \$0\.70 entry|anti-martingale|take-profit limit/i);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

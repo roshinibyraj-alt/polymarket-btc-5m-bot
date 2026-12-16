@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a1320">
+<title>BTC Tail Sweeper · Paper</title>
+<style>
+:root{color-scheme:dark;--bg:#09121d;--panel:#111e2c;--raised:#17283a;--line:#2a4051;--text:#f1f6fa;--muted:#9cb0bd;--green:#83e0b5;--red:#ff8a94;--amber:#f2ca7c;--cyan:#73dce0;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(800px 380px at 100% -10%,#1a3c4a 0%,transparent 65%),linear-gradient(180deg,#0c1826,var(--bg) 60%);color:var(--text);font:650 14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;padding:max(12px,env(safe-area-inset-top)) 12px max(25px,env(safe-area-inset-bottom))}
+main{max-width:950px;margin:0 auto}header{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;padding:6px 2px 13px;border-bottom:1px solid var(--line)}h1{font-size:clamp(23px,6vw,33px);line-height:1.05;letter-spacing:-1px;margin:0;font-weight:950}h2{font-size:15px;margin:0;font-weight:900;letter-spacing:-.2px}.sub{font-size:10px;color:var(--muted);font-weight:750;margin-top:6px}
+.badge{display:inline-flex;align-items:center;gap:6px;border:1px solid #347965;background:#17372f;color:var(--green);font:900 9px var(--mono);padding:7px 9px;border-radius:999px;white-space:nowrap}.badge.warn{color:var(--amber);border-color:#78633c;background:#332b1b}.dot{width:7px;height:7px;border-radius:50%;background:currentColor}
+.status{margin-top:10px;border-left:3px solid var(--cyan);border-radius:0 10px 10px 0;padding:10px 12px;background:#142735;color:#cbdadd;font-size:10px;font-weight:750}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:9px}.card{min-width:0;background:linear-gradient(150deg,#142538,#101d2a);border:1px solid var(--line);border-radius:13px;padding:11px}.metric:nth-child(1){border-top:2px solid var(--cyan)}.metric:nth-child(2){border-top:2px solid #b8abe9}.metric:nth-child(3){border-top:2px solid var(--green)}.metric:nth-child(4){border-top:2px solid var(--amber)}.label{color:var(--muted);font:850 8px var(--mono);text-transform:uppercase;letter-spacing:.08em}.value{font:900 clamp(19px,5vw,27px)/1.1 var(--mono);margin-top:7px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}.meta{font-size:9px;color:var(--muted);font-weight:700;margin-top:5px}.positive{color:var(--green)}.negative{color:var(--red)}.neutral{color:var(--amber)}
+.section{margin-top:14px}.section-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin:0 1px 7px}.small{font:700 9px var(--mono);color:var(--muted);text-align:right}.hero{border-color:#3a5c6d;background:linear-gradient(145deg,#173444,#112332);box-shadow:0 10px 30px #04101b55}.hero-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.window-title{font-size:14px;font-weight:900;line-height:1.3}.timer{font:900 18px var(--mono);color:var(--cyan);white-space:nowrap}.quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:10px}.quote{background:#0c1a27;border:1px solid #294653;border-radius:10px;padding:9px}.quote-name{font:850 8px var(--mono);letter-spacing:.06em;color:var(--muted)}.quote-price{font:900 clamp(22px,6vw,29px)/1.15 var(--mono);margin-top:5px}.quote-meta{font:700 8px/1.5 var(--mono);color:var(--muted);margin-top:4px}.twap-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}.twap{background:#0d1b28;border:1px solid #2b4552;border-radius:9px;padding:8px}.twap b{display:block;font:850 9px var(--mono);color:var(--muted);text-transform:uppercase}.twap strong{display:block;font:900 15px var(--mono);margin-top:4px}
+.signal{margin-top:8px;padding:9px;border-radius:9px;background:#0d1b28;border:1px solid #2a4551;font-size:10px;color:#c8d9df;font-weight:750}.signal strong{color:var(--cyan)}
+.rows{display:grid;gap:7px}.row{background:#0e1b28;border:1px solid #263d4b;border-radius:11px;padding:10px}.row-top{display:flex;justify-content:space-between;align-items:center;gap:8px}.row-title{font-size:12px;font-weight:900}.chip{font:900 8px var(--mono);letter-spacing:.04em;background:#2a3d4d;border-radius:999px;padding:5px 7px;color:var(--amber);white-space:nowrap}.chip.ok{background:#173b32;color:var(--green)}.chip.bad{background:#421f28;color:var(--red)}
+.row-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-top:8px}.row-grid span{display:block;font:800 8px var(--mono);text-transform:uppercase;color:var(--muted)}.row-grid b{display:block;font:850 11px var(--mono);margin-top:3px;overflow-wrap:anywhere}
+.checkpoint{display:grid;grid-template-columns:50px minmax(0,1fr) auto;align-items:center;gap:8px}.checkpoint-time{font:900 12px var(--mono);color:var(--cyan)}.checkpoint-copy{min-width:0}.checkpoint-copy b{display:block;font-size:10px}.checkpoint-copy span{display:block;font-size:8px;color:var(--muted);margin-top:2px;overflow-wrap:anywhere}
+.chart{width:100%;height:150px}.chart svg{width:100%;height:100%;display:block}.line{fill:none;stroke:#73dce0;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.gridline{stroke:#304758;stroke-dasharray:3 5}.axis{fill:#9cb0bd;font:9px var(--mono)}
+.note{padding:10px;border-radius:10px;background:#101e2b;border:1px solid #2a4051;color:#b7c8cf;font-size:9px;font-weight:700;line-height:1.6}.note b{color:var(--text)}
+.empty{padding:14px;text-align:center;color:var(--muted);font-size:10px;background:#0e1b28;border:1px dashed #2a4051;border-radius:10px}
+details summary{cursor:pointer;color:var(--muted);font-size:10px;font-weight:800;padding:10px 2px}footer{text-align:center;color:var(--muted);font-size:8px;font-weight:700;margin-top:16px}
+@media(min-width:680px){.grid{grid-template-columns:repeat(4,minmax(0,1fr))}.wide{display:grid;grid-template-columns:1.15fr .85fr;gap:10px;align-items:start}.wide>.section{margin-top:14px}.positions-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.row-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>BTC Tail Sweeper</h1><div class="sub">5-minute windows · independent late-window entries</div></div>
+    <div id="badge" class="badge"><span class="dot"></span><span id="badgeText">CONNECTING</span></div>
+  </header>
+  <div id="status" class="status">Connecting to paper bot…</div>
+  <section class="grid">
+    <article class="card metric"><div class="label">Available cash</div><div id="cash" class="value">—</div><div id="cashMeta" class="meta">—</div></article>
+    <article class="card metric"><div class="label">Realized P&amp;L</div><div id="realized" class="value">—</div><div id="record" class="meta">—</div></article>
+    <article class="card metric"><div class="label">Floating P&amp;L</div><div id="floating" class="value">—</div><div id="floatingMeta" class="meta">—</div></article>
+    <article class="card metric"><div class="label">Entry fees</div><div id="fees" class="value">—</div><div id="feeMeta" class="meta">—</div></article>
+  </section>
+
+  <section class="section card hero">
+    <div class="hero-top"><div><div id="windowTitle" class="window-title">Waiting for BTC market</div><div id="marketMeta" class="meta">—</div></div><div id="timeLeft" class="timer">—</div></div>
+    <div class="quotes">
+      <div class="quote"><div class="quote-name">UP · best ask</div><div id="upAsk" class="quote-price">—</div><div id="upMeta" class="quote-meta">—</div></div>
+      <div class="quote"><div class="quote-name">DOWN · best ask</div><div id="downAsk" class="quote-price">—</div><div id="downMeta" class="quote-meta">—</div></div>
+    </div>
+    <div class="twap-grid">
+      <div class="twap"><b>Opening 60s TWAP</b><strong id="openingTwap">—</strong></div>
+      <div class="twap"><b>Current 60s TWAP</b><strong id="currentTwap">—</strong></div>
+    </div>
+    <div id="signal" class="signal">Signal unavailable until the opening and current TWAPs are ready.</div>
+    <div id="feedNote" class="meta">PAPER ONLY · no live orders</div>
+  </section>
+
+  <div class="wide">
+    <section class="section">
+      <div class="section-head"><h2>Open positions</h2><span id="positionCount" class="small">0</span></div>
+      <div id="positions" class="rows"><div class="empty">No open positions</div></div>
+    </section>
+    <section class="section">
+      <div class="section-head"><h2>Entry checkpoints</h2><span class="small">$25 each · up to $75/window</span></div>
+      <div id="checkpoints" class="rows"><div class="empty">Waiting for the current market</div></div>
+    </section>
+  </div>
+
+  <section class="section card">
+    <div class="section-head"><h2>Settled equity</h2><span id="curveMeta" class="small">Closed results only</span></div>
+    <div id="curve" class="chart"><div class="empty">Collecting results</div></div>
+  </section>
+  <section class="section">
+    <div class="section-head"><h2>Recent trades</h2><span id="tradeCount" class="small">0</span></div>
+    <div id="trades" class="rows"><div class="empty">No settled trades yet</div></div>
+  </section>
+  <section class="section note">
+    <b>Mode:</b> PAPER ONLY · no live orders.
+    <br><b>Strategy:</b> compare the current 60-second BTC-USD TWAP with the TWAP at the start of this 5-minute window. At 60, 30, and 10 seconds remaining, each checkpoint independently buys the signalled side at visible asks with up to $25 including estimated taker fees. Positions hold to official market settlement; there is no TP or SL.
+    <br><b>Data note:</b> Coinbase BTC-USD is a public proxy, not Polymarket’s Chainlink settlement feed. The bot skips a checkpoint when either TWAP or executable ask data is missing or stale.
+    <div id="resetInfo" style="margin-top:7px"></div>
+  </section>
+  <details class="section"><summary>Recent bot events and order details</summary><div id="events" class="rows"></div></details>
+  <footer id="updated">Waiting for server</footer>
+</main>
+<script>
+(function(){
+  var $=function(id){return document.getElementById(id)};
+  var esc=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})};
+  var num=function(v){return v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))};
+  var money=function(v){return num(v)?'$'+Number(v).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}):'—'};
+  var signed=function(v){if(!num(v))return'—';var n=Number(v);return(n>0?'+':n<0?'-':'')+money(Math.abs(n))};
+  var price=function(v){return num(v)?'$'+Number(v).toFixed(2):'—'};
+  var qty=function(v){return num(v)?Number(v).toLocaleString('en-US',{maximumFractionDigits:2}):'—'};
+  var cls=function(v){return!num(v)?'neutral':Number(v)>0?'positive':Number(v)<0?'negative':''};
+  var time=function(v){if(!num(v))return'—';try{return new Date(Number(v)).toLocaleString([], {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit'})}catch(e){return'—'}};
+  function renderCheckpoints(rows){
+    if(!rows.length){$('checkpoints').innerHTML='<div class="empty">Waiting for the current market</div>';return}
+    $('checkpoints').innerHTML=rows.map(function(c){
+      var status=c.status||'WAITING',chip=status==='FILLED'?'ok':status.indexOf('SKIPPED')===0||status.indexOf('MISSED')===0?'bad':'';
+      var detail=c.reason||((c.side?c.side+' signal':'Watching TWAP')+(num(c.signalTwap)?' · '+price(c.signalTwap)+' vs open '+price(c.openingTwap):''));
+      return '<article class="row checkpoint"><div class="checkpoint-time">'+esc(c.secondsLeft)+'s</div><div class="checkpoint-copy"><b>'+esc(c.side||'No side yet')+'</b><span>'+esc(detail)+'</span></div><span class="chip '+chip+'">'+esc(status.replaceAll('_',' '))+'</span></article>';
+    }).join('');
+  }
+  function renderPositions(rows){
+    if(!rows.length){$('positions').innerHTML='<div class="empty">No open positions</div>';return}
+    $('positions').innerHTML=rows.slice(0,12).map(function(p){
+      var mark=num(p.markBid)?price(p.markBid):'No live mark';
+      var floating=num(p.markBid)?signed(Number(p.markBid)*Number(p.remainingShares)-Number(p.remainingCostBasis)):'—';
+      return '<article class="row"><div class="row-top"><div class="row-title">'+esc(p.side)+' · '+esc(p.checkpointSecondsLeft)+'s checkpoint</div><span class="chip">'+esc(p.status.replaceAll('_',' '))+'</span></div>'+
+        '<div class="row-grid"><div><span>Shares</span><b>'+esc(qty(p.remainingShares))+'</b></div><div><span>Avg ask</span><b>'+esc(price(p.averageEntryPrice))+'</b></div><div><span>All-in cost</span><b>'+esc(money(p.totalCost))+'</b></div><div><span>Mark / float</span><b>'+esc(mark)+' / '+esc(floating)+'</b></div></div></article>';
+    }).join('');
+  }
+  function renderTrades(rows){
+    if(!rows.length){$('trades').innerHTML='<div class="empty">No settled trades yet</div>';return}
+    $('trades').innerHTML=rows.slice(0,10).map(function(t){
+      return '<article class="row"><div class="row-top"><div class="row-title">'+esc(t.side)+' · '+esc(t.checkpointSecondsLeft)+'s · '+esc(t.outcome)+'</div><b class="'+esc(cls(t.realizedPnl))+'">'+esc(signed(t.realizedPnl))+'</b></div>'+
+        '<div class="row-grid"><div><span>Shares</span><b>'+esc(qty(t.shares))+'</b></div><div><span>Average ask</span><b>'+esc(price(t.averageEntryPrice))+'</b></div><div><span>Fees</span><b>'+esc(money(t.fees))+'</b></div><div><span>Settled</span><b>'+esc(time(t.closedAt))+'</b></div></div></article>';
+    }).join('');
+  }
+  function renderCurve(points){
+    var rows=(Array.isArray(points)?points:[]).filter(function(p){return num(p.at)&&num(p.equity)});
+    if(!rows.length){$('curve').innerHTML='<div class="empty">Collecting results</div>';return}
+    var w=700,h=150,pad=16,values=rows.map(function(p){return Number(p.equity)}),min=Math.min.apply(null,values),max=Math.max.apply(null,values);
+    if(max-min<.01){max+=1;min-=1}
+    var coords=rows.map(function(p,i){return{x:pad+i*(w-2*pad)/Math.max(1,rows.length-1),y:h-pad-(Number(p.equity)-min)*(h-2*pad)/(max-min)}});
+    var d=coords.map(function(p,i){return(i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)}).join(' ');
+    $('curve').innerHTML='<svg viewBox="0 0 '+w+' '+h+'" role="img" aria-label="Settled paper equity"><line class="gridline" x1="'+pad+'" x2="'+(w-pad)+'" y1="'+(h/2)+'" y2="'+(h/2)+'"/><path class="line" d="'+d+'"/><text class="axis" x="'+pad+'" y="12">'+esc(money(max))+'</text><text class="axis" x="'+pad+'" y="'+(h-2)+'">'+esc(money(min))+'</text></svg>';
+    $('curveMeta').textContent=rows.length+' samples · '+money(values[values.length-1])+' settled equity';
+  }
+  function render(s){
+    var a=s.account||{},w=s.currentWindow||{},q=w.quotes||{},feed=s.marketFeed||{};
+    $('badgeText').textContent=String(s.status||'unknown').replaceAll('_',' ').toUpperCase();
+    $('badge').className='badge '+(s.status==='running'?'':'warn');
+    $('status').textContent=s.statusMessage||'';
+    $('cash').textContent=money(a.cash);$('cashMeta').textContent='Closed capital '+money(a.closedCapital)+' · start '+money(a.startingCapital);
+    $('realized').textContent=signed(a.realizedPnl);$('realized').className='value '+cls(a.realizedPnl);
+    $('record').textContent=(a.totalTrades||0)+' settled · '+(a.wins||0)+' wins / '+(a.losses||0)+' losses';
+    $('floating').textContent=signed(a.floatingPnl);$('floating').className='value '+cls(a.floatingPnl);
+    $('floatingMeta').textContent=(a.openPositions||0)+' open position(s) · '+(a.unmarkedPositions||0)+' unmarked';
+    $('fees').textContent=money(a.totalFees);$('feeMeta').textContent='Charged on simulated taker entries';
+    $('windowTitle').textContent=w.marketTitle||'Waiting for current BTC market';
+    $('marketMeta').textContent=w.marketSlug||'';
+    $('timeLeft').textContent=num(w.secondsRemaining)?Math.floor(Number(w.secondsRemaining)/60)+':'+String(Number(w.secondsRemaining)%60).padStart(2,'0'):'—';
+    ['UP','DOWN'].forEach(function(side){
+      var quote=q[side]||{},prefix=side==='UP'?'up':'down';
+      $(prefix+'Ask').textContent=price(quote.bestAsk);
+      $(prefix+'Meta').textContent=num(quote.askSize)?qty(quote.askSize)+' at ask · '+(quote.ageMs||0)+'ms old':'No current ask';
+    });
+    $('openingTwap').textContent=price(w.openingTwap);
+    $('currentTwap').textContent=price(w.currentTwap);
+    $('signal').innerHTML=w.predictedSide?'<strong>'+esc(w.predictedSide)+'</strong> signal · current 60s TWAP '+esc(price(w.currentTwap))+' is '+(Number(w.currentTwap)>=Number(w.openingTwap)?'at or above':'below')+' opening '+esc(price(w.openingTwap)):'Signal unavailable until both TWAP values are ready.';
+    $('feedNote').textContent=(feed.status||'WAITING')+' · '+(feed.source||'Coinbase feed')+' · '+(feed.lastTradeAgeMs==null?'no recent trade':'last trade '+feed.lastTradeAgeMs+'ms ago');
+    renderCheckpoints(w.checkpoints||[]);
+    renderPositions(s.positions||[]);$('positionCount').textContent=(s.positions||[]).length+' open';
+    renderCurve(s.equityCurve||[]);
+    renderTrades(s.trades||[]);$('tradeCount').textContent=(s.trades||[]).length+' shown';
+    var reset=s.historyReset||{};
+    $('resetInfo').textContent=reset.archived?'Old ledger archived as '+(reset.archiveName||'archive')+' · '+(reset.previousTradeCount||0)+' old trades and '+(reset.previousOpenPositionCount||0)+' positions.':'Fresh paper ledger; no previous ledger was found.';
+    var events=Array.isArray(s.events)?s.events:[];
+    $('events').innerHTML=events.length?events.slice(0,12).map(function(e){return'<article class="row"><div class="row-top"><span class="row-title">'+esc(String(e.type||'').replaceAll('_',' '))+'</span><span class="small">'+esc(time(e.at))+'</span></div><div class="meta">'+esc(JSON.stringify(e))+'</div></article>'}).join(''):'<div class="empty">No recent events</div>';
+    $('updated').textContent='Updated '+new Date(Number(s.now)||Date.now()).toLocaleTimeString()+' · paper only';
+  }
+  async function load(){
+    try{var r=await fetch('/api/state',{cache:'no-store'});if(!r.ok)throw new Error('State request '+r.status);render(await r.json())}
+    catch(e){$('status').textContent='Dashboard is waiting for the paper service: '+e.message;$('badge').className='badge warn';$('badgeText').textContent='RECONNECTING'}
+  }
+  load();setInterval(load,5000);
+})();
+</script>
+</body>
+</html>
