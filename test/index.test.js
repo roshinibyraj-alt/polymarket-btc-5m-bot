@@ -68,7 +68,7 @@ function createFakeTimers() {
   };
 }
 
-function addMarket(bot) {
+function addMarket(bot, quoteAt = 240_000) {
   const market = {
     id: 'market-0',
     slug: 'btc-updown-5m-0',
@@ -94,11 +94,11 @@ function addMarket(bot) {
   bot.applyBook('UP', {
     asks: [{ price: 0.49, size: 100 }],
     bids: [{ price: 0.48, size: 100 }],
-  }, 240_000);
+  }, quoteAt);
   bot.applyBook('DOWN', {
     asks: [{ price: 0.49, size: 100 }],
     bids: [{ price: 0.48, size: 100 }],
-  }, 240_000);
+  }, quoteAt);
   return { market, window };
 }
 
@@ -109,17 +109,21 @@ test('strategy is paper-only with three independent $25 checkpoints', () => {
   assert.equal(state.strategy.id, STRATEGY.id);
   assert.equal(state.account.startingCapital, 1000);
   assert.equal(state.account.cash, 1000);
-  assert.deepEqual(STRATEGY.checkpointsSecondsLeft, [60, 30, 10]);
-  assert.deepEqual(STRATEGY.checkpointPriceCaps, { 60: 0.50, 30: 0.60, 10: 0.70 });
+  assert.deepEqual(STRATEGY.checkpointsSecondsLeft, [120, 60, 30]);
+  assert.deepEqual(STRATEGY.checkpointPriceCaps, { 120: 0.50, 60: 0.60, 30: 0.70 });
+  const { bot: scheduleBot } = createBot(180_000);
+  assert.deepEqual(addMarket(scheduleBot, 180_000).window.checkpoints
+    .map((checkpoint) => checkpoint.dueAt), [180_000, 240_000, 270_000]);
   assert.equal(STRATEGY.stakePerEntry, 25);
   assert.match(state.strategy.checkpointBehavior, /below \$0\.50\/\$0\.60\/\$0\.70/);
+  assert.match(state.strategy.checkpointBehavior, /120\/60\/30 seconds left/);
   assert.equal(state.strategy.execution.includes('no live order'), true);
 });
 
 test('first checkpoint follows current TWAP and spends at most $25 including taker fees', () => {
-  const { bot } = createBot(240_000);
-  const { window } = addMarket(bot);
-  bot.evaluateDueCheckpoints(window, 240_000);
+  const { bot } = createBot(180_000);
+  const { window } = addMarket(bot, 180_000);
+  bot.evaluateDueCheckpoints(window, 180_000);
 
   const checkpoint = window.checkpoints[0];
   const position = bot.state.positions[0];
@@ -135,23 +139,23 @@ test('first checkpoint follows current TWAP and spends at most $25 including tak
   assert.ok(Math.abs(bot.state.account.cash - (1000 - position.totalCost)) < 0.000001);
 });
 
-test('the 60-, 30-, and 10-second checkpoints can independently select sides', () => {
-  const { bot } = createBot(240_000);
-  const { window } = addMarket(bot);
+test('the 120-, 60-, and 30-second checkpoints can independently select sides', () => {
+  const { bot } = createBot(180_000);
+  const { window } = addMarket(bot, 180_000);
 
+  bot.evaluateDueCheckpoints(window, 180_000);
+  bot.applyBook('UP', { asks: [{ price: 0.52, size: 100 }], bids: [{ price: 0.51, size: 100 }] }, 240_000);
+  bot.applyBook('DOWN', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 240_000);
   bot.evaluateDueCheckpoints(window, 240_000);
   bot.applyBook('UP', { asks: [{ price: 0.52, size: 100 }], bids: [{ price: 0.51, size: 100 }] }, 270_000);
   bot.applyBook('DOWN', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 270_000);
   bot.evaluateDueCheckpoints(window, 270_000);
-  bot.applyBook('UP', { asks: [{ price: 0.52, size: 100 }], bids: [{ price: 0.51, size: 100 }] }, 290_000);
-  bot.applyBook('DOWN', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 290_000);
-  bot.evaluateDueCheckpoints(window, 290_000);
 
   assert.deepEqual(window.checkpoints.map((checkpoint) => checkpoint.status), [
     'FILLED', 'FILLED', 'FILLED',
   ]);
   assert.deepEqual(window.checkpoints.map((checkpoint) => checkpoint.side), [
-    'DOWN', 'UP', 'UP',
+    'DOWN', 'DOWN', 'UP',
   ]);
   assert.equal(bot.state.orders.length, 3);
   assert.equal(bot.state.positions.length, 3);
@@ -162,13 +166,13 @@ test('the 60-, 30-, and 10-second checkpoints can independently select sides', (
 });
 
 test('checkpoint signal waits for a strict best-ask crossing and caps every swept fill', async () => {
-  const { bot } = createBot(240_000);
-  const { window } = addMarket(bot);
+  const { bot } = createBot(180_000);
+  const { window } = addMarket(bot, 180_000);
   bot.applyBook('DOWN', {
     asks: [{ price: 0.50, size: 100 }, { price: 0.51, size: 100 }],
     bids: [{ price: 0.49, size: 100 }],
-  }, 240_000);
-  bot.evaluateDueCheckpoints(window, 240_000);
+  }, 180_000);
+  bot.evaluateDueCheckpoints(window, 180_000);
 
   const checkpoint = window.checkpoints[0];
   assert.equal(checkpoint.side, 'DOWN');
@@ -185,7 +189,7 @@ test('checkpoint signal waits for a strict best-ask crossing and caps every swep
       { price: 0.51, size: 100 },
     ],
     bids: [{ price: 0.48, size: 100 }],
-  }, 240_050);
+  }, 180_050);
 
   const order = bot.state.orders[0];
   assert.equal(checkpoint.side, 'DOWN');
@@ -197,13 +201,13 @@ test('checkpoint signal waits for a strict best-ask crossing and caps every swep
 });
 
 test('pending checkpoint signals expire at window end without entering above their cap', async () => {
-  const { bot } = createBot(240_000);
-  const { window } = addMarket(bot);
+  const { bot } = createBot(180_000);
+  const { window } = addMarket(bot, 180_000);
   bot.applyBook('DOWN', {
     asks: [{ price: 0.52, size: 100 }],
     bids: [{ price: 0.51, size: 100 }],
-  }, 240_000);
-  bot.evaluateDueCheckpoints(window, 240_000);
+  }, 180_000);
+  bot.evaluateDueCheckpoints(window, 180_000);
   assert.equal(window.checkpoints[0].status, 'WAITING_FOR_PRICE');
 
   await bot.finishExpiredWindows(window.end);
@@ -213,27 +217,29 @@ test('pending checkpoint signals expire at window end without entering above the
 
 test('dedicated checkpoint timers fire on schedule without calling the regular poll loop', async () => {
   const timers = createFakeTimers();
-  const { bot, setNow } = createBot(200_000, {
+  const { bot, setNow } = createBot(150_000, {
     checkpointSetTimeout: timers.setTimeout,
     checkpointClearTimeout: timers.clearTimeout,
   });
-  const { window } = addMarket(bot);
+  const { window } = addMarket(bot, 150_000);
   bot.running = true;
   let regularTicks = 0;
   bot.tick = async () => { regularTicks += 1; };
 
-  bot.scheduleCheckpointTimers(window, 200_000);
-  bot.scheduleCheckpointTimers(window, 200_000);
+  bot.scheduleCheckpointTimers(window, 150_000);
+  bot.scheduleCheckpointTimers(window, 150_000);
 
   assert.equal(STRATEGY.pollingMs, 1000);
-  assert.deepEqual(timers.timers.map((timer) => timer.delay), [40_000, 70_000, 90_000]);
+  assert.deepEqual(timers.timers.map((timer) => timer.delay), [30_000, 90_000, 120_000]);
   assert.equal(timers.timers.length, 3);
 
-  setNow(240_060);
+  setNow(180_060);
+  bot.applyBook('UP', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 180_060);
+  bot.applyBook('DOWN', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 180_060);
   await timers.timers[0].callback();
 
   assert.equal(window.checkpoints[0].status, 'FILLED');
-  assert.equal(window.checkpoints[0].evaluatedAt, 240_060);
+  assert.equal(window.checkpoints[0].evaluatedAt, 180_060);
   assert.deepEqual(window.checkpoints.slice(1).map((checkpoint) => checkpoint.status), [
     'WAITING', 'WAITING',
   ]);
@@ -245,24 +251,24 @@ test('dedicated checkpoint timers fire on schedule without calling the regular p
 
 test('checkpoint timer retries briefly while a regular tick is busy and cannot double-enter', async () => {
   const timers = createFakeTimers();
-  const { bot, setNow } = createBot(240_000, {
+  const { bot, setNow } = createBot(180_000, {
     checkpointSetTimeout: timers.setTimeout,
     checkpointClearTimeout: timers.clearTimeout,
   });
-  const { window } = addMarket(bot);
+  const { window } = addMarket(bot, 180_000);
   bot.running = true;
   bot.busy = true;
 
-  bot.scheduleCheckpointTimers(window, 240_000);
+  bot.scheduleCheckpointTimers(window, 180_000);
   await timers.timers[0].callback();
 
   assert.equal(window.checkpoints[0].status, 'WAITING');
   assert.equal(timers.timers[3].delay, 25);
 
   bot.busy = false;
-  setNow(240_025);
+  setNow(180_025);
   await timers.timers[3].callback();
-  bot.evaluateDueCheckpoints(window, 240_026);
+  bot.evaluateDueCheckpoints(window, 180_026);
 
   assert.equal(window.checkpoints[0].status, 'FILLED');
   assert.equal(bot.state.orders.length, 1);
@@ -270,16 +276,18 @@ test('checkpoint timer retries briefly while a regular tick is busy and cannot d
 });
 
 test('the TWAP tie selects UP, and missing/stale signal data skips rather than guessing', () => {
-  const { bot } = createBot(240_000);
-  const { window } = addMarket(bot);
+  const { bot } = createBot(180_000);
+  const { window } = addMarket(bot, 180_000);
   bot.priceFeed.twapAt = (at) => ({ price: 100_000, at, source: 'test-twap' });
-  bot.evaluateDueCheckpoints(window, 240_000);
+  bot.evaluateDueCheckpoints(window, 180_000);
   assert.equal(window.checkpoints[0].side, 'UP');
   assert.equal(bot.state.positions[0].side, 'UP');
 
   const second = window.checkpoints[1];
   bot.priceFeed.twapAt = () => null;
-  bot.evaluateDueCheckpoints(window, 270_000);
+  bot.applyBook('UP', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 240_000);
+  bot.applyBook('DOWN', { asks: [{ price: 0.49, size: 100 }], bids: [{ price: 0.48, size: 100 }] }, 240_000);
+  bot.evaluateDueCheckpoints(window, 240_000);
   assert.equal(second.status, 'SKIPPED_NO_CURRENT_TWAP');
   assert.equal(bot.state.positions.length, 1);
 });
@@ -303,9 +311,9 @@ test('a market without Chainlink 60-second TWAP rules is rejected', async () => 
 });
 
 test('settlement adds the binary payout and realizes fees-inclusive P&L', async () => {
-  const { bot } = createBot(300_000);
-  const { window } = addMarket(bot);
-  bot.evaluateDueCheckpoints(window, 240_000);
+  const { bot } = createBot(180_000);
+  const { window } = addMarket(bot, 180_000);
+  bot.evaluateDueCheckpoints(window, 180_000);
   const position = bot.state.positions[0];
   const cashBefore = bot.state.account.cash;
   position.status = 'PENDING_RESOLUTION';

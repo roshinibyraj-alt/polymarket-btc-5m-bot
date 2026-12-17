@@ -4,7 +4,7 @@ This service runs a paper-only implementation of the Tail Sweeper strategy for B
 
 ## Strategy
 
-- At 60, 30, and 10 seconds before each 5-minute market ends, independently compare the current rolling 60-second BTC-USD TWAP with the 60-second TWAP at the market's start.
+- At 120, 60, and 30 seconds before each 5-minute market ends, independently compare the current rolling 60-second BTC-USD TWAP with the 60-second TWAP at the market's start.
 - Choose UP when the current TWAP is equal to or above the opening TWAP; choose DOWN when it is below. Each checkpoint may choose a different side.
 - Sweep visible Polymarket asks as a simulated taker entry, with a maximum all-in budget of `$25` per checkpoint, including the market's taker fee. The three checkpoints can use up to `$75` per window, subject to available paper cash and visible depth.
 - Hold every filled position to the market's official resolution. There is no take-profit, stop-loss, martingale, or side cancellation.
