@@ -58,6 +58,8 @@ test('dashboard shows Tail Sweeper rules, paper mode, and mobile-first trading s
   assert.match(html, /60-second BTC-USD TWAP/i);
   assert.match(html, /60, 30, and 10 seconds remaining/);
   assert.match(html, /Coinbase BTC-USD is a public proxy, not Polymarket.s Chainlink settlement feed/i);
+  assert.match(html, /best ask is below \$0\.50, \$0\.60, or \$0\.70/i);
+  assert.match(html, /at or below that checkpoint.s cap/i);
   assert.match(html, /up to \$25 including estimated taker fees/i);
   assert.match(html, /hold to official market settlement/i);
   assert.match(html, /Entry checkpoints/);

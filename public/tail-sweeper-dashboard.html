@@ -73,8 +73,8 @@ details summary{cursor:pointer;color:var(--muted);font-size:10px;font-weight:800
   </section>
   <section class="section note">
     <b>Mode:</b> PAPER ONLY · no live orders.
-    <br><b>Strategy:</b> compare the current 60-second BTC-USD TWAP with the TWAP at the start of this 5-minute window. At 60, 30, and 10 seconds remaining, each checkpoint independently buys the signalled side at visible asks with up to $25 including estimated taker fees. Positions hold to official market settlement; there is no TP or SL.
-    <br><b>Data note:</b> Coinbase BTC-USD is a public proxy, not Polymarket’s Chainlink settlement feed. The bot skips a checkpoint when either TWAP or executable ask data is missing or stale.
+    <br><b>Strategy:</b> compare the current 60-second BTC-USD TWAP with the TWAP at the start of this 5-minute window. At 60, 30, and 10 seconds remaining, each checkpoint keeps its signal pending until the signalled side’s best ask is below $0.50, $0.60, or $0.70, respectively. Then it buys visible asks at or below that checkpoint’s cap, up to $25 including estimated taker fees. Positions hold to official market settlement; there is no TP or SL.
+    <br><b>Data note:</b> Coinbase BTC-USD is a public proxy, not Polymarket’s Chainlink settlement feed. Missing or stale TWAP data skips a checkpoint; a missing or stale ask keeps a valid signal pending until the window closes.
     <div id="resetInfo" style="margin-top:7px"></div>
   </section>
   <details class="section"><summary>Recent bot events and order details</summary><div id="events" class="rows"></div></details>

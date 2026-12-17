@@ -10,6 +10,7 @@ const STRATEGY = Object.freeze({
   startingCapital: 1000,
   windowMs: 5 * 60_000,
   checkpointsSecondsLeft: [60, 30, 10],
+  checkpointPriceCaps: Object.freeze({ 60: 0.50, 30: 0.60, 10: 0.70 }),
   stakePerEntry: 25,
   twapWindowMs: 60_000,
   feeRateFallback: 0.05,
@@ -59,8 +60,10 @@ function initialWindow(start) {
       status: 'WAITING',
       side: null,
       signalTwap: null,
+      priceThreshold: null,
       orderId: null,
       positionId: null,
+      entryAt: null,
       reason: null,
     })),
     closedAt: null,
@@ -357,6 +360,7 @@ class TailSweeperBot {
     this.books[side] = book;
     this.quotes[side] = quoteFromBook(book, now);
     this.markPositions(side, now);
+    this.requestPendingCheckpointCheck(side, now);
   }
 
   handleMarketMessage(event) {
@@ -390,6 +394,7 @@ class TailSweeperBot {
       if (Number.isFinite(bestAsk) && bestAsk > 0 && bestAsk < 1) quote.bestAsk = bestAsk;
       quote.updatedAt = now;
       this.markPositions(side, now);
+      this.requestPendingCheckpointCheck(side, now);
     }
   }
 
@@ -418,6 +423,7 @@ class TailSweeperBot {
     book.updatedAt = now;
     this.quotes[side] = quoteFromBook(book, now);
     this.markPositions(side, now);
+    this.requestPendingCheckpointCheck(side, now);
   }
 
   recomputeQuote(side, now) {
@@ -457,9 +463,54 @@ class TailSweeperBot {
   evaluateDueCheckpoints(window, now) {
     if (!window || now >= window.end) return;
     for (const checkpoint of window.checkpoints) {
-      if (checkpoint.status !== 'WAITING' || now < checkpoint.dueAt) continue;
-      this.clearCheckpointTimer(window.start, checkpoint.secondsLeft);
-      this.executeCheckpoint(window, checkpoint, now);
+      if (checkpoint.status === 'WAITING' && now >= checkpoint.dueAt) {
+        this.clearCheckpointTimer(window.start, checkpoint.secondsLeft);
+        this.executeCheckpoint(window, checkpoint, now);
+      } else if (checkpoint.status === 'WAITING_FOR_PRICE') {
+        this.tryExecutePendingCheckpoint(window, checkpoint, now);
+      }
+    }
+  }
+
+  requestPendingCheckpointCheck(side, now) {
+    if (!this.running) return;
+    const window = this.currentWindow;
+    if (!window || now >= window.end
+      || !window.checkpoints.some((checkpoint) =>
+        checkpoint.status === 'WAITING_FOR_PRICE' && checkpoint.side === side)) return;
+    void this.evaluatePendingCheckpointSignals(side, now);
+  }
+
+  async evaluatePendingCheckpointSignals(side, now) {
+    const window = this.currentWindow;
+    if (!window || now >= window.end) return;
+    const pending = window.checkpoints.filter((checkpoint) =>
+      checkpoint.status === 'WAITING_FOR_PRICE' && checkpoint.side === side);
+    if (!pending.length) return;
+
+    const ownsLock = !this.busy;
+    if (ownsLock) this.busy = true;
+    let changed = false;
+    try {
+      for (const checkpoint of pending) {
+        const previousStatus = checkpoint.status;
+        const entered = this.tryExecutePendingCheckpoint(window, checkpoint, now);
+        changed ||= entered || checkpoint.status !== previousStatus;
+      }
+      if (changed && ownsLock) {
+        this.updateMarketFeedSnapshot();
+        this.state.updatedAt = now;
+        this.state.status = 'running';
+        this.state.statusMessage = this.statusMessage(window, now);
+        await this.persist();
+      }
+    } catch (error) {
+      this.state.status = 'running_with_warnings';
+      this.state.statusMessage = error?.message || 'A pending price-filtered entry could not be evaluated.';
+      this.log('BOT_UPDATE_ERROR', { message: this.state.statusMessage });
+      if (ownsLock) await this.persist();
+    } finally {
+      if (ownsLock) this.busy = false;
     }
   }
 
@@ -572,32 +623,66 @@ class TailSweeperBot {
     checkpoint.signalSource = currentTwap.source || 'COINBASE_BTC_USD_60S_TWAP_PROXY';
     checkpoint.openingTwap = window.openingTwap;
     checkpoint.side = checkpoint.signalTwap >= window.openingTwap ? 'UP' : 'DOWN';
+    checkpoint.priceThreshold = STRATEGY.checkpointPriceCaps[checkpoint.secondsLeft];
+    checkpoint.status = 'WAITING_FOR_PRICE';
+    checkpoint.reason = `Waiting for ${checkpoint.side} best ask below $${checkpoint.priceThreshold.toFixed(2)}.`;
+    this.log('CHECKPOINT_SIGNAL_CAPTURED', {
+      windowStart: window.start,
+      secondsLeft: checkpoint.secondsLeft,
+      side: checkpoint.side,
+      signalTwap: checkpoint.signalTwap,
+      priceThreshold: checkpoint.priceThreshold,
+    });
+    this.tryExecutePendingCheckpoint(window, checkpoint, now);
+  }
+
+  tryExecutePendingCheckpoint(window, checkpoint, now) {
+    if (!window || now >= window.end || checkpoint.status !== 'WAITING_FOR_PRICE') return false;
+    const threshold = Number(checkpoint.priceThreshold
+      ?? STRATEGY.checkpointPriceCaps[checkpoint.secondsLeft]);
     const quote = this.freshQuote(checkpoint.side, now);
+    if (!quote || !Number.isFinite(Number(quote.bestAsk))) {
+      checkpoint.reason = `Waiting for a fresh ${checkpoint.side} best ask below $${threshold.toFixed(2)}.`;
+      return false;
+    }
+    if (!(Number(quote.bestAsk) < threshold)) {
+      checkpoint.reason = `Waiting for ${checkpoint.side} best ask below $${threshold.toFixed(2)} (now $${Number(quote.bestAsk).toFixed(2)}).`;
+      return false;
+    }
     const book = this.books[checkpoint.side];
-    if (!quote || !book || !Number.isFinite(Number(quote.bestAsk))) {
-      this.skipCheckpoint(window, checkpoint, 'SKIPPED_NO_FRESH_ASK', `No fresh executable ${checkpoint.side} ask was available.`);
-      return;
+    if (!book || now - Number(book.updatedAt) > STRATEGY.quoteMaxAgeMs) {
+      checkpoint.reason = `Price qualifies; waiting for fresh ${checkpoint.side} ask depth at or below $${threshold.toFixed(2)}.`;
+      return false;
+    }
+    const topAsk = book.asks[0];
+    if (!topAsk || Math.abs(Number(topAsk.price) - Number(quote.bestAsk)) > EPSILON) {
+      checkpoint.reason = 'Price qualifies; waiting for executable depth to match the best ask.';
+      return false;
+    }
+    if (!book.asks.some((level) =>
+      Number(level.price) <= threshold && Number(level.availableSize ?? level.size) > EPSILON)) {
+      checkpoint.reason = `Price qualifies; waiting for visible ask depth at or below $${threshold.toFixed(2)}.`;
+      return false;
     }
     const budget = Math.min(STRATEGY.stakePerEntry, Math.max(0, Number(this.state.account.cash) || 0));
     if (!(budget > EPSILON)) {
       this.skipCheckpoint(window, checkpoint, 'SKIPPED_NO_CASH', 'No demo cash remained for this $25 entry.');
-      return;
+      return true;
     }
-    const order = this.sweepAsks(window, checkpoint, book, budget, now);
+    const order = this.sweepAsks(window, checkpoint, book, budget, now, threshold);
     this.recomputeQuote(checkpoint.side, now);
+    if (order.filledShares <= EPSILON) {
+      checkpoint.reason = `No executable ask size was available at or below $${threshold.toFixed(2)}; signal remains pending.`;
+      return false;
+    }
     this.state.orders.unshift(order);
     this.state.orders.length = Math.min(this.state.orders.length, MAX_ORDERS);
     checkpoint.orderId = order.id;
     checkpoint.status = order.status === 'FILLED' ? 'FILLED' : order.status;
-    if (order.filledShares <= EPSILON) {
-      checkpoint.reason = 'The visible ask book had no executable depth.';
-      this.log('CHECKPOINT_NO_FILL', {
-        windowStart: window.start,
-        secondsLeft: checkpoint.secondsLeft,
-        side: checkpoint.side,
-      });
-      return;
-    }
+    checkpoint.entryAt = now;
+    checkpoint.reason = order.status === 'PARTIALLY_FILLED'
+      ? `Partially filled at or below $${threshold.toFixed(2)}; remaining size was unavailable under the cap.`
+      : null;
     const totalCost = order.grossCost + order.fees;
     const position = {
       id: `tail-position-${window.start}-${checkpoint.secondsLeft}`,
@@ -638,6 +723,7 @@ class TailSweeperBot {
       windowStart: window.start,
       secondsLeft: checkpoint.secondsLeft,
       side: checkpoint.side,
+      priceCap: threshold,
       shares: order.filledShares,
       averageAsk: order.grossCost / order.filledShares,
       grossCost: order.grossCost,
@@ -646,6 +732,7 @@ class TailSweeperBot {
       openingTwap: window.openingTwap,
       currentTwap: checkpoint.signalTwap,
     });
+    return true;
   }
 
   skipCheckpoint(window, checkpoint, status, reason) {
@@ -659,7 +746,7 @@ class TailSweeperBot {
     });
   }
 
-  sweepAsks(window, checkpoint, book, budget, now) {
+  sweepAsks(window, checkpoint, book, budget, now, maxPrice = Infinity) {
     const id = `tail-order-${window.start}-${checkpoint.secondsLeft}`;
     const feeRate = feeRateForMarket(this.market);
     let remainingBudget = budget;
@@ -671,6 +758,7 @@ class TailSweeperBot {
       if (remainingBudget <= EPSILON) break;
       const price = Number(level.price);
       const available = Number(level.availableSize ?? level.size);
+      if (price > maxPrice) break;
       if (!(price > 0 && price < 1) || !(available > EPSILON)) continue;
       const feePerShare = feeRate * price * (1 - price);
       const allInPerShare = price + feePerShare;
@@ -695,6 +783,7 @@ class TailSweeperBot {
       marketSlug: window.marketSlug,
       checkpointSecondsLeft: checkpoint.secondsLeft,
       side: checkpoint.side,
+      maxFillPrice: Number.isFinite(maxPrice) ? maxPrice : null,
       type: 'TAKER_SWEEP',
       status: filledShares <= EPSILON ? 'NO_FILL'
         : remainingBudget > 0.01 ? 'PARTIALLY_FILLED' : 'FILLED',
@@ -732,9 +821,9 @@ class TailSweeperBot {
         });
       }
       for (const checkpoint of window.checkpoints) {
-        if (checkpoint.status === 'WAITING') {
+        if (['WAITING', 'WAITING_FOR_PRICE'].includes(checkpoint.status)) {
           checkpoint.status = 'MISSED_WINDOW_END';
-          checkpoint.reason = 'The 5-minute market closed before this checkpoint was evaluated.';
+          checkpoint.reason = 'The 5-minute market closed before this checkpoint could enter.';
         }
       }
       window.closedAt = now;
@@ -893,6 +982,11 @@ class TailSweeperBot {
     if (this.priceFeed.snapshot?.().status !== 'CONNECTED') {
       return 'Waiting for the Coinbase BTC-USD proxy stream; entries require a fresh 60-second TWAP.';
     }
+    const waitingForPrice = window.checkpoints.filter((checkpoint) => checkpoint.status === 'WAITING_FOR_PRICE');
+    if (waitingForPrice.length) {
+      const checkpoint = waitingForPrice[0];
+      return `${waitingForPrice.length} signalled checkpoint(s) remain valid while waiting for the ${checkpoint.side} ask to fall below $${Number(checkpoint.priceThreshold).toFixed(2)}.`;
+    }
     const waiting = window.checkpoints.filter((checkpoint) => checkpoint.status === 'WAITING');
     if (waiting.length) {
       const next = waiting[0];
@@ -983,7 +1077,7 @@ class TailSweeperBot {
         ...STRATEGY,
         signalSource: 'Coinbase BTC-USD 60-second time-weighted average (proxy; not Chainlink)',
         execution: 'Paper taker sweep of visible Polymarket asks; no live orders.',
-        checkpointBehavior: 'Each 60/30/10 seconds-left checkpoint independently chooses a side and places its own $25 all-in entry.',
+        checkpointBehavior: 'At 60/30/10 seconds left, the signalled side waits for its best ask below $0.50/$0.60/$0.70; each $25 taker sweep is capped at that checkpoint price.',
         settlement: 'Positions are held to the Polymarket market resolution; no take-profit or stop-loss.',
         feeModel: `Gamma market fee schedule when available; ${STRATEGY.feeFormula}.`,
       },

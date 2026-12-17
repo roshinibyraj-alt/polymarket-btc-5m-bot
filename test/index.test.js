@@ -92,12 +92,12 @@ function addMarket(bot) {
   window.openingTwapAt = 0;
   window.openingTwapSource = 'test-twap';
   bot.applyBook('UP', {
-    asks: [{ price: 0.50, size: 100 }],
-    bids: [{ price: 0.49, size: 100 }],
+    asks: [{ price: 0.49, size: 100 }],
+    bids: [{ price: 0.48, size: 100 }],
   }, 240_000);
   bot.applyBook('DOWN', {
-    asks: [{ price: 0.50, size: 100 }],
-    bids: [{ price: 0.49, size: 100 }],
+    asks: [{ price: 0.49, size: 100 }],
+    bids: [{ price: 0.48, size: 100 }],
   }, 240_000);
   return { market, window };
 }
@@ -110,7 +110,9 @@ test('strategy is paper-only with three independent $25 checkpoints', () => {
   assert.equal(state.account.startingCapital, 1000);
   assert.equal(state.account.cash, 1000);
   assert.deepEqual(STRATEGY.checkpointsSecondsLeft, [60, 30, 10]);
+  assert.deepEqual(STRATEGY.checkpointPriceCaps, { 60: 0.50, 30: 0.60, 10: 0.70 });
   assert.equal(STRATEGY.stakePerEntry, 25);
+  assert.match(state.strategy.checkpointBehavior, /below \$0\.50\/\$0\.60\/\$0\.70/);
   assert.equal(state.strategy.execution.includes('no live order'), true);
 });
 
@@ -154,6 +156,59 @@ test('the 60-, 30-, and 10-second checkpoints can independently select sides', (
   assert.equal(bot.state.orders.length, 3);
   assert.equal(bot.state.positions.length, 3);
   assert.ok(bot.state.orders.every((order) => order.requestedStake <= 25));
+  assert.deepEqual(window.checkpoints.map((checkpoint) => checkpoint.priceThreshold), [
+    0.50, 0.60, 0.70,
+  ]);
+});
+
+test('checkpoint signal waits for a strict best-ask crossing and caps every swept fill', async () => {
+  const { bot } = createBot(240_000);
+  const { window } = addMarket(bot);
+  bot.applyBook('DOWN', {
+    asks: [{ price: 0.50, size: 100 }, { price: 0.51, size: 100 }],
+    bids: [{ price: 0.49, size: 100 }],
+  }, 240_000);
+  bot.evaluateDueCheckpoints(window, 240_000);
+
+  const checkpoint = window.checkpoints[0];
+  assert.equal(checkpoint.side, 'DOWN');
+  assert.equal(checkpoint.priceThreshold, 0.50);
+  assert.equal(checkpoint.status, 'WAITING_FOR_PRICE');
+  assert.equal(bot.state.orders.length, 0);
+
+  bot.priceFeed.twapAt = (at) => ({ price: 100_100, at, source: 'changed-test-twap' });
+  bot.running = true;
+  bot.applyBook('DOWN', {
+    asks: [
+      { price: 0.49, size: 20 },
+      { price: 0.50, size: 100 },
+      { price: 0.51, size: 100 },
+    ],
+    bids: [{ price: 0.48, size: 100 }],
+  }, 240_050);
+
+  const order = bot.state.orders[0];
+  assert.equal(checkpoint.side, 'DOWN');
+  assert.equal(checkpoint.status, 'FILLED');
+  assert.equal(order.maxFillPrice, 0.50);
+  assert.ok(order.fills.length > 1);
+  assert.ok(order.fills.every((fill) => fill.price <= 0.50));
+  await bot.stopAndFlush();
+});
+
+test('pending checkpoint signals expire at window end without entering above their cap', async () => {
+  const { bot } = createBot(240_000);
+  const { window } = addMarket(bot);
+  bot.applyBook('DOWN', {
+    asks: [{ price: 0.52, size: 100 }],
+    bids: [{ price: 0.51, size: 100 }],
+  }, 240_000);
+  bot.evaluateDueCheckpoints(window, 240_000);
+  assert.equal(window.checkpoints[0].status, 'WAITING_FOR_PRICE');
+
+  await bot.finishExpiredWindows(window.end);
+  assert.equal(window.checkpoints[0].status, 'MISSED_WINDOW_END');
+  assert.equal(bot.state.orders.length, 0);
 });
 
 test('dedicated checkpoint timers fire on schedule without calling the regular poll loop', async () => {
