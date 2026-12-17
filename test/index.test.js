@@ -53,6 +53,21 @@ function createBot(now = 240_000, options = {}) {
   return { bot, setNow: (value) => { clock = value; } };
 }
 
+function createFakeTimers() {
+  const timers = [];
+  return {
+    timers,
+    setTimeout(callback, delay) {
+      const timer = { callback, delay, cleared: false, unref() {} };
+      timers.push(timer);
+      return timer;
+    },
+    clearTimeout(timer) {
+      if (timer) timer.cleared = true;
+    },
+  };
+}
+
 function addMarket(bot) {
   const market = {
     id: 'market-0',
@@ -139,6 +154,64 @@ test('the 60-, 30-, and 10-second checkpoints can independently select sides', (
   assert.equal(bot.state.orders.length, 3);
   assert.equal(bot.state.positions.length, 3);
   assert.ok(bot.state.orders.every((order) => order.requestedStake <= 25));
+});
+
+test('dedicated checkpoint timers fire on schedule without calling the regular poll loop', async () => {
+  const timers = createFakeTimers();
+  const { bot, setNow } = createBot(200_000, {
+    checkpointSetTimeout: timers.setTimeout,
+    checkpointClearTimeout: timers.clearTimeout,
+  });
+  const { window } = addMarket(bot);
+  bot.running = true;
+  let regularTicks = 0;
+  bot.tick = async () => { regularTicks += 1; };
+
+  bot.scheduleCheckpointTimers(window, 200_000);
+  bot.scheduleCheckpointTimers(window, 200_000);
+
+  assert.equal(STRATEGY.pollingMs, 1000);
+  assert.deepEqual(timers.timers.map((timer) => timer.delay), [40_000, 70_000, 90_000]);
+  assert.equal(timers.timers.length, 3);
+
+  setNow(240_060);
+  await timers.timers[0].callback();
+
+  assert.equal(window.checkpoints[0].status, 'FILLED');
+  assert.equal(window.checkpoints[0].evaluatedAt, 240_060);
+  assert.deepEqual(window.checkpoints.slice(1).map((checkpoint) => checkpoint.status), [
+    'WAITING', 'WAITING',
+  ]);
+  assert.equal(regularTicks, 0);
+  await bot.stopAndFlush();
+  assert.equal(timers.timers[1].cleared, true);
+  assert.equal(timers.timers[2].cleared, true);
+});
+
+test('checkpoint timer retries briefly while a regular tick is busy and cannot double-enter', async () => {
+  const timers = createFakeTimers();
+  const { bot, setNow } = createBot(240_000, {
+    checkpointSetTimeout: timers.setTimeout,
+    checkpointClearTimeout: timers.clearTimeout,
+  });
+  const { window } = addMarket(bot);
+  bot.running = true;
+  bot.busy = true;
+
+  bot.scheduleCheckpointTimers(window, 240_000);
+  await timers.timers[0].callback();
+
+  assert.equal(window.checkpoints[0].status, 'WAITING');
+  assert.equal(timers.timers[3].delay, 25);
+
+  bot.busy = false;
+  setNow(240_025);
+  await timers.timers[3].callback();
+  bot.evaluateDueCheckpoints(window, 240_026);
+
+  assert.equal(window.checkpoints[0].status, 'FILLED');
+  assert.equal(bot.state.orders.length, 1);
+  await bot.stopAndFlush();
 });
 
 test('the TWAP tie selects UP, and missing/stale signal data skips rather than guessing', () => {

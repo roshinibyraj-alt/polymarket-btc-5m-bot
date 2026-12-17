@@ -23,6 +23,7 @@ const STRATEGY = Object.freeze({
 });
 
 const EPSILON = 1e-9;
+const CHECKPOINT_BUSY_RETRY_MS = 25;
 const MAX_EVENTS = 160;
 const MAX_TRADES = 5000;
 const MAX_ORDERS = 5000;
@@ -157,6 +158,8 @@ class TailSweeperBot {
     store = null,
     now = Date.now,
     pollIntervalMs = STRATEGY.pollingMs,
+    checkpointSetTimeout = setTimeout,
+    checkpointClearTimeout = clearTimeout,
     historyReset = null,
   } = {}) {
     this.marketData = marketData;
@@ -164,6 +167,8 @@ class TailSweeperBot {
     this.store = store;
     this.now = now;
     this.pollIntervalMs = pollIntervalMs;
+    this.checkpointSetTimeout = checkpointSetTimeout;
+    this.checkpointClearTimeout = checkpointClearTimeout;
     this.state = initialState(now(), historyReset);
     this.market = null;
     this.books = { UP: null, DOWN: null };
@@ -176,6 +181,7 @@ class TailSweeperBot {
     this.running = false;
     this.busy = false;
     this.timer = null;
+    this.checkpointTimers = new Map();
     this.persistenceError = null;
   }
 
@@ -226,6 +232,7 @@ class TailSweeperBot {
       await this.refreshBooks(now);
       this.captureOpeningTwap(window);
       this.evaluateDueCheckpoints(window, now);
+      this.scheduleCheckpointTimers(window, now);
       await this.resolvePendingPositions(now);
       this.updateEquityCurve(now);
       this.updateMarketFeedSnapshot();
@@ -451,7 +458,96 @@ class TailSweeperBot {
     if (!window || now >= window.end) return;
     for (const checkpoint of window.checkpoints) {
       if (checkpoint.status !== 'WAITING' || now < checkpoint.dueAt) continue;
+      this.clearCheckpointTimer(window.start, checkpoint.secondsLeft);
       this.executeCheckpoint(window, checkpoint, now);
+    }
+  }
+
+  checkpointTimerKey(windowStart, secondsLeft) {
+    return `${windowStart}:${secondsLeft}`;
+  }
+
+  clearCheckpointTimer(windowStart, secondsLeft) {
+    const key = this.checkpointTimerKey(windowStart, secondsLeft);
+    const timer = this.checkpointTimers.get(key);
+    if (!timer) return;
+    this.checkpointClearTimeout(timer);
+    this.checkpointTimers.delete(key);
+  }
+
+  clearCheckpointTimersForWindow(windowStart) {
+    for (const checkpoint of STRATEGY.checkpointsSecondsLeft) {
+      this.clearCheckpointTimer(windowStart, checkpoint);
+    }
+  }
+
+  clearAllCheckpointTimers() {
+    for (const timer of this.checkpointTimers.values()) {
+      this.checkpointClearTimeout(timer);
+    }
+    this.checkpointTimers.clear();
+  }
+
+  scheduleCheckpointTimer(window, checkpoint, delayMs) {
+    const key = this.checkpointTimerKey(window.start, checkpoint.secondsLeft);
+    if (this.checkpointTimers.has(key)) return;
+    const timer = this.checkpointSetTimeout(
+      () => this.runScheduledCheckpoint(window.start, checkpoint.secondsLeft),
+      Math.max(0, delayMs),
+    );
+    timer?.unref?.();
+    this.checkpointTimers.set(key, timer);
+  }
+
+  scheduleCheckpointTimers(window, now = this.now()) {
+    if (!this.running || !window?.marketId || this.market?.start !== window.start
+      || !Number.isFinite(Number(window.openingTwap))) return;
+    for (const checkpoint of window.checkpoints) {
+      if (checkpoint.status !== 'WAITING') {
+        this.clearCheckpointTimer(window.start, checkpoint.secondsLeft);
+        continue;
+      }
+      const key = this.checkpointTimerKey(window.start, checkpoint.secondsLeft);
+      if (this.checkpointTimers.has(key)) continue;
+      this.scheduleCheckpointTimer(window, checkpoint, checkpoint.dueAt - now);
+    }
+  }
+
+  async runScheduledCheckpoint(windowStart, secondsLeft) {
+    const key = this.checkpointTimerKey(windowStart, secondsLeft);
+    this.checkpointTimers.delete(key);
+    if (!this.running) return;
+
+    const window = this.state.windows.find((item) => Number(item.start) === Number(windowStart));
+    const checkpoint = window?.checkpoints.find((item) => item.secondsLeft === secondsLeft);
+    if (!window || window.closedAt || !checkpoint || checkpoint.status !== 'WAITING') return;
+
+    const now = this.now();
+    if (now >= window.end) return;
+    if (now < checkpoint.dueAt) {
+      this.scheduleCheckpointTimer(window, checkpoint, checkpoint.dueAt - now);
+      return;
+    }
+    if (this.busy) {
+      this.scheduleCheckpointTimer(window, checkpoint, CHECKPOINT_BUSY_RETRY_MS);
+      return;
+    }
+
+    this.busy = true;
+    try {
+      this.executeCheckpoint(window, checkpoint, now);
+      this.updateMarketFeedSnapshot();
+      this.state.updatedAt = now;
+      this.state.status = 'running';
+      this.state.statusMessage = this.statusMessage(window, now);
+      await this.persist();
+    } catch (error) {
+      this.state.status = 'running_with_warnings';
+      this.state.statusMessage = error?.message || 'The scheduled checkpoint could not be evaluated.';
+      this.log('BOT_UPDATE_ERROR', { message: this.state.statusMessage });
+      await this.persist();
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -620,6 +716,7 @@ class TailSweeperBot {
   async finishExpiredWindows(now) {
     for (const window of this.state.windows) {
       if (window.closedAt || now < window.end) continue;
+      this.clearCheckpointTimersForWindow(window.start);
       for (const position of this.state.positions.filter((item) =>
         item.windowStart === window.start && item.status === 'OPEN')) {
         position.status = 'PENDING_RESOLUTION';
@@ -839,6 +936,7 @@ class TailSweeperBot {
   async stopAndFlush() {
     this.running = false;
     if (this.timer) clearTimeout(this.timer);
+    this.clearAllCheckpointTimers();
     this.closeMarketStream();
     this.priceFeed.stop?.();
     while (this.busy) await new Promise((resolve) => setTimeout(resolve, 10));
