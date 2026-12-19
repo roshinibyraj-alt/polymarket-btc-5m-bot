@@ -114,17 +114,17 @@ function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000 } = {}) {
   };
 }
 
-test('target uses paper-only $10,000 capital, one entry per window, and 1% cash risk', () => {
+test('target uses paper-only $10,000 capital, one entry per window, and a fixed $50 cap', () => {
   const bot = new ClobDipStrategyBot({ indicator: fakeIndicator() });
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER');
   assert.equal(state.accounts['5m'].initialCapital, 10000);
   assert.equal(state.accounts['5m'].cash, 10000);
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.riskBudgetPercent, 0.01);
+  assert.equal(STRATEGY.fixedStakeUsd, 50);
   assert.equal(STRATEGY.maxEntriesPerWindow, 1);
   assert.equal(STRATEGY.minimumSideProbability, 0.5);
-  assert.equal(STRATEGY.version, 9);
+  assert.equal(STRATEGY.version, 10);
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
@@ -156,8 +156,8 @@ test('a window permits only one entry, even after the signal changes sides', () 
   f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 10);
-  assert.ok(f.bot.accounts['5m'].positions[0].totalCost <= 10);
+  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
+  assert.ok(f.bot.accounts['5m'].positions[0].totalCost <= 50);
 
   f.setSide('DOWN');
   f.evaluate(2, { upAsk: 0.6, downAsk: 0.4 });
@@ -170,7 +170,7 @@ test('a window permits only one entry, even after the signal changes sides', () 
   f.setSignalStatus('SIGNAL');
   f.evaluate(4, { upAsk: 0.6, downAsk: 0.4 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.ok(f.bot.accounts['5m'].positions.every(position => position.totalCost <= 10));
+  assert.ok(f.bot.accounts['5m'].positions.every(position => position.totalCost <= 50));
   assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
 });
 
@@ -198,7 +198,7 @@ test('a later opposite signal cannot create a second same-window position', () =
   assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
 });
 
-test('the 1% trigger cap includes actual taker fees and visible depth', () => {
+test('the fixed $50 trigger cap includes actual taker fees and visible depth', () => {
   const f = fixture({ feesEnabled: true });
   f.evaluate(1, {
     upAsk: 0.4,
@@ -208,13 +208,13 @@ test('the 1% trigger cap includes actual taker fees and visible depth', () => {
   });
   const position = f.bot.accounts['5m'].positions[0];
   assert.ok(position);
-  assert.equal(position.riskBudget, 10);
-  assert.ok(position.totalCost <= 10);
+  assert.equal(position.riskBudget, 50);
+  assert.ok(position.totalCost <= 50);
   assert.ok(position.entryFees > 0);
   assert.ok(position.fills.every(fill => fill.expectedEdge > 0));
 });
 
-test('version-eight paper history and open positions restore without a reset', () => {
+test('version-nine paper history and open positions restore without a reset', () => {
   const bot = new ClobDipStrategyBot({
     indicator: fakeIndicator(),
     now: () => START + 10_000,
@@ -241,7 +241,7 @@ test('version-eight paper history and open positions restore without a reset', (
   }));
   const saved = {
     strategyId: STRATEGY.id,
-    strategyVersion: 8,
+    strategyVersion: 9,
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {

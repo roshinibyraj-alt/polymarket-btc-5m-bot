@@ -61,7 +61,7 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /Indicator components/);
   assert.match(html, /Polymarket price to beat/);
   assert.match(html, /Chainlink price-to-beat reference/);
-  assert.match(html, /1% of available paper cash/);
+  assert.match(html, /fixed \$50/);
   assert.match(html, /1 total \/ window/);
   assert.match(html, /one entry total per five-minute window/i);
   assert.match(html, /no separate \$0\.10 entry-price floor/i);

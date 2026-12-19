@@ -20,7 +20,7 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 9,
+  version: 10,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -28,12 +28,12 @@ const STRATEGY = Object.freeze({
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: 300_000,
   maxEntriesPerWindow: 1,
-  riskBudgetPercent: 0.01,
+  fixedStakeUsd: 50,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
   entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter at most once per five-minute window only when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees.',
-  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees. Cap total entry cost at 1% of available paper cash, including fees. Paper-only; no live orders.',
+  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees. Cap total entry cost at $50 including fees and available cash. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
 });
@@ -325,7 +325,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = this.accounts['5m'];
     const availableBook = this.entryBook(record, market, side);
     const conservativeProbability = Math.max(0, Number(signal.sideProbability) - STRATEGY.modelUncertaintyHaircut);
-    const riskBudget = Math.min(account.cash, Math.max(0, account.cash * STRATEGY.riskBudgetPercent));
+    const riskBudget = Math.min(account.cash, STRATEGY.fixedStakeUsd);
     const fees = feeSchedule(market);
     const bestAskFee = fees && ask > 0 ? unitFee(ask, fees) : null;
     const bestAskEdge = bestAskFee == null ? null : conservativeProbability - ask - bestAskFee;
@@ -399,9 +399,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       expectedEdge: plan.expectedEdge,
       signalConfidence: signal.confidence,
       signalReason: signal.reason,
-      stakePercent: STRATEGY.riskBudgetPercent,
+      stakePercent: null,
       riskBudget,
-      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per window, capped at 1% of available paper cash including fees.',
+      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per window, capped at $50 including fees.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -640,7 +640,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       .some(trade => Number(trade.windowStart) === Number(market.start)));
     const entryUsed = Boolean(schedule?.entryUsed || hasWindowTrade);
     const nextStakeUsd = market && !entryUsed && Number(market.start) >= this.strategyActivatedAt
-      ? Math.min(account.cash, Math.max(0, account.cash * STRATEGY.riskBudgetPercent))
+      ? Math.min(account.cash, STRATEGY.fixedStakeUsd)
       : null;
     const nextSide = schedule?.indicator?.side || schedule?.indicator?.candidateSide;
     const nextQuote = nextSide && market && this.freshQuote(record, market, nextSide, now)
@@ -678,7 +678,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       priceToBeatError: this.openingReferenceErrors.get(Number(market.start)) || null,
       nextEntryShares: estimatedSharesAtBestAsk,
       nextStakeUsd,
-      riskBudgetPercent: STRATEGY.riskBudgetPercent,
+      fixedStakeUsd: STRATEGY.fixedStakeUsd,
       entryAttempts: schedule?.attempts || {},
       quotes: Object.fromEntries(SIDES.map((side) => {
         const current = record.quotes[side];

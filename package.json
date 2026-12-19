@@ -2,7 +2,7 @@
   "name": "polymarket-btc-directional-indicator-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute directional indicator using Polymarket's Chainlink price-to-beat reference and a 1% cash risk cap.",
+  "description": "Paper-only BTC 5-minute directional indicator using Polymarket's Chainlink price-to-beat reference and a fixed $50 entry cap.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
