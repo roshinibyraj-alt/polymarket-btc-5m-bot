@@ -4,7 +4,7 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const { ClobBtcDirectionalIndicator } = require('./clob-btc-directional-indicator');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-indicator-fixed50-reset-20261219-v2';
+const RESET_REQUEST_ID = 'polymarket-btc5m-indicator-fixed50-reset-20261219-v3';
 const PAPER_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
@@ -17,7 +17,7 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 6,
+  version: 7,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -25,9 +25,10 @@ const STRATEGY = Object.freeze({
   startingCapital: STARTING_CAPITAL,
   maxEntriesPerWindow: null,
   fixedStakeUsd: 50,
+  minimumEntryPrice: 0.10,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
-  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then allow one entry per directional side change when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Brief no-signal gaps and edge fluctuations do not retrigger the same side. Size from positive-edge visible depth, capped at $50 total cost including fees per trigger and available cash.',
+  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then allow one entry per directional side change when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Block a planned trade if its average entry price is below $0.10; exactly $0.10 is allowed. Brief no-signal gaps and edge fluctuations do not retrigger the same side. Size from positive-edge visible depth, capped at $50 total cost including fees per trigger and available cash.',
   execution: 'Use Binance BTCUSDT public aggregate trades and one-minute klines as explicitly labeled spot proxies for indicator inputs. Use only fresh Polymarket CLOB asks for paper execution, visible depth, and actual market fees. Do not send live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
@@ -296,6 +297,29 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
+    if (plan.entryPrice + EPS < STRATEGY.minimumEntryPrice) {
+      const reason = `Entry blocked: planned average fill price $${plan.entryPrice.toFixed(4)} is below the $${STRATEGY.minimumEntryPrice.toFixed(2)} minimum. This signal can retry if its average price rises.`;
+      schedule.attempts.last = {
+        status: 'ENTRY_PRICE_BELOW_MINIMUM',
+        at: now,
+        side,
+        ask,
+        averageEntryPrice: plan.entryPrice,
+        minimumEntryPrice: STRATEGY.minimumEntryPrice,
+        reason,
+      };
+      this.recordDecision(record, 'ENTRY_BLOCKED_PRICE_FLOOR', reason, {
+        side,
+        ask,
+        averageEntryPrice: plan.entryPrice,
+        minimumEntryPrice: STRATEGY.minimumEntryPrice,
+        expectedEdge: plan.expectedEdge,
+        indicator: signal,
+        riskBudget,
+      });
+      return;
+    }
+
     signal.bestAskEdge = bestAskEdge;
     signal.expectedEdge = plan.expectedEdge;
     const position = {
@@ -337,7 +361,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       signalReason: signal.reason,
       stakePercent: null,
       riskBudget,
-      entryReason: 'Tick-driven BTC directional approximation; one fee- and uncertainty-adjusted CLOB paper entry capped at $50 total cost including fees per fresh signal.',
+      entryReason: 'Tick-driven BTC directional approximation; one fee- and uncertainty-adjusted CLOB paper entry per fresh signal, with average entry at or above $0.10 and a $50 total-cost cap including fees.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };

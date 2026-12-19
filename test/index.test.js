@@ -123,7 +123,8 @@ test('target uses paper-only $10,000 capital and fixed $50 fresh-signal stakes',
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
   assert.equal(STRATEGY.maxEntriesPerWindow, null);
-  assert.equal(STRATEGY.version, 6);
+  assert.equal(STRATEGY.minimumEntryPrice, 0.10);
+  assert.equal(STRATEGY.version, 7);
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
@@ -181,6 +182,18 @@ test('a new signal waits for positive edge and can enter later without an extra 
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   f.evaluate(2, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
+});
+
+test('blocks an average entry below $0.10 and allows the same signal at $0.10', () => {
+  const f = fixture();
+  f.evaluate(1, { upAsk: 0.09, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_BLOCKED_PRICE_FLOOR');
+  assert.equal(f.bot.records['5m'].decision.averageEntryPrice, 0.09);
+
+  f.evaluate(2, { upAsk: 0.10, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.10);
 });
 
 test('a changed indicator side creates a fresh entry signal within the same window', () => {
@@ -261,7 +274,7 @@ test('a new reset request archives the current paper ledger and starts at $10,00
   const oldLedger = {
     strategyId: STRATEGY.id,
     strategyVersion: 5,
-    historyResetRequestId: 'polymarket-btc5m-indicator-fixed50-reset-20261219-v1',
+    historyResetRequestId: 'polymarket-btc5m-indicator-fixed50-reset-20261219-v2',
     accounts: {
       '5m': {
         initialCapital: 1000,
