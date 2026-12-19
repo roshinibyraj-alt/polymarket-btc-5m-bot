@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-tail-sweeper-paper",
+  "name": "polymarket-btc-directional-indicator-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute Tail Sweeper with independent time checkpoints.",
+  "description": "Paper-only BTC 5-minute directional indicator with fixed $50 per fresh signal.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

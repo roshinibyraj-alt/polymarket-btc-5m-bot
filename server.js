@@ -4,7 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'tail-sweeper-dashboard.html'));
+const INDEX_HTML = fs.readFileSync(path.join(__dirname, 'public', 'autonomous-model-dashboard.html'));
 
 function sendJson(response, status, body) {
   response.writeHead(status, {
@@ -20,16 +20,17 @@ function startServer(bot, port, { listen = true } = {}) {
     const pathname = new URL(request.url, 'http://localhost').pathname;
     if (pathname === '/api/healthz') {
       const state = bot.snapshot();
-      const healthy = ['running', 'running_with_warnings'].includes(state.status);
+      const healthy = ['running', 'running_with_warnings'].includes(String(state.status).toLowerCase());
       sendJson(response, healthy ? 200 : 503, {
         ok: healthy,
         mode: state.mode,
         status: state.status,
+        modelStatus: state.model?.status,
         now: state.now,
       });
       return;
     }
-    if (pathname === '/api/state') {
+    if (pathname === '/api/state' || pathname === '/api/dashboard-state') {
       sendJson(response, 200, bot.snapshot());
       return;
     }

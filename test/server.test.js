@@ -17,6 +17,9 @@ test('state endpoint returns the current paper strategy without caching', async 
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), expected);
   assert.equal(response.headers.get('cache-control'), 'no-store');
+  const dashboardResponse = await fetch(`http://127.0.0.1:${server.address().port}/api/dashboard-state`);
+  assert.equal(dashboardResponse.status, 200);
+  assert.deepEqual(await dashboardResponse.json(), expected);
 });
 
 test('health endpoint reports a running paper service without secrets', async (t) => {
@@ -45,29 +48,26 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows Tail Sweeper rules, paper mode, and mobile-first trading state', async (t) => {
+test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trading state', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC Tail Sweeper/);
-  assert.match(html, /Settled equity/);
-  assert.match(html, /renderCurve/);
-  assert.match(html, /60-second BTC-USD TWAP/i);
-  assert.match(html, /120, 60, and 30 seconds remaining/);
-  assert.match(html, /Coinbase BTC-USD is a public proxy, not Polymarket.s Chainlink settlement feed/i);
-  assert.match(html, /best ask is below \$0\.50, \$0\.60, or \$0\.70/i);
-  assert.match(html, /at or below that checkpoint.s cap/i);
-  assert.match(html, /up to \$25 including estimated taker fees/i);
-  assert.match(html, /hold to official market settlement/i);
-  assert.match(html, /Entry checkpoints/);
+  assert.match(html, /BTC direction paper bot/);
+  assert.match(html, /Settled balance/);
+  assert.match(html, /Paper equity/);
+  assert.match(html, /Indicator components/);
+  assert.match(html, /Binance spot proxy/);
+  assert.match(html, /\$50 total cost including fees per trigger/);
+  assert.match(html, /One per fresh signal/);
+  assert.match(html, /hold positions to official market resolution/i);
   assert.match(html, /Open positions/);
   assert.match(html, /PAPER ONLY/);
-  assert.match(html, /api\/state/);
+  assert.match(html, /api\/dashboard-state/);
   assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /Resting \$0\.70 entry|anti-martingale|take-profit limit/i);
+  assert.doesNotMatch(html, /Tail Sweeper|Resting \$0\.70 entry|anti-martingale|take-profit limit/i);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

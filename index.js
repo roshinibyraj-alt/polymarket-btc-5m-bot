@@ -3,16 +3,20 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
-const {
-  TailSweeperBot,
-  STRATEGY,
-  HISTORY_RESET_REQUEST_ID,
-  PAPER_LEDGER_FILENAME,
-  PREVIOUS_PAPER_LEDGER_FILENAMES,
-} = require('./tail-sweeper-bot');
+const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
 const startServer = require('./server');
 
-async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQUEST_ID) {
+const STRATEGY = ClobDipStrategyBot.STRATEGY;
+const RESET_REQUEST_ID = ClobDipStrategyBot.RESET_REQUEST_ID;
+const PAPER_LEDGER_FILENAME = ClobDipStrategyBot.PAPER_LEDGER_FILENAME;
+const PREVIOUS_PAPER_LEDGER_FILENAMES = [
+  'btc-5m-tail-sweeper-paper-v1.json',
+  'btc-5m-limit-martingale-paper-v2.json',
+  'btc-5m-limit-martingale-paper-v1.json',
+  'top-movers-paper-v5.json',
+];
+
+async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID) {
   try {
     const contents = await fs.promises.readFile(previousPath, 'utf8');
     const saved = JSON.parse(contents);
@@ -24,11 +28,15 @@ async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQ
       if (error.code !== 'EEXIST') throw error;
     }
     return {
+      saved: oldState,
+      archivePath,
       requestId,
       archived: true,
       archiveName: path.basename(archivePath),
       previousStrategyId: oldState?.strategyId || null,
-      previousTradeCount: Array.isArray(oldState?.trades) ? oldState.trades.length : 0,
+      previousTradeCount: Array.isArray(oldState?.trades)
+        ? oldState.trades.length
+        : Number(oldState?.account?.totalTrades) || 0,
       previousTradeCounter: Number(oldState?.tradeCounter) || 0,
       previousOpenPositionCount: Array.isArray(oldState?.positions) ? oldState.positions.length : 0,
       previousCash: Number(oldState?.account?.cash) || 0,
@@ -37,6 +45,8 @@ async function archivePreviousLedger(previousPath, requestId = HISTORY_RESET_REQ
   } catch (error) {
     if (error.code === 'ENOENT') {
       return {
+        saved: null,
+        archivePath: null,
         requestId,
         archived: false,
         archiveName: null,
@@ -60,10 +70,11 @@ async function startApplication({
   bot = null,
   marketData = null,
   priceFeed = null,
+  indicator = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the Tail Sweeper strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the BTC indicator strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -74,34 +85,62 @@ async function startApplication({
   const resolvedStore = store || new PaperLedgerStore(
     path.join(stateDir, PAPER_LEDGER_FILENAME),
   );
-  let resetMetadata = null;
-  if (!store && !fs.existsSync(resolvedStore.filePath)) {
-    const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
-      .map((filename) => path.join(stateDir, filename));
-    const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
-      || previousLedgerPaths[previousLedgerPaths.length - 1];
-    resetMetadata = await archivePreviousLedger(previousLedgerPath, HISTORY_RESET_REQUEST_ID);
-  }
   if (railwayRuntime && !fs.existsSync(stateDir)) {
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedBot = bot || new TailSweeperBot({
+  const resolvedBot = bot || new ClobDipStrategyBot({
     marketData: marketData || undefined,
-    priceFeed: priceFeed || undefined,
-    store: resolvedStore,
-    historyReset: resetMetadata,
+    btcFeed: priceFeed || undefined,
+    indicator: indicator || undefined,
+    ledgerStore: resolvedStore,
   });
-  await resolvedBot.initialize();
+  const savedLedger = resolvedStore.load?.() || null;
+  if (savedLedger) {
+    if (savedLedger.strategyId !== STRATEGY.id
+      || savedLedger.historyResetRequestId !== RESET_REQUEST_ID) {
+      throw new Error(`Unexpected paper ledger ${savedLedger.strategyId || 'unknown'}; it was left untouched.`);
+    }
+    resolvedBot.restoreLedger(savedLedger);
+  } else {
+    const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
+      .map((filename) => path.join(stateDir, filename));
+    const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
+      || previousLedgerPaths[previousLedgerPaths.length - 1];
+    const archived = await archivePreviousLedger(previousLedgerPath, RESET_REQUEST_ID);
+    const previousTradeCount = archived.previousTradeCount || 0;
+    const previousOpenPositionCount = archived.previousOpenPositionCount || 0;
+    const ledgerForReset = archived.saved ? {
+      strategyId: archived.previousStrategyId,
+      accounts: {
+        '5m': {
+          history: Array(previousTradeCount).fill(null),
+          positions: Array(previousOpenPositionCount).fill(null),
+        },
+      },
+    } : null;
+    resolvedBot.resetPaperHistory(ledgerForReset, archived.archivePath, RESET_REQUEST_ID);
+    resolvedBot.ledgerReset = {
+      ...resolvedBot.ledgerReset,
+      archived: archived.archived,
+      archiveFile: archived.archiveName,
+      archivedClosed: previousTradeCount,
+      archivedOpen: previousOpenPositionCount,
+      previousCash: archived.previousCash,
+    };
+    await resolvedBot.flushLedger();
+  }
+
   resolvedBot.start();
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using Tail Sweeper ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using BTC indicator ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {
-      await resolvedBot.stopAndFlush();
+      resolvedBot.stop();
+      await resolvedBot.flushLedger();
     } catch (error) {
       console.error(`[paper-state] final save failed: ${error.message || String(error)}`);
     }
@@ -120,4 +159,10 @@ if (require.main === module) {
   });
 }
 
-module.exports = { startApplication, archivePreviousLedger };
+module.exports = {
+  startApplication,
+  archivePreviousLedger,
+  STRATEGY,
+  PAPER_LEDGER_FILENAME,
+  PREVIOUS_PAPER_LEDGER_FILENAMES,
+};
