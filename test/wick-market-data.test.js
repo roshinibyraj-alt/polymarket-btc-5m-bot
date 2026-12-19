@@ -61,3 +61,67 @@ test('Gamma market loader supports all four requested assets and maps UP/DOWN to
     global.fetch = originalFetch;
   }
 });
+
+test('Polymarket price-to-beat lookup requires BTC Chainlink TWAP rules and the exact window', async () => {
+  const start = 1_800_000_000_000;
+  const now = start + 20_000;
+  const originalFetch = global.fetch;
+  let requestedUrl;
+  global.fetch = async url => {
+    requestedUrl = new URL(url);
+    return {
+      ok: true,
+      json: async () => ({ openPrice: '101234.56', timestamp: now }),
+    };
+  };
+  try {
+    const reference = await marketData.getBtcPriceToBeat({
+      start,
+      end: start + 300_000,
+      raw: {
+        description: 'Bitcoin price is resolved from Chainlink using a 60 second TWAP.',
+        resolutionSource: 'Chainlink 60-second TWAP',
+      },
+    }, now);
+    assert.equal(requestedUrl.origin, 'https://polymarket.com');
+    assert.equal(requestedUrl.pathname, '/api/crypto/crypto-price');
+    assert.equal(requestedUrl.searchParams.get('symbol'), 'BTC');
+    assert.equal(requestedUrl.searchParams.get('eventStartTime'), new Date(start).toISOString());
+    assert.equal(requestedUrl.searchParams.get('variant'), 'fiveminute');
+    assert.equal(reference.price, 101234.56);
+    assert.equal(reference.referenceTimestamp, start);
+    assert.equal(reference.source, 'POLYMARKET_CHAINLINK_OPEN_REFERENCE');
+  } finally {
+    global.fetch = originalFetch;
+  }
+});
+
+test('price-to-beat lookup fails closed for unsupported resolution rules or stale references', async () => {
+  const start = 1_800_000_000_000;
+  const market = {
+    start,
+    end: start + 300_000,
+    raw: { description: 'Bitcoin price from Chainlink TWAP', resolutionSource: '60-second TWAP' },
+  };
+  await assert.rejects(
+    marketData.getBtcPriceToBeat({
+      ...market,
+      raw: { description: 'Bitcoin price from an unsupported oracle', resolutionSource: '60-second TWAP' },
+    }, start + 10_000),
+    /Unsupported BTC market resolution rules/,
+  );
+
+  const originalFetch = global.fetch;
+  global.fetch = async () => ({
+    ok: true,
+    json: async () => ({ openPrice: '101234.56', timestamp: start - 100_000 }),
+  });
+  try {
+    await assert.rejects(
+      marketData.getBtcPriceToBeat(market, start + 10_000),
+      /Missing or stale official BTC opening reference/,
+    );
+  } finally {
+    global.fetch = originalFetch;
+  }
+});

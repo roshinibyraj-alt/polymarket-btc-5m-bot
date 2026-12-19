@@ -13,6 +13,7 @@ const COMPONENT_WEIGHTS = Object.freeze({
   rsiMomentum: 10,
   breakoutConfirmation: 5,
 });
+const MINIMUM_SIDE_PROBABILITY = 0.5;
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const finite = Number.isFinite;
@@ -80,6 +81,7 @@ function evaluateDirectionalIndicator({
   minuteCandles,
   now,
   previousProbabilities = [],
+  openingReference = null,
 }) {
   const blocked = (status, reason, extras = {}) => ({ status, reason, at: now, ...extras });
 
@@ -102,15 +104,30 @@ function evaluateDirectionalIndicator({
   }
 
   const currentCandle = feed.currentCandle;
-  const windowOpen = Number(currentCandle?.open);
-  if (Number(currentCandle?.start) !== start || !(windowOpen > 0)
+  const binanceWindowOpen = Number(currentCandle?.open);
+  if (Number(currentCandle?.start) !== start || !(binanceWindowOpen > 0)
     || currentCandle?.openSource !== 'BINANCE_KLINE') {
     return blocked('WAITING_FOR_WINDOW_OPEN', 'Waiting for the matching Binance five-minute candle open; this is a spot proxy, not Chainlink.', {
       spot,
       tickAgeMs,
-      windowOpen: windowOpen > 0 ? windowOpen : null,
+      windowOpen: binanceWindowOpen > 0 ? binanceWindowOpen : null,
       priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
     });
+  }
+  const windowOpen = Number(openingReference?.price);
+  if (Number(openingReference?.start) !== start || !(windowOpen > 0)) {
+    return blocked(
+      'WAITING_FOR_REFERENCE',
+      'Waiting for Polymarket’s official price-to-beat reference for this exact window.',
+      {
+        spot,
+        tickAgeMs,
+        binanceWindowOpen,
+        windowOpen: null,
+        priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
+        openingReferenceSource: null,
+      },
+    );
   }
 
   const closedCandles = (minuteCandles || [])
@@ -160,7 +177,9 @@ function evaluateDirectionalIndicator({
     volatilityPerMinute ** 2 * Math.max(remainingSeconds, 1) / 60
       + Math.max(atr * 0.15, spot * 0.00003) ** 2,
   );
-  const upProbability = clamp(cdf((spot - windowOpen) / probabilityStd), 0.02, 0.98);
+  const referenceAdjustedSpot = windowOpen + (spot - binanceWindowOpen);
+  const distanceFromBeat = referenceAdjustedSpot - windowOpen;
+  const upProbability = clamp(cdf(distanceFromBeat / probabilityStd), 0.02, 0.98);
   const priorProbability = [...previousProbabilities].reverse().find(sample => (
     now - Number(sample.at) >= 8_000
     && now - Number(sample.at) <= 20_000
@@ -220,8 +239,11 @@ function evaluateDirectionalIndicator({
   const confidence = side === 'UP' ? upScore : downScore;
   const sideProbability = side === 'UP' ? upProbability : 1 - upProbability;
   const scoreGap = Math.abs(upScore - downScore);
-  const status = 'SIGNAL';
-  const reason = `${side} candidate from the higher weighted technical score (${confidence.toFixed(1)} vs ${Math.min(upScore, downScore).toFixed(1)}); modeled side probability ${(sideProbability * 100).toFixed(1)}%.`;
+  const directionConfirmed = sideProbability > MINIMUM_SIDE_PROBABILITY;
+  const status = directionConfirmed ? 'SIGNAL' : 'NO_SIGNAL';
+  const reason = directionConfirmed
+    ? `${side} candidate from the higher weighted technical score (${confidence.toFixed(1)} vs ${Math.min(upScore, downScore).toFixed(1)}); reference-adjusted side probability ${(sideProbability * 100).toFixed(1)}% confirms direction.`
+    : `${side} has the higher technical score (${confidence.toFixed(1)}), but the reference-adjusted probability favors the opposite side; entry blocked.`;
 
   const componentDetails = Object.fromEntries(
     Object.entries(upSupports).map(([key, value]) => [key, {
@@ -234,7 +256,7 @@ function evaluateDirectionalIndicator({
     status,
     reason,
     at: now,
-    side: status === 'SIGNAL' ? side : null,
+    side: directionConfirmed ? side : null,
     candidateSide: side,
     confidence: Number(confidence.toFixed(2)),
     upScore: Number(upScore.toFixed(2)),
@@ -247,7 +269,11 @@ function evaluateDirectionalIndicator({
     probabilityAccelerationReady: Boolean(priorProbability),
     spot,
     windowOpen,
-    distanceUsd: spot - windowOpen,
+    binanceWindowOpen,
+    referenceAdjustedSpot,
+    distanceUsd: distanceFromBeat,
+    openingReferenceAt: Number(openingReference.at) || null,
+    openingReferenceSource: openingReference.source || 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
     secondsRemaining: Number(remainingSeconds.toFixed(1)),
     tickAgeMs,
     atrUsd: Number(atr.toFixed(4)),
@@ -260,7 +286,7 @@ function evaluateDirectionalIndicator({
     components: componentDetails,
     historyCandles: closedCandles.length,
     priceSource: 'BINANCE_BTCUSDT_SPOT_PROXY',
-    warning: 'Documented-rule approximation only; the confidence score is not a measured win probability and Binance spot is not Chainlink settlement data.',
+    warning: 'Documented-rule approximation only; the confidence score is not a measured win probability. Binance BTCUSDT movement is a proxy, not Chainlink settlement data.',
   };
 }
 
@@ -349,7 +375,7 @@ class ClobBtcDirectionalIndicator {
     }
   }
 
-  evaluate(market, now = this.now(), previousProbabilities = []) {
+  evaluate(market, now = this.now(), previousProbabilities = [], openingReference = null) {
     if (this.historyUpdatedAt == null || now - this.historyUpdatedAt > 120_000) {
       return {
         status: 'WAITING_FOR_HISTORY',
@@ -364,6 +390,7 @@ class ClobBtcDirectionalIndicator {
       minuteCandles: this.minuteCandles,
       now,
       previousProbabilities,
+      openingReference,
     });
   }
 
@@ -371,7 +398,7 @@ class ClobBtcDirectionalIndicator {
     const feed = this.feed.snapshot();
     return {
       source: 'Binance BTCUSDT aggregate trades and one-minute klines',
-      priceSource: 'Binance BTCUSDT spot proxy; not Chainlink',
+      priceSource: 'Binance BTCUSDT movement proxy; Polymarket official Chainlink window reference',
       status: feed.status,
       historyStatus: this.historyStatus,
       historyCandles: this.minuteCandles.length,
@@ -395,4 +422,5 @@ module.exports = {
   calculateRsi,
   evaluateDirectionalIndicator,
   weightedScore,
+  MINIMUM_SIDE_PROBABILITY,
 };
