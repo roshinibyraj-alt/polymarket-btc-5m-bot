@@ -61,7 +61,8 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /Indicator components/);
   assert.match(html, /Binance spot proxy/);
   assert.match(html, /\$50 total cost including fees per trigger/);
-  assert.match(html, /Once per side change/);
+  assert.match(html, /5 UP \+ 5 DOWN \/ window/);
+  assert.match(html, /up to five UP entries and five DOWN entries per window/i);
   assert.match(html, /no-signal gaps and edge fluctuations alone do not retrigger/i);
   assert.match(html, /average entry below \$0\.10; exactly \$0\.10 is allowed/i);
   assert.match(html, /hold positions to official market resolution/i);

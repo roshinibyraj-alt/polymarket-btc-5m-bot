@@ -122,9 +122,10 @@ test('target uses paper-only $10,000 capital and fixed $50 fresh-signal stakes',
   assert.equal(state.accounts['5m'].cash, 10000);
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
-  assert.equal(STRATEGY.maxEntriesPerWindow, null);
+  assert.equal(STRATEGY.maxEntriesPerWindow, 10);
+  assert.equal(STRATEGY.maxEntriesPerSide, 5);
   assert.equal(STRATEGY.minimumEntryPrice, 0.10);
-  assert.equal(STRATEGY.version, 7);
+  assert.equal(STRATEGY.version, 8);
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
@@ -207,6 +208,83 @@ test('a changed indicator side creates a fresh entry signal within the same wind
   );
 });
 
+test('UP and DOWN each allow five distinct signal-triggered entries per window', () => {
+  const f = fixture({ cash: 1000 });
+  const sides = ['UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN'];
+
+  sides.forEach((side, index) => {
+    f.setSide(side);
+    f.evaluate(index + 1, {
+      upAsk: side === 'UP' ? 0.4 : 0.6,
+      downAsk: side === 'DOWN' ? 0.4 : 0.6,
+    });
+  });
+
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.deepEqual(f.bot.windowSchedules[String(START)].entryCountsBySide, { UP: 5, DOWN: 5 });
+
+  f.setSide('UP');
+  f.evaluate(11, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
+  f.evaluate(11.5, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIGNAL_ALREADY_TRIGGERED');
+
+  f.setSide('DOWN');
+  f.evaluate(12, { upAsk: 0.6, downAsk: 0.4 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
+});
+
+test('per-side entry limits survive a restart during the same window', () => {
+  const f = fixture({ cash: 1000 });
+  const sides = ['UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN'];
+  sides.forEach((side, index) => {
+    f.setSide(side);
+    f.evaluate(index + 1, {
+      upAsk: side === 'UP' ? 0.4 : 0.6,
+      downAsk: side === 'DOWN' ? 0.4 : 0.6,
+    });
+  });
+
+  const saved = {
+    strategyId: STRATEGY.id,
+    strategyVersion: STRATEGY.version,
+    historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
+    accounts: f.bot.accounts,
+    events: f.bot.events,
+    tradeSequence: f.bot.tradeSequence,
+    windowSchedules: f.bot.windowSchedules,
+  };
+  let now = START + 11_000;
+  const restored = new ClobDipStrategyBot({
+    indicator: fakeIndicator((at) => makeSignal(at, 'UP')),
+    now: () => now,
+    ledgerStore: { save: async () => {} },
+  });
+  restored.strategyActivatedAt = START;
+  restored.restoreLedger(saved);
+  restored.records['5m'].market = f.market;
+  restored.records['5m'].quotes.UP = quote({
+    asset_id: f.market.tokens.UP,
+    timestamp: now,
+    bids: [{ price: '0.39', size: '1000' }],
+    asks: [{ price: '0.4', size: '1000' }],
+  }, f.market, 'UP', now);
+  restored.records['5m'].quotes.DOWN = quote({
+    asset_id: f.market.tokens.DOWN,
+    timestamp: now,
+    bids: [{ price: '0.39', size: '1000' }],
+    asks: [{ price: '0.4', size: '1000' }],
+  }, f.market, 'DOWN', now);
+
+  restored.consider('5m', now);
+  assert.equal(restored.accounts['5m'].positions.length, 10);
+  assert.equal(restored.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
+  assert.deepEqual(restored.windowSchedules[String(START)].entryCountsBySide, { UP: 5, DOWN: 5 });
+});
+
 test('the $50 trigger cap includes actual taker fees and visible depth', () => {
   const f = fixture({ feesEnabled: true });
   f.evaluate(1, {
@@ -273,8 +351,8 @@ test('a new reset request archives the current paper ledger and starts at $10,00
   const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
   const oldLedger = {
     strategyId: STRATEGY.id,
-    strategyVersion: 5,
-    historyResetRequestId: 'polymarket-btc5m-indicator-fixed50-reset-20261219-v2',
+    strategyVersion: 7,
+    historyResetRequestId: 'polymarket-btc5m-indicator-fixed50-reset-20261219-v3',
     accounts: {
       '5m': {
         initialCapital: 1000,
