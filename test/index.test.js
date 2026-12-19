@@ -123,10 +123,10 @@ test('target uses paper-only $1,000 capital and fixed $50 fresh-signal stakes', 
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
   assert.equal(STRATEGY.maxEntriesPerWindow, null);
-  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.version, 4);
 });
 
-test('one persistent qualifying signal triggers once, then a fresh signal may enter again', () => {
+test('one directional signal cannot repeat when its edge flickers in and out', () => {
   const f = fixture();
   f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
@@ -141,8 +141,22 @@ test('one persistent qualifying signal triggers once, then a fresh signal may en
   f.evaluate(3, { upAsk: 0.51, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   f.evaluate(4, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+
+  f.setSignalStatus('NO_SIGNAL');
+  f.evaluate(5, { upAsk: 0.4, downAsk: 0.6 });
+  f.setSignalStatus('SIGNAL');
+  f.evaluate(6, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
   assert.ok(f.bot.accounts['5m'].positions.every(position => position.totalCost <= 50));
+});
+
+test('a new signal waits for positive edge and can enter later without an extra entry', () => {
+  const f = fixture();
+  f.evaluate(1, { upAsk: 0.51, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  f.evaluate(2, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
 });
 
 test('a changed indicator side creates a fresh entry signal within the same window', () => {
