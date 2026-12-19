@@ -437,9 +437,10 @@ class ClobDipStrategyBot extends CalibratedBot {
 
   restoreLedger(saved) {
     const account = saved?.accounts?.['5m'];
+    const strategyVersion = Number(saved?.strategyVersion);
     if (saved?.strategyId !== STRATEGY.id
       || saved?.historyResetRequestId !== RESET_REQUEST_ID
-      || ![1, STRATEGY.version].includes(Number(saved?.strategyVersion))
+      || !Number.isInteger(strategyVersion) || strategyVersion < 1 || strategyVersion > STRATEGY.version
       || !account || Number(account.initialCapital) !== STARTING_CAPITAL
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)

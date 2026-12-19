@@ -126,6 +126,30 @@ test('target uses paper-only $1,000 capital and fixed $50 fresh-signal stakes', 
   assert.equal(STRATEGY.version, 4);
 });
 
+test('restart restores a ledger from the previous indicator version without resetting it', () => {
+  const bot = new ClobDipStrategyBot({ indicator: fakeIndicator() });
+  const saved = {
+    strategyId: STRATEGY.id,
+    strategyVersion: 3,
+    historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
+    accounts: {
+      '5m': {
+        initialCapital: 1000,
+        cash: 750,
+        positions: [],
+        history: [],
+        equityCurve: [],
+      },
+    },
+    events: [],
+    tradeSequence: 5,
+    windowSchedules: {},
+  };
+  assert.doesNotThrow(() => bot.restoreLedger(saved));
+  assert.equal(bot.accounts['5m'].cash, 750);
+  assert.equal(bot.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+});
+
 test('one directional signal cannot repeat when its edge flickers in and out', () => {
   const f = fixture();
   f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
