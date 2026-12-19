@@ -16,6 +16,34 @@ const PREVIOUS_PAPER_LEDGER_FILENAMES = [
   'top-movers-paper-v5.json',
 ];
 
+function countArchivedOpenPositions(oldState) {
+  if (!Array.isArray(oldState?.positions)) return 0;
+  return oldState.positions.filter((position) => {
+    const status = String(position?.status || 'OPEN').toUpperCase();
+    const remainingShares = Number(position?.remainingShares ?? position?.shares ?? 1);
+    return ['OPEN', 'PENDING_RESOLUTION'].includes(status)
+      && Number.isFinite(remainingShares) && remainingShares > 1e-7;
+  }).length;
+}
+
+async function readArchiveCounts(stateDir, reset) {
+  const archiveName = reset?.archiveFile;
+  if (!archiveName || path.basename(archiveName) !== archiveName) return null;
+  try {
+    const saved = JSON.parse(await fs.promises.readFile(path.join(stateDir, archiveName), 'utf8'));
+    const oldState = saved?.state || saved;
+    return {
+      archivedClosed: Array.isArray(oldState?.trades)
+        ? oldState.trades.length
+        : Number(oldState?.account?.totalTrades) || 0,
+      archivedOpen: countArchivedOpenPositions(oldState),
+    };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw new Error(`Could not read archived paper history metadata: ${error.message || String(error)}`);
+  }
+}
+
 async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID) {
   try {
     const contents = await fs.promises.readFile(previousPath, 'utf8');
@@ -38,7 +66,7 @@ async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID)
         ? oldState.trades.length
         : Number(oldState?.account?.totalTrades) || 0,
       previousTradeCounter: Number(oldState?.tradeCounter) || 0,
-      previousOpenPositionCount: Array.isArray(oldState?.positions) ? oldState.positions.length : 0,
+      previousOpenPositionCount: countArchivedOpenPositions(oldState),
       previousCash: Number(oldState?.account?.cash) || 0,
       at: Date.now(),
     };
@@ -102,6 +130,15 @@ async function startApplication({
       throw new Error(`Unexpected paper ledger ${savedLedger.strategyId || 'unknown'}; it was left untouched.`);
     }
     resolvedBot.restoreLedger(savedLedger);
+    const archiveCounts = await readArchiveCounts(stateDir, resolvedBot.ledgerReset);
+    if (archiveCounts && (
+      archiveCounts.archivedClosed !== resolvedBot.ledgerReset?.archivedClosed
+      || archiveCounts.archivedOpen !== resolvedBot.ledgerReset?.archivedOpen
+    )) {
+      resolvedBot.ledgerReset = { ...resolvedBot.ledgerReset, ...archiveCounts };
+      resolvedBot.dirty = true;
+      await resolvedBot.flushLedger();
+    }
   } else {
     const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
       .map((filename) => path.join(stateDir, filename));
