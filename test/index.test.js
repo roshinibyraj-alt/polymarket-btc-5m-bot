@@ -123,14 +123,14 @@ test('target uses paper-only $1,000 capital and fixed $50 fresh-signal stakes', 
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
   assert.equal(STRATEGY.maxEntriesPerWindow, null);
-  assert.equal(STRATEGY.version, 4);
+  assert.equal(STRATEGY.version, 5);
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
   const bot = new ClobDipStrategyBot({ indicator: fakeIndicator() });
   const saved = {
     strategyId: STRATEGY.id,
-    strategyVersion: 3,
+    strategyVersion: 4,
     historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
     accounts: {
       '5m': {
@@ -150,7 +150,7 @@ test('restart restores a ledger from the previous indicator version without rese
   assert.equal(bot.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
 });
 
-test('one directional signal cannot repeat when its edge flickers in and out', () => {
+test('same side cannot repeat when edge or signal status briefly flickers', () => {
   const f = fixture();
   f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
@@ -171,7 +171,7 @@ test('one directional signal cannot repeat when its edge flickers in and out', (
   f.evaluate(5, { upAsk: 0.4, downAsk: 0.6 });
   f.setSignalStatus('SIGNAL');
   f.evaluate(6, { upAsk: 0.4, downAsk: 0.6 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.ok(f.bot.accounts['5m'].positions.every(position => position.totalCost <= 50));
 });
 

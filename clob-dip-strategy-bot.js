@@ -17,7 +17,7 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 4,
+  version: 5,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -27,7 +27,7 @@ const STRATEGY = Object.freeze({
   fixedStakeUsd: 50,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
-  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then allow one entry per new directional signal when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. A signal is new when direction changes or disappears and returns; edge fluctuations alone do not retrigger. Size from positive-edge visible depth, capped at $50 total cost including fees per trigger and available cash.',
+  entryRule: 'Re-evaluate on each fresh Binance trade tick and CLOB book refresh. Use the weighted indicator to choose a side, then allow one entry per directional side change when conservative modeled probability exceeds the executable ask plus the actual fee and a 5-point uncertainty haircut. Brief no-signal gaps and edge fluctuations do not retrigger the same side. Size from positive-edge visible depth, capped at $50 total cost including fees per trigger and available cash.',
   execution: 'Use Binance BTCUSDT public aggregate trades and one-minute klines as explicitly labeled spot proxies for indicator inputs. Use only fresh Polymarket CLOB asks for paper execution, visible depth, and actual market fees. Do not send live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score is not a measured win probability, and Binance BTCUSDT spot is not Polymarket Chainlink settlement data. Paper-only; no profitability is established.',
@@ -160,7 +160,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         signalFinalized: false,
         indicator: null,
         probabilitySamples: [],
-        activeSignalSide: null,
+        lastDirectionalSide: null,
         signalGeneration: 0,
         lastTriggeredSignalGeneration: null,
         entryCount: 0,
@@ -395,7 +395,6 @@ class ClobDipStrategyBot extends CalibratedBot {
     const indicator = this.captureIndicator(schedule, market, now);
 
     if (indicator.status !== 'SIGNAL' || !SIDES.includes(indicator.side)) {
-      schedule.activeSignalSide = null;
       schedule.signals = { UP: null, DOWN: null };
       const action = indicator.status === 'NO_SIGNAL' ? 'NO_SIGNAL' : 'WAIT';
       this.recordDecision(record, action, indicator.reason || 'Waiting for an eligible BTC indicator signal.', {
@@ -404,8 +403,8 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
-    if (schedule.activeSignalSide !== indicator.side) {
-      schedule.activeSignalSide = indicator.side;
+    if (schedule.lastDirectionalSide !== indicator.side) {
+      schedule.lastDirectionalSide = indicator.side;
       schedule.signalGeneration = (Number(schedule.signalGeneration) || 0) + 1;
     }
     schedule.signals = { UP: null, DOWN: null, [indicator.side]: { ...indicator } };
@@ -471,7 +470,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         signalFinalized: Boolean(schedule.signalFinalized),
         indicator: schedule.indicator || null,
         probabilitySamples: Array.isArray(schedule.probabilitySamples) ? schedule.probabilitySamples.slice(-20) : [],
-        activeSignalSide: SIDES.includes(schedule.activeSignalSide) ? schedule.activeSignalSide : null,
+        lastDirectionalSide: SIDES.includes(schedule.lastDirectionalSide) ? schedule.lastDirectionalSide : null,
         signalGeneration: Math.max(0, Number(schedule.signalGeneration) || 0),
         lastTriggeredSignalGeneration: Number.isFinite(Number(schedule.lastTriggeredSignalGeneration))
           ? Number(schedule.lastTriggeredSignalGeneration) : null,

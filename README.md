@@ -6,7 +6,7 @@ This service runs a paper-only, Binance-informed directional indicator for Polym
 
 - The weighted indicator approximates the published TradingView description using Binance BTCUSDT trade and candle data. It selects the higher-scoring direction.
 - Enter only when the conservative modeled probability exceeds the visible CLOB ask plus the market fee and a five-point uncertainty haircut.
-- Each new directional signal can trigger once, including multiple signals within a single five-minute window. The side must change or the signal must disappear and return; edge fluctuations alone do not retrigger.
+- Each directional side change can trigger once, including multiple changes within a single five-minute window. Brief no-signal gaps and edge fluctuations do not retrigger the same side.
 - Each trigger has a fixed maximum all-in spend of `$50`, including fees, and is bounded by available cash and visible positive-edge ask depth.
 - Hold positions to official market settlement. No wallet or live order is used.
 
