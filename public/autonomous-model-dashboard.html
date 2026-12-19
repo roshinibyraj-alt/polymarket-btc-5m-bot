@@ -60,7 +60,7 @@
       <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
       <div class="stat"><span>Next trigger budget</span><b id="nextShares">$50 max</b></div>
-      <div class="stat"><span>Entry limit</span><b>1 total / window</b></div>
+      <div class="stat"><span>Entry limit</span><b>5 UP + 5 DOWN / window</b></div>
       <div class="stat"><span>Value gate</span><b>Positive after fees + 5pt margin</b></div>
       <div class="stat"><span>BTC inputs</span><b>Polymarket beat + Binance movement proxy</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
@@ -91,7 +91,7 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry filters</b><small>Require the exact Polymarket Chainlink price-to-beat reference and matching Binance five-minute candle open. The weighted technical direction must agree with modeled probability above 50%. Re-evaluate on fresh Binance trade ticks and CLOB book updates; require probability after a 5-point uncertainty haircut to exceed executable asks plus actual fees.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry total per five-minute window, on either UP or DOWN. Size from positive-edge visible ask depth and cap total cost, including fees, at a fixed $50 or available cash if lower. There is no separate $0.10 entry-price floor. The technical score is not a measured win rate.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal, with up to five UP and five DOWN entries per five-minute window. A persistent signal does not retrigger; the direction must change and return for another entry on that side. Size each trigger from positive-edge visible ask depth and cap total cost, including fees, at a fixed $50 or available cash if lower. There is no separate $0.10 entry-price floor. The technical score is not a measured win rate.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks that pass the conservative edge check and apply the market fee schedule. There is no separate slippage ceiling. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference; they are not Chainlink settlement ticks. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
       </div>
@@ -131,7 +131,7 @@
         ?`Leading score ${Number(indicator.confidence||0).toFixed(1)} · awaiting entry filters`
         :indicator.status==='SIGNAL'?'Not selected · other side scored higher':'No confirmed signal';
     $(prefix+'Signal').className='detail '+(signal?'green':'');
-    $(prefix+'Count').textContent=`${window.buysBySide?.[side]||0} buy${window.buysBySide?.[side]===1?'':'s'} this window`;
+    $(prefix+'Count').textContent=`${window.buysBySide?.[side]||0}/5 buys this window`;
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
@@ -168,7 +168,7 @@
     renderSide('UP',w);renderSide('DOWN',w);
     $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every fresh tick · latest CLOB book';
     $('nextShares').textContent=w.nextStakeUsd==null
-      ?(w.entryUsed?'Entry used':w.strategyActiveForWindow===false?'Next full window':'Waiting for signal')
+      ?(w.entryCapacityReached?'Window entry limit reached':w.strategyActiveForWindow===false?'Next full window':'Waiting for signal')
       :`${money(w.nextStakeUsd)} max${num(w.nextEntryShares)==null?'':` · ${Number(w.nextEntryShares).toFixed(2)} shares est.`}`;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);

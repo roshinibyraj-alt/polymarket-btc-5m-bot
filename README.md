@@ -6,14 +6,14 @@ This service runs a paper-only, Binance-informed directional indicator for Polym
 
 - The weighted indicator approximates the published TradingView description using Binance BTCUSDT trade and candle data. It selects the higher-scoring direction.
 - Enter only when the conservative modeled probability exceeds the visible CLOB ask plus the market fee and a five-point uncertainty haircut.
-- Block a planned entry when its average fill price is below `$0.10`; exactly `$0.10` is allowed.
 - Each fresh directional side change can trigger once, with an independent limit of five UP entries and five DOWN entries per five-minute window. Brief no-signal gaps and edge fluctuations do not retrigger the same side.
+- There is no separate `$0.10` entry-price floor; the probability, fee, fresh-quote, and depth checks still apply.
 - Each trigger has a fixed maximum all-in spend of `$50`, including fees, and is bounded by available cash and visible positive-edge ask depth.
 - Hold positions to official market settlement. No wallet or live order is used.
 
 ## Signal source and limitation
 
-Binance BTCUSDT spot and volume are proxies, not Polymarket's Chainlink settlement feed. This is an approximation of the TradingView description, not an exact Pine Script port or a proven profitable model.
+Polymarket's exact-window Chainlink price-to-beat reference supplies the official opening value. Binance BTCUSDT spot and volume are movement proxies, not Chainlink settlement ticks. This is an approximation of the TradingView description, not an exact Pine Script port or a proven profitable model.
 
 ## Dashboard and paper history
 

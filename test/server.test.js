@@ -62,8 +62,9 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /Polymarket price to beat/);
   assert.match(html, /Chainlink price-to-beat reference/);
   assert.match(html, /fixed \$50/);
-  assert.match(html, /1 total \/ window/);
-  assert.match(html, /one entry total per five-minute window/i);
+  assert.match(html, /5 UP \+ 5 DOWN \/ window/);
+  assert.match(html, /up to five UP and five DOWN entries per five-minute window/i);
+  assert.match(html, /one entry per fresh directional signal/i);
   assert.match(html, /no separate \$0\.10 entry-price floor/i);
   assert.match(html, /reference-adjusted side probability above 50%|modeled probability above 50%/i);
   assert.match(html, /hold positions to official market resolution/i);

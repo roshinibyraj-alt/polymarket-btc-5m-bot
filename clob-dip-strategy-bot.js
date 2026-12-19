@@ -20,19 +20,20 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 10,
+  version: 11,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: 300_000,
-  maxEntriesPerWindow: 1,
+  maxEntriesPerWindow: 10,
+  maxEntriesPerSide: 5,
   fixedStakeUsd: 50,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
-  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter at most once per five-minute window only when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees.',
+  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter once per fresh directional signal when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees; cap at five UP and five DOWN entries per window.',
   execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees. Cap total entry cost at $50 including fees and available cash. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
@@ -305,11 +306,41 @@ class ClobDipStrategyBot extends CalibratedBot {
 
   attemptEntry(record, market, schedule, signal, now) {
     const side = signal.side;
-    if (schedule.entryUsed || Number(schedule.entryCount) >= STRATEGY.maxEntriesPerWindow) {
-      this.recordDecision(record, 'ENTRY_USED',
-        'This five-minute window has already used its one permitted indicator entry.', {
+    const signalGeneration = Number(schedule.signalGeneration) || 0;
+    if (schedule.lastTriggeredSignalGeneration === signalGeneration) {
+      this.recordDecision(record, 'SIGNAL_ALREADY_TRIGGERED',
+        `The ${side} signal already triggered once; waiting for a new directional signal.`, {
           side, indicator: signal,
         });
+      return;
+    }
+
+    schedule.entryCountsBySide = schedule.entryCountsBySide || { UP: 0, DOWN: 0 };
+    const sideEntryCount = Number(schedule.entryCountsBySide[side]) || 0;
+    if (sideEntryCount >= STRATEGY.maxEntriesPerSide) {
+      const reason = `${side} reached its ${STRATEGY.maxEntriesPerSide}-entry limit for this window; UP and DOWN have independent limits.`;
+      schedule.attempts.last = {
+        status: 'SIDE_ENTRY_LIMIT_REACHED',
+        at: now,
+        side,
+        sideEntryCount,
+        maxEntriesPerSide: STRATEGY.maxEntriesPerSide,
+        reason,
+      };
+      schedule.lastTriggeredSignalGeneration = signalGeneration;
+      this.dirty = true;
+      this.recordDecision(record, 'SIDE_ENTRY_LIMIT_REACHED', reason, {
+        side,
+        sideEntryCount,
+        maxEntriesPerSide: STRATEGY.maxEntriesPerSide,
+        indicator: signal,
+      });
+      return;
+    }
+
+    if (Number(schedule.entryCount) >= STRATEGY.maxEntriesPerWindow) {
+      this.recordDecision(record, 'WINDOW_ENTRY_LIMIT_REACHED',
+        'This window reached its ten-entry total cap.', { side, indicator: signal });
       return;
     }
 
@@ -401,7 +432,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       signalReason: signal.reason,
       stakePercent: null,
       riskBudget,
-      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per window, capped at $50 including fees.',
+      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, up to five entries per side per window, capped at $50 including fees.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -429,6 +460,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     };
     schedule.selectedSide = side;
     schedule.signalFinalized = true;
+    schedule.lastTriggeredSignalGeneration = signalGeneration;
     schedule.entryUsed = true;
     schedule.entryCount = (Number(schedule.entryCount) || 0) + 1;
     schedule.entryCountsBySide = schedule.entryCountsBySide || { UP: 0, DOWN: 0 };
@@ -458,15 +490,19 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
 
     const schedule = this.scheduleFor(market);
-    const indicator = this.captureIndicator(schedule, market, now);
-
-    const hasWindowTrade = [...this.accounts['5m'].positions, ...this.accounts['5m'].history]
-      .some(trade => Number(trade.windowStart) === Number(market.start));
-    if (schedule.entryUsed || hasWindowTrade) {
-      schedule.entryUsed = true;
-      this.recordDecision(record, 'ENTRY_USED', 'This window already has its one permitted indicator entry.', { indicator });
-      return;
+    const windowTrades = [...this.accounts['5m'].positions, ...this.accounts['5m'].history]
+      .filter(trade => Number(trade.windowStart) === Number(market.start));
+    schedule.entryCount = Math.max(Number(schedule.entryCount) || 0, windowTrades.length);
+    schedule.entryCountsBySide = schedule.entryCountsBySide || { UP: 0, DOWN: 0 };
+    for (const side of SIDES) {
+      const recordedSideCount = windowTrades.filter(trade => trade.side === side).length;
+      schedule.entryCountsBySide[side] = Math.max(
+        Number(schedule.entryCountsBySide[side]) || 0,
+        recordedSideCount,
+      );
     }
+    schedule.entryUsed = schedule.entryCount > 0;
+    const indicator = this.captureIndicator(schedule, market, now);
 
     if (indicator.status !== 'SIGNAL' || !SIDES.includes(indicator.side)) {
       schedule.signals = { UP: null, DOWN: null };
@@ -477,6 +513,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
+    if (schedule.lastDirectionalSide !== indicator.side) {
+      schedule.lastDirectionalSide = indicator.side;
+      schedule.signalGeneration = (Number(schedule.signalGeneration) || 0) + 1;
+    }
     schedule.signals = { UP: null, DOWN: null, [indicator.side]: { ...indicator } };
     this.attemptEntry(record, market, schedule, indicator, now);
   }
@@ -636,14 +676,23 @@ class ClobDipStrategyBot extends CalibratedBot {
     const market = record.market;
     const schedule = market ? this.windowSchedules[String(market.start)] || null : null;
     const account = this.accounts['5m'];
-    const hasWindowTrade = Boolean(market && [...account.positions, ...account.history]
-      .some(trade => Number(trade.windowStart) === Number(market.start)));
-    const entryUsed = Boolean(schedule?.entryUsed || hasWindowTrade);
-    const nextStakeUsd = market && !entryUsed && Number(market.start) >= this.strategyActivatedAt
+    const windowTrades = market ? [...account.positions, ...account.history]
+      .filter(trade => Number(trade.windowStart) === Number(market.start)) : [];
+    const entriesBySide = Object.fromEntries(SIDES.map((side) => [side, Math.max(
+      Number(schedule?.entryCountsBySide?.[side]) || 0,
+      windowTrades.filter(trade => trade.side === side).length,
+    )]));
+    const entriesThisWindow = Math.max(Number(schedule?.entryCount) || 0, windowTrades.length);
+    const entryUsed = entriesThisWindow > 0;
+    const entryCapacityReached = entriesThisWindow >= STRATEGY.maxEntriesPerWindow
+      || SIDES.every(side => entriesBySide[side] >= STRATEGY.maxEntriesPerSide);
+    const nextStakeUsd = market && !entryCapacityReached
+      && Number(market.start) >= this.strategyActivatedAt && account.cash > EPS
       ? Math.min(account.cash, STRATEGY.fixedStakeUsd)
       : null;
     const nextSide = schedule?.indicator?.side || schedule?.indicator?.candidateSide;
-    const nextQuote = nextSide && market && this.freshQuote(record, market, nextSide, now)
+    const nextQuote = nextSide && entriesBySide[nextSide] < STRATEGY.maxEntriesPerSide
+      && market && this.freshQuote(record, market, nextSide, now)
       ? record.quotes[nextSide] : null;
     const nextFees = market ? feeSchedule(market) : null;
     const nextAsk = Number(nextQuote?.bestAsk);
@@ -665,9 +714,11 @@ class ClobDipStrategyBot extends CalibratedBot {
       decision: record.decision || null,
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
-      entriesThisWindow: schedule?.entryCount || 0,
-      entriesBySide: schedule?.entryCountsBySide || { UP: 0, DOWN: 0 },
+      maximumEntriesPerSide: STRATEGY.maxEntriesPerSide,
+      entriesThisWindow,
+      entriesBySide,
       entryUsed,
+      entryCapacityReached,
       signalSides: SIDES.filter((side) => schedule?.signals?.[side]),
       signals: schedule?.signals || { UP: null, DOWN: null },
       selectedSide: schedule?.selectedSide || null,

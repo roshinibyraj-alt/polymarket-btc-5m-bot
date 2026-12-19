@@ -114,7 +114,7 @@ function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000 } = {}) {
   };
 }
 
-test('target uses paper-only $10,000 capital, one entry per window, and a fixed $50 cap', () => {
+test('target uses paper-only $10,000 capital, five entries per side, and a fixed $50 trigger cap', () => {
   const bot = new ClobDipStrategyBot({ indicator: fakeIndicator() });
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER');
@@ -122,9 +122,10 @@ test('target uses paper-only $10,000 capital, one entry per window, and a fixed 
   assert.equal(state.accounts['5m'].cash, 10000);
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
-  assert.equal(STRATEGY.maxEntriesPerWindow, 1);
+  assert.equal(STRATEGY.maxEntriesPerWindow, 10);
+  assert.equal(STRATEGY.maxEntriesPerSide, 5);
   assert.equal(STRATEGY.minimumSideProbability, 0.5);
-  assert.equal(STRATEGY.version, 10);
+  assert.equal(STRATEGY.version, 11);
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
@@ -151,7 +152,7 @@ test('restart restores a ledger from the previous indicator version without rese
   assert.equal(bot.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
 });
 
-test('a window permits only one entry, even after the signal changes sides', () => {
+test('each fresh directional signal can enter once, but a persistent signal cannot repeat', () => {
   const f = fixture();
   f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
@@ -159,19 +160,14 @@ test('a window permits only one entry, even after the signal changes sides', () 
   assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
   assert.ok(f.bot.accounts['5m'].positions[0].totalCost <= 50);
 
-  f.setSide('DOWN');
-  f.evaluate(2, { upAsk: 0.6, downAsk: 0.4 });
+  f.evaluate(2, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
+  assert.equal(f.bot.records['5m'].decision.action, 'SIGNAL_ALREADY_TRIGGERED');
 
-  f.setSignalStatus('NO_SIGNAL');
+  f.setSide('DOWN');
   f.evaluate(3, { upAsk: 0.6, downAsk: 0.4 });
-  f.setSignalStatus('SIGNAL');
-  f.evaluate(4, { upAsk: 0.6, downAsk: 0.4 });
-  assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.ok(f.bot.accounts['5m'].positions.every(position => position.totalCost <= 50));
-  assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
+  assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.side), ['DOWN', 'UP']);
+  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
 });
 
 test('a new signal waits for positive edge and can enter later without an extra entry', () => {
@@ -189,13 +185,82 @@ test('does not impose the old $0.10 entry-price floor', () => {
   assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.09);
 });
 
-test('a later opposite signal cannot create a second same-window position', () => {
-  const f = fixture();
-  f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
+test('UP and DOWN each allow five distinct signal-triggered entries per window', () => {
+  const f = fixture({ cash: 1000 });
+  const sides = ['UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN'];
+
+  sides.forEach((side, index) => {
+    f.setSide(side);
+    f.evaluate(index + 1, {
+      upAsk: side === 'UP' ? 0.4 : 0.6,
+      downAsk: side === 'DOWN' ? 0.4 : 0.6,
+    });
+  });
+
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.deepEqual(f.bot.windowSchedules[String(START)].entryCountsBySide, { UP: 5, DOWN: 5 });
+  assert.equal(f.bot.windowSchedules[String(START)].entryCount, 10);
+
+  f.setSide('UP');
+  f.evaluate(11, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
+  f.evaluate(11.5, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIGNAL_ALREADY_TRIGGERED');
+
   f.setSide('DOWN');
-  f.evaluate(2, { upAsk: 0.6, downAsk: 0.4 });
-  assert.deepEqual(f.bot.accounts['5m'].positions.map(position => position.side), ['UP']);
-  assert.equal(f.bot.records['5m'].decision.action, 'ENTRY_USED');
+  f.evaluate(12, { upAsk: 0.6, downAsk: 0.4 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 10);
+  assert.equal(f.bot.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
+});
+
+test('per-side entry counts survive a restart and still allow unused signal capacity', () => {
+  const f = fixture({ cash: 1000 });
+  const sides = ['UP', 'DOWN', 'UP', 'DOWN'];
+  sides.forEach((side, index) => {
+    f.setSide(side);
+    f.evaluate(index + 1, {
+      upAsk: side === 'UP' ? 0.4 : 0.6,
+      downAsk: side === 'DOWN' ? 0.4 : 0.6,
+    });
+  });
+
+  const saved = {
+    strategyId: STRATEGY.id,
+    strategyVersion: STRATEGY.version,
+    historyResetRequestId: ClobDipStrategyBot.RESET_REQUEST_ID,
+    accounts: f.bot.accounts,
+    events: f.bot.events,
+    tradeSequence: f.bot.tradeSequence,
+    windowSchedules: f.bot.windowSchedules,
+  };
+  let now = START + 5_000;
+  const restored = new ClobDipStrategyBot({
+    indicator: fakeIndicator((at) => makeSignal(at, 'UP')),
+    now: () => now,
+    ledgerStore: { save: async () => {} },
+  });
+  restored.strategyActivatedAt = START;
+  restored.restoreLedger(saved);
+  restored.records['5m'].market = f.market;
+  restored.records['5m'].quotes.UP = quote({
+    asset_id: f.market.tokens.UP,
+    timestamp: now,
+    bids: [{ price: '0.39', size: '1000' }],
+    asks: [{ price: '0.4', size: '1000' }],
+  }, f.market, 'UP', now);
+  restored.records['5m'].quotes.DOWN = quote({
+    asset_id: f.market.tokens.DOWN,
+    timestamp: now,
+    bids: [{ price: '0.39', size: '1000' }],
+    asks: [{ price: '0.4', size: '1000' }],
+  }, f.market, 'DOWN', now);
+
+  restored.consider('5m', now);
+  assert.equal(restored.accounts['5m'].positions.length, 5);
+  assert.equal(restored.records['5m'].decision.action, 'TRADED');
+  assert.deepEqual(restored.windowSchedules[String(START)].entryCountsBySide, { UP: 3, DOWN: 2 });
 });
 
 test('the fixed $50 trigger cap includes actual taker fees and visible depth', () => {
@@ -214,7 +279,7 @@ test('the fixed $50 trigger cap includes actual taker fees and visible depth', (
   assert.ok(position.fills.every(fill => fill.expectedEdge > 0));
 });
 
-test('version-nine paper history and open positions restore without a reset', () => {
+test('existing paper history restores and reconciles per-side entry counts', () => {
   const bot = new ClobDipStrategyBot({
     indicator: fakeIndicator(),
     now: () => START + 10_000,
@@ -292,8 +357,10 @@ test('version-nine paper history and open positions restore without a reset', ()
   }
   bot.consider('5m', START + 10_000);
   assert.equal(bot.accounts['5m'].history.length, 449);
-  assert.equal(bot.accounts['5m'].positions.length, 7);
-  assert.equal(bot.records['5m'].decision.action, 'ENTRY_USED');
+  assert.equal(bot.accounts['5m'].positions.length, 8);
+  assert.equal(bot.records['5m'].decision.action, 'TRADED');
+  assert.equal(bot.windowSchedules[String(START)].entryCount, 7);
+  assert.deepEqual(bot.windowSchedules[String(START)].entryCountsBySide, { UP: 4, DOWN: 3 });
 });
 
 test('first target startup archives old history and creates a clean $10,000 ledger', async () => {
