@@ -18,7 +18,7 @@ Binance BTCUSDT spot and volume are proxies, not Polymarket's Chainlink settleme
 
 The mobile-first dashboard shows settled balance, realized P&L, the current indicator and UP/DOWN CLOB asks, open positions, settled trades, and the paper-equity curve.
 
-The target starts at `$1,000`. Railway stores its active ledger at `/data/btc-5m-directional-indicator-paper-v1.json`. On first startup, the previous target ledger is copied to an archive and a fresh `$1,000` ledger is created. Later restarts restore the new ledger without resetting it.
+The target starts at `$10,000`. Railway stores its active ledger at `/data/btc-5m-directional-indicator-paper-v1.json`. On a deliberate reset, the previous target ledger is copied to an archive and a fresh `$10,000` ledger is created. Later restarts restore the new ledger without resetting it.
 
 ## Run and verify
 

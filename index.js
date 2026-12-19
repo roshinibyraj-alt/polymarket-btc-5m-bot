@@ -17,13 +17,22 @@ const PREVIOUS_PAPER_LEDGER_FILENAMES = [
 ];
 
 function countArchivedOpenPositions(oldState) {
-  if (!Array.isArray(oldState?.positions)) return 0;
-  return oldState.positions.filter((position) => {
+  const account = oldState?.accounts?.['5m'] || oldState?.account || {};
+  const positions = Array.isArray(account.positions) ? account.positions : oldState?.positions;
+  if (!Array.isArray(positions)) return 0;
+  return positions.filter((position) => {
     const status = String(position?.status || 'OPEN').toUpperCase();
     const remainingShares = Number(position?.remainingShares ?? position?.shares ?? 1);
     return ['OPEN', 'PENDING_RESOLUTION'].includes(status)
       && Number.isFinite(remainingShares) && remainingShares > 1e-7;
   }).length;
+}
+
+function countArchivedClosedTrades(oldState) {
+  const account = oldState?.accounts?.['5m'] || oldState?.account || {};
+  if (Array.isArray(account.history)) return account.history.length;
+  if (Array.isArray(oldState?.trades)) return oldState.trades.length;
+  return Number(account.totalTrades) || 0;
 }
 
 async function readArchiveCounts(stateDir, reset) {
@@ -33,9 +42,7 @@ async function readArchiveCounts(stateDir, reset) {
     const saved = JSON.parse(await fs.promises.readFile(path.join(stateDir, archiveName), 'utf8'));
     const oldState = saved?.state || saved;
     return {
-      archivedClosed: Array.isArray(oldState?.trades)
-        ? oldState.trades.length
-        : Number(oldState?.account?.totalTrades) || 0,
+      archivedClosed: countArchivedClosedTrades(oldState),
       archivedOpen: countArchivedOpenPositions(oldState),
     };
   } catch (error) {
@@ -62,12 +69,10 @@ async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID)
       archived: true,
       archiveName: path.basename(archivePath),
       previousStrategyId: oldState?.strategyId || null,
-      previousTradeCount: Array.isArray(oldState?.trades)
-        ? oldState.trades.length
-        : Number(oldState?.account?.totalTrades) || 0,
+      previousTradeCount: countArchivedClosedTrades(oldState),
       previousTradeCounter: Number(oldState?.tradeCounter) || 0,
       previousOpenPositionCount: countArchivedOpenPositions(oldState),
-      previousCash: Number(oldState?.account?.cash) || 0,
+      previousCash: Number(oldState?.accounts?.['5m']?.cash ?? oldState?.account?.cash) || 0,
       at: Date.now(),
     };
   } catch (error) {
@@ -89,6 +94,31 @@ async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID)
     }
     throw new Error(`Could not archive the previous paper ledger: ${error.message || String(error)}`);
   }
+}
+
+async function resetFromArchive(resolvedBot, stateDir, ledgerPath) {
+  const archived = await archivePreviousLedger(ledgerPath, RESET_REQUEST_ID);
+  const previousTradeCount = archived.previousTradeCount || 0;
+  const previousOpenPositionCount = archived.previousOpenPositionCount || 0;
+  const ledgerForReset = archived.saved ? {
+    strategyId: archived.previousStrategyId,
+    accounts: {
+      '5m': {
+        history: Array(previousTradeCount).fill(null),
+        positions: Array(previousOpenPositionCount).fill(null),
+      },
+    },
+  } : null;
+  resolvedBot.resetPaperHistory(ledgerForReset, archived.archivePath, RESET_REQUEST_ID);
+  resolvedBot.ledgerReset = {
+    ...resolvedBot.ledgerReset,
+    archived: archived.archived,
+    archiveFile: archived.archiveName,
+    archivedClosed: previousTradeCount,
+    archivedOpen: previousOpenPositionCount,
+    previousCash: archived.previousCash,
+  };
+  await resolvedBot.flushLedger();
 }
 
 async function startApplication({
@@ -125,47 +155,29 @@ async function startApplication({
   });
   const savedLedger = resolvedStore.load?.() || null;
   if (savedLedger) {
-    if (savedLedger.strategyId !== STRATEGY.id
-      || savedLedger.historyResetRequestId !== RESET_REQUEST_ID) {
+    if (savedLedger.strategyId !== STRATEGY.id) {
       throw new Error(`Unexpected paper ledger ${savedLedger.strategyId || 'unknown'}; it was left untouched.`);
     }
-    resolvedBot.restoreLedger(savedLedger);
-    const archiveCounts = await readArchiveCounts(stateDir, resolvedBot.ledgerReset);
-    if (archiveCounts && (
-      archiveCounts.archivedClosed !== resolvedBot.ledgerReset?.archivedClosed
-      || archiveCounts.archivedOpen !== resolvedBot.ledgerReset?.archivedOpen
-    )) {
-      resolvedBot.ledgerReset = { ...resolvedBot.ledgerReset, ...archiveCounts };
-      resolvedBot.dirty = true;
-      await resolvedBot.flushLedger();
+    if (savedLedger.historyResetRequestId !== RESET_REQUEST_ID) {
+      await resetFromArchive(resolvedBot, stateDir, resolvedStore.filePath);
+    } else {
+      resolvedBot.restoreLedger(savedLedger);
+      const archiveCounts = await readArchiveCounts(stateDir, resolvedBot.ledgerReset);
+      if (archiveCounts && (
+        archiveCounts.archivedClosed !== resolvedBot.ledgerReset?.archivedClosed
+        || archiveCounts.archivedOpen !== resolvedBot.ledgerReset?.archivedOpen
+      )) {
+        resolvedBot.ledgerReset = { ...resolvedBot.ledgerReset, ...archiveCounts };
+        resolvedBot.dirty = true;
+        await resolvedBot.flushLedger();
+      }
     }
   } else {
     const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
       .map((filename) => path.join(stateDir, filename));
     const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
       || previousLedgerPaths[previousLedgerPaths.length - 1];
-    const archived = await archivePreviousLedger(previousLedgerPath, RESET_REQUEST_ID);
-    const previousTradeCount = archived.previousTradeCount || 0;
-    const previousOpenPositionCount = archived.previousOpenPositionCount || 0;
-    const ledgerForReset = archived.saved ? {
-      strategyId: archived.previousStrategyId,
-      accounts: {
-        '5m': {
-          history: Array(previousTradeCount).fill(null),
-          positions: Array(previousOpenPositionCount).fill(null),
-        },
-      },
-    } : null;
-    resolvedBot.resetPaperHistory(ledgerForReset, archived.archivePath, RESET_REQUEST_ID);
-    resolvedBot.ledgerReset = {
-      ...resolvedBot.ledgerReset,
-      archived: archived.archived,
-      archiveFile: archived.archiveName,
-      archivedClosed: previousTradeCount,
-      archivedOpen: previousOpenPositionCount,
-      previousCash: archived.previousCash,
-    };
-    await resolvedBot.flushLedger();
+    await resetFromArchive(resolvedBot, stateDir, previousLedgerPath);
   }
 
   resolvedBot.start();
@@ -199,6 +211,8 @@ if (require.main === module) {
 module.exports = {
   startApplication,
   archivePreviousLedger,
+  countArchivedOpenPositions,
+  countArchivedClosedTrades,
   STRATEGY,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_PAPER_LEDGER_FILENAMES,

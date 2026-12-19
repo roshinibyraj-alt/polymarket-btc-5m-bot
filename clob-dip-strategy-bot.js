@@ -3,8 +3,8 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const { ClobBtcDirectionalIndicator } = require('./clob-btc-directional-indicator');
 
-const STARTING_CAPITAL = 1000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-indicator-fixed50-reset-20261219-v1';
+const STARTING_CAPITAL = 10_000;
+const RESET_REQUEST_ID = 'polymarket-btc5m-indicator-fixed50-reset-20261219-v2';
 const PAPER_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 const PREVIOUS_STRATEGY_IDS = Object.freeze([
   'invented-btc5m-clob-dip-10s-v1',
@@ -17,7 +17,7 @@ const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 5,
+  version: 6,
   name: 'BTC 5m · weighted BTC direction indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
