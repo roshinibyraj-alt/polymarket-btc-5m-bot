@@ -34,6 +34,18 @@ function startServer(bot, port, { listen = true } = {}) {
       sendJson(response, 200, bot.snapshot());
       return;
     }
+    if (pathname === '/api/live-quotes') {
+      const quotes = typeof bot.liveQuotesSnapshot === 'function'
+        ? bot.liveQuotesSnapshot()
+        : {
+          now: Date.now(),
+          windowStart: null,
+          websocket: { status: 'WAITING', error: null },
+          quotes: { UP: null, DOWN: null },
+        };
+      sendJson(response, 200, quotes);
+      return;
+    }
     if (pathname === '/' || pathname === '/index.html') {
       response.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',

@@ -22,6 +22,25 @@ test('state endpoint returns the current paper strategy without caching', async 
   assert.deepEqual(await dashboardResponse.json(), expected);
 });
 
+test('live quote endpoint returns the compact websocket-backed state without caching', async (t) => {
+  const expected = {
+    now: 123,
+    windowStart: 0,
+    websocket: { status: 'CONNECTED' },
+    quotes: { UP: { bestAsk: 0.42 }, DOWN: { bestAsk: 0.58 } },
+  };
+  const server = startServer({
+    snapshot: () => ({}),
+    liveQuotesSnapshot: () => expected,
+  }, 0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/live-quotes`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), expected);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
 test('health endpoint reports a running paper service without secrets', async (t) => {
   const server = startServer({
     snapshot: () => ({ mode: 'PAPER ONLY', status: 'running', now: 123 }),
@@ -71,6 +90,8 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /Open positions/);
   assert.match(html, /PAPER ONLY/);
   assert.match(html, /api\/dashboard-state/);
+  assert.match(html, /api\/live-quotes/);
+  assert.match(html, /setInterval\(refreshLiveQuotes,250\)/);
   assert.match(html, /viewport-fit=cover/);
   assert.doesNotMatch(html, /Tail Sweeper|Resting \$0\.70 entry|anti-martingale|take-profit limit/i);
 });

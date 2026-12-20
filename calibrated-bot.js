@@ -25,6 +25,13 @@ function quote(book, market, side, at) {
   return { bids, asks, bestBid: bids[0]?.price ?? null, bestAsk: asks[0]?.price ?? null,
     updatedAt: at, exchangeAt: timestamp, tokenId: market.tokens[side] };
 }
+
+function timestampMilliseconds(value) {
+  const timestamp = Number(value);
+  if (!Number.isFinite(timestamp) || timestamp <= 0) return null;
+  return timestamp < 1e12 ? timestamp * 1000 : timestamp;
+}
+
 function buyPlan(q, cash, feeRate, exponent = 1) {
   if (!q || q.bestAsk == null || q.bestAsk < STRATEGY.entryAsk
     || !Number.isFinite(feeRate) || feeRate < 0 || feeRate > 1
@@ -61,6 +68,19 @@ class CalibratedBot {
       timeframe: tf, market: null, quotes: {}, nextLookup: 0, status: 'Discovering current market', pending: null,
     }]));
     this.lastSettlement = 0; this.lastSample = 0;
+    this.marketStream = null;
+    this.marketStreamKey = null;
+    this.streamGeneration = 0;
+    this.orderBooks = { UP: null, DOWN: null };
+    this.livePriceHints = { UP: null, DOWN: null };
+    this.websocket = {
+      status: 'WAITING',
+      connectedAt: null,
+      lastMessageAt: null,
+      lastBookAt: null,
+      reconnectCount: 0,
+      error: null,
+    };
   }
   log(message) {
     this.events.unshift({ at: this.now(), message });
@@ -92,12 +112,19 @@ class CalibratedBot {
     void this.tick();
     this.timer = setInterval(() => void this.tick(), 2000);
   }
-  stop() { this.running = false; clearInterval(this.timer); }
+  stop() {
+    this.running = false;
+    clearInterval(this.timer);
+    this.closeMarketStream();
+  }
   async refresh(tf, now) {
     const record = this.records[tf], duration = parseInt(tf)*60000;
     const start = Math.floor(now/duration)*duration;
     if (record.targetStart !== start) {
+      this.closeMarketStream();
       record.targetStart = start; record.market = null; record.quotes = {};
+      this.orderBooks = { UP: null, DOWN: null };
+      this.livePriceHints = { UP: null, DOWN: null };
       record.pending = null; record.nextLookup = 0; record.status = 'Discovering current market';
     }
     if (!record.market && now >= record.nextLookup) {
@@ -110,22 +137,235 @@ class CalibratedBot {
     if (!record.market) return;
     const market = record.market;
     if (market.raw?.closed || market.raw?.acceptingOrders === false) {
+      this.closeMarketStream();
       record.status = 'Market not accepting orders'; record.pending = null; return;
     }
-    await Promise.all(SIDES.map(async side => {
-      try {
-        const book = await this.data.getBook(market.tokens[side]);
-        // A response arriving after rollover must never attach to the next window.
-        if (this.now() >= market.end || this.now() < market.start) return;
-        record.quotes[side] = quote(book, market, side, this.now());
-      } catch (e) { delete record.quotes[side]; record.status = e.message; }
-    }));
+    this.ensureMarketStream(market);
     const a = this.accounts[tf];
     for (const position of a.positions) {
       if (position.marketId !== market.id) continue;
       position.mark = this.mark(position, record.quotes[position.side], now);
     }
     this.consider(tf, this.now());
+  }
+  ensureMarketStream(market) {
+    const streamKey = `${market.id || market.slug || market.start}:${market.tokens.UP}:${market.tokens.DOWN}`;
+    if (this.marketStreamKey === streamKey) return;
+    this.closeMarketStream();
+    this.marketStreamKey = streamKey;
+    this.orderBooks = { UP: null, DOWN: null };
+    this.livePriceHints = { UP: null, DOWN: null };
+    const generation = this.streamGeneration;
+    if (typeof this.data.connectMarketStream !== 'function') {
+      this.websocket = {
+        ...this.websocket,
+        status: 'ERROR',
+        connectedAt: null,
+        lastMessageAt: null,
+        lastBookAt: null,
+        error: 'Polymarket CLOB WebSocket is unavailable.',
+      };
+      return;
+    }
+    this.websocket = {
+      ...this.websocket,
+      status: 'CONNECTING',
+      connectedAt: null,
+      lastMessageAt: null,
+      lastBookAt: null,
+      error: null,
+    };
+    try {
+      this.marketStream = this.data.connectMarketStream(
+        [market.tokens.UP, market.tokens.DOWN],
+        {
+          heartbeatMs: 10_000,
+          reconnectMinMs: 1_000,
+          reconnectMaxMs: 15_000,
+          onStatus: update => {
+            if (generation !== this.streamGeneration) return;
+            this.websocket = { ...this.websocket, ...update };
+            if (update.status === 'CONNECTED') this.websocket.connectedAt = this.now();
+          },
+          onMessage: message => {
+            if (generation !== this.streamGeneration) return;
+            this.handleMarketMessage(message, market);
+          },
+        },
+      );
+    } catch (error) {
+      this.marketStreamKey = null;
+      this.websocket = {
+        ...this.websocket,
+        status: 'ERROR',
+        error: String(error?.message || error).slice(0, 180),
+      };
+    }
+  }
+  closeMarketStream() {
+    this.streamGeneration += 1;
+    this.marketStream?.close?.();
+    this.marketStream = null;
+    this.marketStreamKey = null;
+    this.websocket.status = 'DISCONNECTED';
+  }
+  sideForToken(tokenId, market) {
+    const token = String(tokenId || '');
+    return SIDES.find(side => String(market?.tokens?.[side]) === token) || null;
+  }
+  handleMarketMessage(message, market = this.records['5m']?.market) {
+    if (Array.isArray(message)) {
+      for (const item of message) this.handleMarketMessage(item, market);
+      return;
+    }
+    if (!message || typeof message !== 'object' || !market) return;
+    const type = String(message.event_type || message.eventType || '');
+    if (!type) return;
+    const now = this.now();
+    let changed = false;
+    if (type === 'book') changed = this.applyBookSnapshot(message, market, now);
+    else if (type === 'price_change' || type === 'price_changes') {
+      changed = this.applyPriceChanges(message, market, now);
+    } else if (type === 'best_bid_ask') {
+      changed = this.applyBestBidAsk(message, market, now);
+    }
+    if (!changed) return;
+    this.websocket.lastMessageAt = now;
+    this.websocket.error = null;
+    if (type === 'book' || type === 'price_change' || type === 'price_changes') {
+      this.websocket.lastBookAt = now;
+      const record = this.records['5m'];
+      for (const position of this.accounts['5m']?.positions || []) {
+        if (position.marketId === market.id && record.quotes[position.side]) {
+          position.mark = this.mark(position, record.quotes[position.side], now);
+        }
+      }
+      if (this.running && record.market?.id === market.id) this.consider('5m', now);
+    }
+  }
+  updateQuoteFromBook(side, market, book, now) {
+    try {
+      const next = quote(book, market, side, now);
+      const previous = this.orderBooks[side];
+      if (previous && next.exchangeAt < previous.timestamp) return false;
+      this.orderBooks[side] = {
+        asset_id: market.tokens[side],
+        timestamp: next.exchangeAt,
+        bids: next.bids.map(level => ({ price: String(level.price), size: String(level.size) })),
+        asks: next.asks.map(level => ({ price: String(level.price), size: String(level.size) })),
+      };
+      this.records['5m'].quotes[side] = next;
+      this.livePriceHints[side] = {
+        bestBid: next.bestBid,
+        bestAsk: next.bestAsk,
+        updatedAt: next.updatedAt,
+        exchangeAt: next.exchangeAt,
+      };
+      return true;
+    } catch (error) {
+      this.websocket.error = String(error?.message || error).slice(0, 180);
+      return false;
+    }
+  }
+  applyBookSnapshot(message, market, now) {
+    const tokenId = message.asset_id || message.assetId;
+    const side = this.sideForToken(tokenId, market);
+    const timestamp = timestampMilliseconds(message.timestamp);
+    if (!side || timestamp == null) return false;
+    return this.updateQuoteFromBook(side, market, {
+      asset_id: String(tokenId),
+      timestamp,
+      bids: Array.isArray(message.bids) ? message.bids : [],
+      asks: Array.isArray(message.asks) ? message.asks : [],
+    }, now);
+  }
+  applyPriceChanges(message, market, now) {
+    const changes = Array.isArray(message.price_changes)
+      ? message.price_changes
+      : Array.isArray(message.priceChanges) ? message.priceChanges : [];
+    const timestamp = timestampMilliseconds(message.timestamp);
+    if (!changes.length || timestamp == null) return false;
+    const changedSides = new Set();
+    for (const change of changes) {
+      const side = this.sideForToken(change.asset_id || change.assetId, market);
+      const book = side && this.orderBooks[side];
+      if (!book || timestamp < book.timestamp) continue;
+      const price = Number(change.price);
+      const size = Number(change.size);
+      if (!(price > 0 && price < 1) || !Number.isFinite(size)) continue;
+      const direction = String(change.side || '').toUpperCase();
+      const isAsk = ['SELL', 'ASK', 'ASKS'].includes(direction);
+      const isBid = ['BUY', 'BID', 'BIDS'].includes(direction);
+      const levels = isAsk ? book.asks : isBid ? book.bids : null;
+      if (!levels) continue;
+      const index = levels.findIndex(level => Math.abs(Number(level.price) - price) < 1e-7);
+      if (size <= 0) {
+        if (index >= 0) levels.splice(index, 1);
+      } else if (index >= 0) {
+        levels[index].size = String(size);
+      } else {
+        levels.push({ price: String(price), size: String(size) });
+      }
+      levels.sort((a, b) => isBid
+        ? Number(b.price) - Number(a.price) : Number(a.price) - Number(b.price));
+      book.timestamp = timestamp;
+      changedSides.add(side);
+    }
+    let changed = false;
+    for (const side of changedSides) {
+      changed = this.updateQuoteFromBook(side, market, this.orderBooks[side], now) || changed;
+    }
+    return changed;
+  }
+  applyBestBidAsk(message, market, now) {
+    const side = this.sideForToken(message.asset_id || message.assetId, market);
+    const timestamp = timestampMilliseconds(message.timestamp);
+    if (!side || timestamp == null) return false;
+    const previous = this.livePriceHints[side];
+    if (previous && timestamp < previous.exchangeAt) return false;
+    const readPrice = value => {
+      const price = Number(value);
+      return Number.isFinite(price) && price > 0 && price < 1 ? price : null;
+    };
+    this.livePriceHints[side] = {
+      bestBid: readPrice(message.best_bid ?? message.bestBid),
+      bestAsk: readPrice(message.best_ask ?? message.bestAsk),
+      updatedAt: now,
+      exchangeAt: timestamp,
+    };
+    return true;
+  }
+  liveQuotesSnapshot() {
+    const now = this.now();
+    const market = this.records['5m']?.market;
+    const quotes = Object.fromEntries(SIDES.map(side => {
+      const hint = this.livePriceHints[side];
+      const quoteHint = hint && (!this.records['5m']?.quotes?.[side]
+        || hint.exchangeAt >= this.records['5m'].quotes[side].exchangeAt)
+        ? hint : this.records['5m']?.quotes?.[side];
+      const fresh = market && quoteHint
+        && quoteHint.exchangeAt <= now && now - quoteHint.exchangeAt <= 3_000
+        && quoteHint.updatedAt <= now && now - quoteHint.updatedAt <= 3_000;
+      return [side, fresh ? {
+        bestBid: quoteHint.bestBid,
+        bestAsk: quoteHint.bestAsk,
+        updatedAt: quoteHint.updatedAt,
+        exchangeAt: quoteHint.exchangeAt,
+      } : null];
+    }));
+    return {
+      now,
+      windowStart: market ? Number(market.start) : null,
+      websocket: {
+        status: this.websocket.status,
+        connectedAt: this.websocket.connectedAt,
+        lastMessageAt: this.websocket.lastMessageAt,
+        lastBookAt: this.websocket.lastBookAt,
+        reconnectCount: this.websocket.reconnectCount || 0,
+        error: this.websocket.error,
+      },
+      quotes,
+    };
   }
   mark(position, q, now) {
     if (!q || now-q.updatedAt > 5000 || q.tokenId !== position.tokenId) return null;

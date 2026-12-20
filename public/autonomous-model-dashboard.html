@@ -53,8 +53,8 @@
     </div>
     <details style="margin-top:8px"><summary>Indicator components</summary><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
-      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upSignal" class="detail">No current signal</div><div id="upCount" class="count">0 buys this window</div></div>
-      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downSignal" class="detail">No current signal</div><div id="downCount" class="count">0 buys this window</div></div>
+      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No current signal</div><div id="upCount" class="count">0 buys this window</div></div>
+      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No current signal</div><div id="downCount" class="count">0 buys this window</div></div>
     </div>
     <div class="grid">
       <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
@@ -121,8 +121,7 @@
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
   }
   function renderSide(side,window){
-    const prefix=side.toLowerCase(),quote=window.quotes?.[side],signal=window.signals?.[side],indicator=window.indicator||{};
-    $(prefix+'Ask').textContent=price(quote?.bestAsk);
+    const prefix=side.toLowerCase(),signal=window.signals?.[side],indicator=window.indicator||{};
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
       :signal
@@ -189,7 +188,36 @@
     try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
     catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }
+  let liveQuoteRequestInFlight=false;
+  function renderLiveQuotes(s){
+    const status=String(s.websocket?.status||'WAITING');
+    for(const side of ['UP','DOWN']){
+      const prefix=side.toLowerCase(),quote=s.quotes?.[side];
+      if(!quote||num(quote.bestAsk)==null){
+        $(prefix+'Ask').textContent='—';
+        $(prefix+'QuoteMeta').textContent=`CLOB WS ${status} · waiting for a fresh book`;
+        continue;
+      }
+      const age=Math.max(0,Number(s.now)-Number(quote.exchangeAt));
+      const ageText=age<1000?`${Math.round(age)}ms`:`${(age/1000).toFixed(1)}s`;
+      $(prefix+'Ask').textContent=price(quote.bestAsk);
+      $(prefix+'QuoteMeta').textContent=`CLOB WS ${status} · book ${ageText} old`;
+    }
+  }
+  async function refreshLiveQuotes(){
+    if(liveQuoteRequestInFlight)return;
+    liveQuoteRequestInFlight=true;
+    try{
+      const r=await fetch('/api/live-quotes',{cache:'no-store'});
+      if(!r.ok)throw new Error('Live quote endpoint unavailable');
+      renderLiveQuotes(await r.json());
+    }catch(e){
+      $('upQuoteMeta').textContent='CLOB WS/API reconnecting';
+      $('downQuoteMeta').textContent='CLOB WS/API reconnecting';
+    }finally{liveQuoteRequestInFlight=false}
+  }
   refresh();setInterval(refresh,2500);
+  refreshLiveQuotes();setInterval(refreshLiveQuotes,250);
 </script>
 </body>
 </html>
