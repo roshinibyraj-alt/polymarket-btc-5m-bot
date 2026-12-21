@@ -18,9 +18,24 @@ const MIGRATABLE_STRATEGY_IDS = Object.freeze(['invented-btc5m-clob-dip-10s-v1']
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
+const ENTRY_RESERVATIONS = Object.freeze({
+  fourthEntryAfterElapsedSeconds: 240,
+  fifthEntryAfterElapsedSeconds: 270,
+});
+
+function maxEntriesAvailableAt(elapsedMs) {
+  if (elapsedMs >= ENTRY_RESERVATIONS.fifthEntryAfterElapsedSeconds * 1000) return 5;
+  if (elapsedMs >= ENTRY_RESERVATIONS.fourthEntryAfterElapsedSeconds * 1000) return 4;
+  return 3;
+}
+
+function formatElapsedTime(seconds) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 11,
+  version: 12,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -29,11 +44,12 @@ const STRATEGY = Object.freeze({
   windowDurationMs: 300_000,
   maxEntriesPerWindow: 10,
   maxEntriesPerSide: 5,
+  entryReservations: ENTRY_RESERVATIONS,
   fixedStakeUsd: 50,
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
-  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter once per fresh directional signal when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees; cap at five UP and five DOWN entries per window.',
+  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter once per fresh directional signal when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap.',
   execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees. Cap total entry cost at $50 including fees and available cash. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
@@ -338,6 +354,34 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
+    const elapsedMs = Math.max(0, now - Number(market.start));
+    const entriesAvailableAtElapsed = maxEntriesAvailableAt(elapsedMs);
+    if (sideEntryCount >= entriesAvailableAtElapsed) {
+      const reservedEntryNumber = sideEntryCount + 1;
+      const availableAtSeconds = reservedEntryNumber === 4
+        ? ENTRY_RESERVATIONS.fourthEntryAfterElapsedSeconds
+        : ENTRY_RESERVATIONS.fifthEntryAfterElapsedSeconds;
+      const availableAt = formatElapsedTime(availableAtSeconds);
+      const reason = `${side} entry ${reservedEntryNumber} is reserved until ${availableAt} elapsed; ${entriesAvailableAtElapsed} entries per side are available so far.`;
+      schedule.attempts.last = {
+        status: 'ENTRY_SLOT_RESERVED',
+        at: now,
+        side,
+        sideEntryCount,
+        entriesAvailableAtElapsed,
+        nextEntryAvailableAtSeconds: availableAtSeconds,
+        reason,
+      };
+      this.recordDecision(record, 'ENTRY_SLOT_RESERVED', reason, {
+        side,
+        sideEntryCount,
+        entriesAvailableAtElapsed,
+        nextEntryAvailableAtSeconds: availableAtSeconds,
+        indicator: signal,
+      });
+      return;
+    }
+
     if (Number(schedule.entryCount) >= STRATEGY.maxEntriesPerWindow) {
       this.recordDecision(record, 'WINDOW_ENTRY_LIMIT_REACHED',
         'This window reached its ten-entry total cap.', { side, indicator: signal });
@@ -432,7 +476,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       signalReason: signal.reason,
       stakePercent: null,
       riskBudget,
-      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, up to five entries per side per window, capped at $50 including fees.',
+      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, three entries per side before 4:00, a fourth from 4:00, and a fifth from 4:30, capped at $50 including fees.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -715,6 +759,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
       maximumEntriesPerSide: STRATEGY.maxEntriesPerSide,
+      entriesAvailablePerSideAtElapsed: maxEntriesAvailableAt(
+        Math.max(0, now - Number(market.start)),
+      ),
+      entryReservations: STRATEGY.entryReservations,
       entriesThisWindow,
       entriesBySide,
       entryUsed,

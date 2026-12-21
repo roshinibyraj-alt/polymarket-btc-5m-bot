@@ -125,7 +125,11 @@ test('target uses paper-only $10,000 capital, five entries per side, and a fixed
   assert.equal(STRATEGY.maxEntriesPerWindow, 10);
   assert.equal(STRATEGY.maxEntriesPerSide, 5);
   assert.equal(STRATEGY.minimumSideProbability, 0.5);
-  assert.equal(STRATEGY.version, 11);
+  assert.equal(STRATEGY.version, 12);
+  assert.deepEqual(STRATEGY.entryReservations, {
+    fourthEntryAfterElapsedSeconds: 240,
+    fifthEntryAfterElapsedSeconds: 270,
+  });
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
@@ -187,11 +191,14 @@ test('does not impose the old $0.10 entry-price floor', () => {
 
 test('UP and DOWN each allow five distinct signal-triggered entries per window', () => {
   const f = fixture({ cash: 1000 });
-  const sides = ['UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN', 'UP', 'DOWN'];
+  const entries = [
+    ['UP', 1], ['DOWN', 2], ['UP', 3], ['DOWN', 4], ['UP', 5], ['DOWN', 6],
+    ['UP', 240], ['DOWN', 241], ['UP', 270], ['DOWN', 271],
+  ];
 
-  sides.forEach((side, index) => {
+  entries.forEach(([side, second]) => {
     f.setSide(side);
-    f.evaluate(index + 1, {
+    f.evaluate(second, {
       upAsk: side === 'UP' ? 0.4 : 0.6,
       downAsk: side === 'DOWN' ? 0.4 : 0.6,
     });
@@ -202,17 +209,58 @@ test('UP and DOWN each allow five distinct signal-triggered entries per window',
   assert.equal(f.bot.windowSchedules[String(START)].entryCount, 10);
 
   f.setSide('UP');
-  f.evaluate(11, { upAsk: 0.4, downAsk: 0.6 });
+  f.evaluate(272, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 10);
   assert.equal(f.bot.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
-  f.evaluate(11.5, { upAsk: 0.4, downAsk: 0.6 });
+  f.evaluate(272.5, { upAsk: 0.4, downAsk: 0.6 });
   assert.equal(f.bot.accounts['5m'].positions.length, 10);
   assert.equal(f.bot.records['5m'].decision.action, 'SIGNAL_ALREADY_TRIGGERED');
 
   f.setSide('DOWN');
-  f.evaluate(12, { upAsk: 0.6, downAsk: 0.4 });
+  f.evaluate(273, { upAsk: 0.6, downAsk: 0.4 });
   assert.equal(f.bot.accounts['5m'].positions.length, 10);
   assert.equal(f.bot.records['5m'].decision.action, 'SIDE_ENTRY_LIMIT_REACHED');
+});
+
+test('keeps one entry per side reserved until 4:00 and another until 4:30', () => {
+  const f = fixture({ cash: 1000 });
+  const evaluateUp = (second) => {
+    f.setSide('UP');
+    return f.evaluate(second, { upAsk: 0.4, downAsk: 0.9 });
+  };
+  const evaluateDownWithoutFill = (second) => {
+    f.setSide('DOWN');
+    return f.evaluate(second, { upAsk: 0.4, downAsk: 0.9 });
+  };
+
+  evaluateUp(239);
+  evaluateDownWithoutFill(239.1);
+  evaluateUp(239.2);
+  evaluateDownWithoutFill(239.3);
+  evaluateUp(239.4);
+  evaluateDownWithoutFill(239.5);
+  const fourthReserved = evaluateUp(239.999);
+  assert.equal(f.bot.accounts['5m'].positions.filter(position => position.side === 'UP').length, 3);
+  assert.equal(fourthReserved.action, 'ENTRY_SLOT_RESERVED');
+  assert.equal(fourthReserved.nextEntryAvailableAtSeconds, 240);
+  assert.equal(f.bot.snapshot().currentWindow.entriesAvailablePerSideAtElapsed, 3);
+
+  const fourthUnlocked = evaluateUp(240);
+  assert.equal(fourthUnlocked.action, 'TRADED');
+  assert.equal(f.bot.accounts['5m'].positions.filter(position => position.side === 'UP').length, 4);
+  assert.equal(f.bot.snapshot().currentWindow.entriesAvailablePerSideAtElapsed, 4);
+
+  evaluateDownWithoutFill(240.1);
+  const fifthReserved = evaluateUp(240.2);
+  assert.equal(f.bot.accounts['5m'].positions.filter(position => position.side === 'UP').length, 4);
+  assert.equal(fifthReserved.action, 'ENTRY_SLOT_RESERVED');
+  assert.equal(fifthReserved.nextEntryAvailableAtSeconds, 270);
+  assert.equal(evaluateUp(269.999).action, 'ENTRY_SLOT_RESERVED');
+
+  assert.equal(evaluateUp(270).action, 'TRADED');
+  assert.equal(f.bot.accounts['5m'].positions.filter(position => position.side === 'UP').length, 5);
+  assert.equal(f.bot.snapshot().currentWindow.entriesAvailablePerSideAtElapsed, 5);
+  assert.equal(f.bot.accounts['5m'].positions.filter(position => position.side === 'DOWN').length, 0);
 });
 
 test('per-side entry counts survive a restart and still allow unused signal capacity', () => {
@@ -282,7 +330,7 @@ test('the fixed $50 trigger cap includes actual taker fees and visible depth', (
 test('existing paper history restores and reconciles per-side entry counts', () => {
   const bot = new ClobDipStrategyBot({
     indicator: fakeIndicator(),
-    now: () => START + 10_000,
+    now: () => START + 240_000,
   });
   const trade = (id, side, windowStart) => ({
     id,
@@ -350,12 +398,12 @@ test('existing paper history restores and reconciles per-side entry counts', () 
   for (const side of ['UP', 'DOWN']) {
     bot.records['5m'].quotes[side] = quote({
       asset_id: `token-${side.toLowerCase()}`,
-      timestamp: START + 10_000,
+      timestamp: START + 240_000,
       bids: [{ price: '0.39', size: '1000' }],
       asks: [{ price: '0.4', size: '1000' }],
-    }, bot.records['5m'].market, side, START + 10_000);
+    }, bot.records['5m'].market, side, START + 240_000);
   }
-  bot.consider('5m', START + 10_000);
+  bot.consider('5m', START + 240_000);
   assert.equal(bot.accounts['5m'].history.length, 449);
   assert.equal(bot.accounts['5m'].positions.length, 8);
   assert.equal(bot.records['5m'].decision.action, 'TRADED');
