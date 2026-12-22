@@ -5,6 +5,7 @@ const {
   ClobBtcDirectionalIndicator,
   MINIMUM_SIDE_PROBABILITY,
 } = require('./clob-btc-directional-indicator');
+const CoinbaseFiveMinuteCandleFeed = require('./coinbase-5m-candle-feed');
 
 const STARTING_CAPITAL = 10_000;
 const RESET_REQUEST_ID = 'polymarket-btc5m-indicator-fixed50-reset-20261219-v4';
@@ -35,7 +36,7 @@ function formatElapsedTime(seconds) {
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 12,
+  version: 13,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -46,11 +47,15 @@ const STRATEGY = Object.freeze({
   maxEntriesPerSide: 5,
   entryReservations: ENTRY_RESERVATIONS,
   fixedStakeUsd: 50,
+  maxStakeUsd: 100,
+  favoredSideStakeUsd: 100,
+  otherSideStakeUsd: 50,
+  stakeSizingRule: 'Previous closed Coinbase BTC-USD 5-minute candle: GREEN favors UP at $100 and DOWN at $50; RED favors DOWN at $100 and UP at $50. DOJI or unavailable candle uses $50 on both sides.',
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
-  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter once per fresh directional signal when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap.',
-  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees. Cap total entry cost at $50 including fees and available cash. Paper-only; no live orders.',
+  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter once per fresh directional signal when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap. Coinbase candle color changes stake size only; it does not select or block a direction.',
+  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Use the previous closed Coinbase BTC-USD five-minute candle only to size UP/DOWN stakes: $100 on the favored side and $50 on the other, with $50/$50 for a doji or unavailable candle. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees; each stake cap includes fees and available cash. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
 });
@@ -139,6 +144,10 @@ class ClobDipStrategyBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
     this.strategyActivatedAt = this.now();
+    this.coinbaseCandleFeed = options.coinbaseCandleFeed || new CoinbaseFiveMinuteCandleFeed({
+      now: this.now,
+      fetchImpl: options.fetchImpl,
+    });
     this.indicator = options.indicator || new ClobBtcDirectionalIndicator({
       now: this.now,
       fetchImpl: options.fetchImpl,
@@ -162,6 +171,7 @@ class ClobDipStrategyBot extends CalibratedBot {
   }
 
   start() {
+    this.coinbaseCandleFeed.start?.();
     Promise.resolve(this.indicator.start()).catch(error => {
       this.indicatorStartError = String(error?.message || error).slice(0, 180);
       this.log(`BTC indicator feed failed to start: ${this.indicatorStartError}`);
@@ -171,6 +181,7 @@ class ClobDipStrategyBot extends CalibratedBot {
 
   stop() {
     super.stop();
+    this.coinbaseCandleFeed.stop?.();
     this.indicator.stop();
     this.removeTickListener?.();
     this.removeTickListener = null;
@@ -230,6 +241,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         selectedSide: null,
         signalFinalized: false,
         indicator: null,
+        coinbaseCandleSizing: null,
         probabilitySamples: [],
         entryUsed: false,
         lastDirectionalSide: null,
@@ -243,6 +255,70 @@ class ClobDipStrategyBot extends CalibratedBot {
       for (const old of keys.slice(MAX_SCHEDULES)) delete this.windowSchedules[old];
     }
     return this.windowSchedules[key];
+  }
+
+  captureCoinbaseCandleSizing(schedule, market) {
+    const windowStart = Number(market.start);
+    const current = schedule.coinbaseCandleSizing;
+    if (current?.status === 'READY' && current.windowStart === windowStart) return current;
+
+    const candle = this.coinbaseCandleFeed.previousClosedCandleBefore?.(windowStart) || null;
+    let sizing;
+    if (candle) {
+      const color = candle.close > candle.open ? 'GREEN'
+        : candle.close < candle.open ? 'RED' : 'DOJI';
+      const favoredSide = color === 'GREEN' ? 'UP' : color === 'RED' ? 'DOWN' : null;
+      sizing = {
+        status: 'READY',
+        source: candle.source || 'COINBASE_BTC_USD_5M_CLOSED_CANDLE',
+        windowStart,
+        candleStartAt: Number(candle.startAt),
+        candleEndAt: Number(candle.endAt),
+        open: Number(candle.open),
+        close: Number(candle.close),
+        color,
+        favoredSide,
+        stakeBySide: favoredSide
+          ? {
+            UP: favoredSide === 'UP' ? STRATEGY.favoredSideStakeUsd : STRATEGY.otherSideStakeUsd,
+            DOWN: favoredSide === 'DOWN' ? STRATEGY.favoredSideStakeUsd : STRATEGY.otherSideStakeUsd,
+          }
+          : { UP: STRATEGY.fixedStakeUsd, DOWN: STRATEGY.fixedStakeUsd },
+        fallback: color === 'DOJI',
+        reason: color === 'DOJI'
+          ? 'Coinbase candle is a doji; both sides retain the $50 baseline.'
+          : `Previous closed Coinbase candle was ${color.toLowerCase()}; ${favoredSide} receives the larger stake.`,
+      };
+    } else {
+      const feedStatus = this.coinbaseCandleFeed.snapshot?.()?.status || 'UNAVAILABLE';
+      sizing = {
+        status: 'FALLBACK',
+        source: 'COINBASE_BTC_USD_5M_CLOSED_CANDLE',
+        windowStart,
+        candleStartAt: null,
+        candleEndAt: null,
+        open: null,
+        close: null,
+        color: null,
+        favoredSide: null,
+        stakeBySide: { UP: STRATEGY.fixedStakeUsd, DOWN: STRATEGY.fixedStakeUsd },
+        fallback: true,
+        feedStatus,
+        reason: `No aligned closed Coinbase candle is available (${feedStatus}); both sides retain the $50 baseline.`,
+      };
+    }
+
+    const changed = JSON.stringify(current) !== JSON.stringify(sizing);
+    if (changed) {
+      schedule.coinbaseCandleSizing = sizing;
+      this.dirty = true;
+    }
+    return schedule.coinbaseCandleSizing;
+  }
+
+  stakeForSide(schedule, side) {
+    const stake = Number(schedule?.coinbaseCandleSizing?.stakeBySide?.[side]);
+    return Number.isFinite(stake) && stake > 0 ? stake : STRATEGY.fixedStakeUsd;
   }
 
   freshQuote(record, market, side, now) {
@@ -400,13 +476,16 @@ class ClobDipStrategyBot extends CalibratedBot {
     const account = this.accounts['5m'];
     const availableBook = this.entryBook(record, market, side);
     const conservativeProbability = Math.max(0, Number(signal.sideProbability) - STRATEGY.modelUncertaintyHaircut);
-    const riskBudget = Math.min(account.cash, STRATEGY.fixedStakeUsd);
+    const stakeCapUsd = this.stakeForSide(schedule, side);
+    const riskBudget = Math.min(account.cash, stakeCapUsd);
     const fees = feeSchedule(market);
     const bestAskFee = fees && ask > 0 ? unitFee(ask, fees) : null;
     const bestAskEdge = bestAskFee == null ? null : conservativeProbability - ask - bestAskFee;
     signal.bestAsk = ask;
     signal.conservativeProbability = conservativeProbability;
     signal.expectedEdge = bestAskEdge;
+    signal.stakeCapUsd = riskBudget;
+    signal.coinbaseCandleSizing = schedule.coinbaseCandleSizing || null;
 
     if (!fees) {
       const reason = 'The current Polymarket fee schedule is unavailable; skipped this signal.';
@@ -476,7 +555,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       signalReason: signal.reason,
       stakePercent: null,
       riskBudget,
-      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; one fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, three entries per side before 4:00, a fourth from 4:00, and a fifth from 4:30, capped at $50 including fees.',
+      stakeSizingSource: schedule.coinbaseCandleSizing?.source || null,
+      coinbaseCandleColor: schedule.coinbaseCandleSizing?.color || null,
+      coinbaseCandleStartAt: schedule.coinbaseCandleSizing?.candleStartAt ?? null,
+      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; Coinbase previous closed 5-minute candle adjusts stake only. One fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, three entries per side before 4:00, a fourth from 4:00, and a fifth from 4:30.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -534,6 +616,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
 
     const schedule = this.scheduleFor(market);
+    this.captureCoinbaseCandleSizing(schedule, market);
     const windowTrades = [...this.accounts['5m'].positions, ...this.accounts['5m'].history]
       .filter(trade => Number(trade.windowStart) === Number(market.start));
     schedule.entryCount = Math.max(Number(schedule.entryCount) || 0, windowTrades.length);
@@ -627,6 +710,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         selectedSide: SIDES.includes(schedule.selectedSide) ? schedule.selectedSide : null,
         signalFinalized: Boolean(schedule.signalFinalized),
         indicator: schedule.indicator || null,
+        coinbaseCandleSizing: schedule.coinbaseCandleSizing || null,
         probabilitySamples: Array.isArray(schedule.probabilitySamples) ? schedule.probabilitySamples.slice(-20) : [],
         entryUsed: Boolean(schedule.entryUsed) || Number(schedule.entryCount) > 0,
         lastDirectionalSide: SIDES.includes(schedule.lastDirectionalSide) ? schedule.lastDirectionalSide : null,
@@ -730,11 +814,11 @@ class ClobDipStrategyBot extends CalibratedBot {
     const entryUsed = entriesThisWindow > 0;
     const entryCapacityReached = entriesThisWindow >= STRATEGY.maxEntriesPerWindow
       || SIDES.every(side => entriesBySide[side] >= STRATEGY.maxEntriesPerSide);
+    const nextSide = schedule?.indicator?.side || schedule?.indicator?.candidateSide;
     const nextStakeUsd = market && !entryCapacityReached
       && Number(market.start) >= this.strategyActivatedAt && account.cash > EPS
-      ? Math.min(account.cash, STRATEGY.fixedStakeUsd)
+      ? Math.min(account.cash, this.stakeForSide(schedule, nextSide))
       : null;
-    const nextSide = schedule?.indicator?.side || schedule?.indicator?.candidateSide;
     const nextQuote = nextSide && entriesBySide[nextSide] < STRATEGY.maxEntriesPerSide
       && market && this.freshQuote(record, market, nextSide, now)
       ? record.quotes[nextSide] : null;
@@ -765,6 +849,16 @@ class ClobDipStrategyBot extends CalibratedBot {
       entryReservations: STRATEGY.entryReservations,
       entriesThisWindow,
       entriesBySide,
+      coinbaseCandleSizing: schedule?.coinbaseCandleSizing || {
+        status: 'FALLBACK',
+        color: null,
+        favoredSide: null,
+        stakeBySide: { UP: STRATEGY.fixedStakeUsd, DOWN: STRATEGY.fixedStakeUsd },
+        fallback: true,
+        reason: 'No aligned closed Coinbase candle has been applied to this window; both sides retain the $50 baseline.',
+      },
+      stakeBySide: schedule?.coinbaseCandleSizing?.stakeBySide
+        || { UP: STRATEGY.fixedStakeUsd, DOWN: STRATEGY.fixedStakeUsd },
       entryUsed,
       entryCapacityReached,
       signalSides: SIDES.filter((side) => schedule?.signals?.[side]),
@@ -778,6 +872,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       nextEntryShares: estimatedSharesAtBestAsk,
       nextStakeUsd,
       fixedStakeUsd: STRATEGY.fixedStakeUsd,
+      maxStakeUsd: STRATEGY.maxStakeUsd,
       entryAttempts: schedule?.attempts || {},
       quotes: Object.fromEntries(SIDES.map((side) => {
         const current = record.quotes[side];
@@ -826,6 +921,11 @@ class ClobDipStrategyBot extends CalibratedBot {
         source: 'Polymarket CLOB books + Binance BTCUSDT aggregate trades and one-minute klines',
         btcPriceFeed: 'BINANCE_SPOT_MOVEMENT_PROXY',
         indicator: this.indicator.snapshot?.() || null,
+        coinbaseFiveMinuteCandle: this.coinbaseCandleFeed.snapshot?.() || {
+          status: 'UNAVAILABLE',
+          source: 'Coinbase BTC-USD 5-minute REST candles',
+          error: 'Candle feed does not expose a status snapshot.',
+        },
         startError: this.indicatorStartError,
       },
       currentWindow,

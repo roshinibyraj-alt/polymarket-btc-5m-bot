@@ -48,9 +48,12 @@
       <div class="stat"><span>Modeled side probability</span><b id="modelProbability">—</b></div>
       <div class="stat"><span>Conservative edge</span><b id="netEdge">—</b></div>
       <div class="stat"><span>Binance BTC spot proxy</span><b id="btcSpot">—</b></div>
+      <div class="stat"><span>Previous Coinbase 5m candle</span><b id="coinbaseCandle">Waiting</b></div>
+      <div class="stat"><span>UP / DOWN entry cap</span><b id="sideStakeSizing">—</b></div>
       <div class="stat"><span>Polymarket price to beat</span><b id="priceToBeat">—</b></div>
       <div class="stat"><span>Reference source</span><b id="priceToBeatSource">—</b></div>
     </div>
+    <div id="candleSizingNote" class="notice" style="margin-top:8px">Coinbase candle affects stake size only; direction still comes from the existing indicator.</div>
     <details style="margin-top:8px"><summary>Indicator components</summary><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
       <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No current signal</div><div id="upCount" class="count">0 buys this window</div></div>
@@ -59,7 +62,7 @@
     <div class="grid">
       <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
-      <div class="stat"><span>Next trigger budget</span><b id="nextShares">$50 max</b></div>
+      <div class="stat"><span>Next trigger cap</span><b id="nextShares">—</b></div>
       <div class="stat"><span>Entry limit</span><b>5 UP + 5 DOWN / window</b></div>
       <div class="stat"><span>Reserved entries</span><b>3 before 4:00 · 4th at 4:00 · 5th at 4:30</b></div>
       <div class="stat"><span>Value gate</span><b>Positive after fees + 5pt margin</b></div>
@@ -92,9 +95,9 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry filters</b><small>Require the exact Polymarket Chainlink price-to-beat reference and matching Binance five-minute candle open. The weighted technical direction must agree with modeled probability above 50%. Re-evaluate on fresh Binance trade ticks and CLOB book updates; require probability after a 5-point uncertainty haircut to exceed executable asks plus actual fees.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal. For each side, the first three entries can trigger at any time; reserve a fourth until 4:00 elapsed and a fifth until 4:30 elapsed in the five-minute window. The direction must change and return for another entry on that side. Size each trigger from positive-edge visible ask depth and cap total cost, including fees, at a fixed $50 or available cash if lower. There is no separate $0.10 entry-price floor. The technical score is not a measured win rate.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal. For each side, the first three entries can trigger at any time; reserve a fourth until 4:00 elapsed and a fifth until 4:30 elapsed in the five-minute window. The direction must change and return for another entry on that side. Use the previous closed Coinbase BTC-USD five-minute candle for sizing only: green gives UP a $100 cap and DOWN $50; red reverses those caps. A doji or unavailable candle keeps both sides at $50. Each cap includes actual fees and is lowered by available cash. Visible positive-edge ask depth still determines shares. There is no separate $0.10 entry-price floor.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks that pass the conservative edge check and apply the market fee schedule. There is no separate slippage ceiling. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference; they are not Chainlink settlement ticks. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference; Coinbase BTC-USD’s previous closed five-minute candle affects stake size only. Neither is Chainlink settlement data. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
       </div>
     </details>
   </section>
@@ -102,7 +105,7 @@
   <section class="card">
     <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
   </section>
-  <div class="foot">PAPER ONLY · Polymarket Chainlink opening reference · Binance movement proxy · CLOB execution · no live orders</div>
+  <div class="foot">PAPER ONLY · Polymarket Chainlink opening reference · Binance movement proxy · Coinbase 5m candle sizing · CLOB execution · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -159,6 +162,13 @@
     $('btcSpot').textContent=num(indicator.spot)==null
       ?(num(feed.latestPrice)==null?'—':'$'+Number(feed.latestPrice).toLocaleString())
       :'$'+Number(indicator.spot).toLocaleString();
+    const sizing=w.coinbaseCandleSizing||{};
+    const stakeBySide=sizing.stakeBySide||{UP:50,DOWN:50};
+    $('coinbaseCandle').textContent=sizing.color
+      ?`${sizing.color}${sizing.favoredSide?` · favors ${sizing.favoredSide}`:''}`
+      :sizing.status==='FALLBACK'?'Unavailable / doji':'Waiting';
+    $('sideStakeSizing').textContent=`UP ${money(stakeBySide.UP)} · DOWN ${money(stakeBySide.DOWN)}`;
+    $('candleSizingNote').textContent=sizing.reason||'Coinbase candle affects stake size only; direction still comes from the existing indicator.';
     $('priceToBeat').textContent=money(w.priceToBeat);
     $('priceToBeatSource').textContent=w.priceToBeatSource==='POLYMARKET_CHAINLINK_OPEN_REFERENCE'
       ?'Polymarket · Chainlink open'
@@ -175,7 +185,7 @@
       :`${money(w.nextStakeUsd)} max${num(w.nextEntryShares)==null?'':` · ${Number(w.nextEntryShares).toFixed(2)} shares est.`}`;
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · score ${Number(p.signalConfidence||0).toFixed(1)} · edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · stake cap ${money(p.riskBudget)} · Coinbase ${esc(p.coinbaseCandleColor||'baseline')} · score ${Number(p.signalConfidence||0).toFixed(1)} · edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
     $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
