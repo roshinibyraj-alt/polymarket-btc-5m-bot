@@ -51,7 +51,7 @@ function fakeIndicator(readSignal = () => makeSignal(START)) {
   };
 }
 
-function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000 } = {}) {
+function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000, candleColor = null } = {}) {
   let now = START + 1000;
   let side = signalSide;
   let signalStatus = 'SIGNAL';
@@ -71,9 +71,21 @@ function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000 } = {}) {
     resolvedWinner: () => null,
   };
   const indicator = fakeIndicator((at) => makeSignal(at, side, signalStatus));
+  const coinbaseCandleFeed = {
+    previousClosedCandleBefore: () => candleColor ? {
+      startAt: START - 300_000,
+      endAt: START,
+      open: candleColor === 'GREEN' ? 100 : candleColor === 'RED' ? 101 : 100,
+      close: candleColor === 'GREEN' ? 101 : candleColor === 'RED' ? 100 : 100,
+      color: candleColor,
+      source: 'COINBASE_BTC_USD_5M_CLOSED_CANDLE',
+    } : null,
+    snapshot: () => ({ status: candleColor ? 'READY' : 'WAITING' }),
+  };
   const bot = new ClobDipStrategyBot({
     marketData,
     indicator,
+    coinbaseCandleFeed,
     now: () => now,
     ledgerStore: { save: async () => {} },
   });
@@ -114,7 +126,7 @@ function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000 } = {}) {
   };
 }
 
-test('target uses paper-only $10,000 capital, five entries per side, and a fixed $50 trigger cap', () => {
+test('target uses paper-only $10,000 capital, five entries per side, and candle-based stake caps', () => {
   const bot = new ClobDipStrategyBot({ indicator: fakeIndicator() });
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER');
@@ -122,14 +134,55 @@ test('target uses paper-only $10,000 capital, five entries per side, and a fixed
   assert.equal(state.accounts['5m'].cash, 10000);
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
+  assert.equal(STRATEGY.favoredSideStakeUsd, 100);
+  assert.equal(STRATEGY.otherSideStakeUsd, 50);
+  assert.equal(STRATEGY.maxStakeUsd, 100);
   assert.equal(STRATEGY.maxEntriesPerWindow, 10);
   assert.equal(STRATEGY.maxEntriesPerSide, 5);
   assert.equal(STRATEGY.minimumSideProbability, 0.5);
-  assert.equal(STRATEGY.version, 12);
+  assert.equal(STRATEGY.version, 13);
   assert.deepEqual(STRATEGY.entryReservations, {
     fourthEntryAfterElapsedSeconds: 240,
     fifthEntryAfterElapsedSeconds: 270,
   });
+});
+
+test('a green Coinbase candle sizes UP at $100 and DOWN at $50 without changing signal logic', () => {
+  const f = fixture({ candleColor: 'GREEN' });
+  f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 100);
+  assert.ok(f.bot.accounts['5m'].positions[0].totalCost <= 100);
+
+  f.setSide('DOWN');
+  f.evaluate(2, { upAsk: 0.6, downAsk: 0.4 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
+  assert.deepEqual(f.bot.snapshot().currentWindow.stakeBySide, { UP: 100, DOWN: 50 });
+});
+
+test('a red Coinbase candle sizes DOWN at $100 and UP at $50', () => {
+  const f = fixture({ signalSide: 'DOWN', candleColor: 'RED' });
+  f.evaluate(1, { upAsk: 0.6, downAsk: 0.4 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 100);
+
+  f.setSide('UP');
+  f.evaluate(2, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
+  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
+});
+
+test('a doji or missing Coinbase candle keeps the existing $50 cap for both sides', () => {
+  const doji = fixture({ candleColor: 'DOJI' });
+  doji.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(doji.bot.accounts['5m'].positions[0].riskBudget, 50);
+  assert.equal(doji.bot.snapshot().currentWindow.coinbaseCandleSizing.color, 'DOJI');
+
+  const missing = fixture();
+  missing.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(missing.bot.accounts['5m'].positions[0].riskBudget, 50);
+  assert.deepEqual(missing.bot.snapshot().currentWindow.stakeBySide, { UP: 50, DOWN: 50 });
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {

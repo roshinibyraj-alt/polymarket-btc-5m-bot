@@ -129,6 +129,7 @@ async function startApplication({
   marketData = null,
   priceFeed = null,
   indicator = null,
+  coinbaseCandleFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
@@ -151,6 +152,7 @@ async function startApplication({
     marketData: marketData || undefined,
     btcFeed: priceFeed || undefined,
     indicator: indicator || undefined,
+    coinbaseCandleFeed: coinbaseCandleFeed || undefined,
     ledgerStore: resolvedStore,
   });
   const savedLedger = resolvedStore.load?.() || null;

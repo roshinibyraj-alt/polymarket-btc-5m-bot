@@ -80,7 +80,10 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /Indicator components/);
   assert.match(html, /Polymarket price to beat/);
   assert.match(html, /Chainlink price-to-beat reference/);
-  assert.match(html, /fixed \$50/);
+  assert.match(html, /previous closed Coinbase BTC-USD five-minute candle/i);
+  assert.match(html, /green gives UP a \$100 cap and DOWN \$50/i);
+  assert.match(html, /Previous Coinbase 5m candle/);
+  assert.match(html, /UP \/ DOWN entry cap/);
   assert.match(html, /5 UP \+ 5 DOWN \/ window/);
   assert.match(html, /first three entries can trigger at any time/i);
   assert.match(html, /reserve a fourth until 4:00 elapsed and a fifth until 4:30 elapsed/i);
