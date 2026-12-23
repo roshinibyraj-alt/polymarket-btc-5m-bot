@@ -5,9 +5,9 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-floor60-sl07-tp14-cutoff240-reset-20261223-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
 // The marker carried by the one ledger this reset is allowed to clear.
-const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-ask-drop-50sh-20261223-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-floor60-sl07-tp14-cutoff240-reset-20261223-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const EPS = 1e-7;
@@ -29,13 +29,14 @@ const STRATEGY = Object.freeze({
   entryAskDrop: 0.05,
   entryLookbackMs: 1000,
   entryReferenceMaxAgeMs: 3000,
-  minimumEntryAsk: 0.60,
+  minimumEntryAsk: 0.10,
+  maximumEntryAsk: 0.50,
   takeProfitPerShare: 0.14,
   stopLossPerShare: 0.07,
   entryCutoffMs: 240_000,
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when the current best ask is at least $0.60 and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. No entry-count limit per window. No new entries from 4:00 after the window opens.',
-  execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
+  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when the current best ask is from $0.10 to $0.50 inclusive and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. No entry-count limit per window. No new entries from 4:00 after the window opens.',
+  execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, never above $0.50 on any level, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
   exitRule: 'Each lot is managed on its own: take profit when the best bid is at least its average entry price + $0.14; stop when the best bid is at or below its average entry price − $0.07. An average entry above $0.86 puts the target above $1, so that lot has no reachable take profit and is held to official settlement unless its stop triggers. Exits continue after the 4:00 entry cutoff. A lot still open at window end settles at the official market result.',
   warning: 'Paper simulation. Stop and take-profit prices are triggers, not guaranteed fills. No profitability is established.',
 });
@@ -204,6 +205,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     };
     const skip = (reason) => this.audit(Number(market.start), { type: 'TRIGGER_SKIPPED', ...tick, reason });
     if (q.bestAsk < STRATEGY.minimumEntryAsk - PRICE_EPS) return skip('ASK_BELOW_ENTRY_FLOOR');
+    if (q.bestAsk > STRATEGY.maximumEntryAsk + PRICE_EPS) return skip('ASK_ABOVE_ENTRY_CEILING');
     if (now - Number(market.start) >= STRATEGY.entryCutoffMs) return skip('AFTER_ENTRY_CUTOFF');
     const fees = feeSchedule(market);
     if (!fees) return skip('FEE_SCHEDULE_UNAVAILABLE');
@@ -212,6 +214,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const fills = [];
     let remaining = STRATEGY.entryShares;
     for (const level of q.asks) {
+      if (level.price > STRATEGY.maximumEntryAsk + PRICE_EPS) continue;
       const shares = Math.min(remaining, depth[level.price]?.available || 0);
       if (shares <= EPS) continue;
       fills.push({ price: level.price, shares, fee: takerFee(shares, level.price, fees) });
