@@ -5,7 +5,9 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-ask-drop-50sh-20261223-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-floor60-sl07-tp14-cutoff240-reset-20261223-v1';
+// The marker carried by the one ledger this reset is allowed to clear.
+const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-ask-drop-50sh-20261223-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const EPS = 1e-7;
@@ -16,7 +18,7 @@ const MAX_AUDIT_WINDOWS = 288;
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-ask-drop-50sh-paper-v1',
-  version: 1,
+  version: 2,
   name: 'BTC 5m · 5¢ ask-drop scalp · 50 shares',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -27,14 +29,14 @@ const STRATEGY = Object.freeze({
   entryAskDrop: 0.05,
   entryLookbackMs: 1000,
   entryReferenceMaxAgeMs: 3000,
-  minimumEntryAsk: 0.35,
-  takeProfitPerShare: 0.05,
-  stopLossBid: 0.20,
-  entryCutoffMs: 180_000,
+  minimumEntryAsk: 0.60,
+  takeProfitPerShare: 0.14,
+  stopLossPerShare: 0.07,
+  entryCutoffMs: 240_000,
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when the current best ask is at least $0.35 and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. No entry-count limit per window. No new entries from 3:00 after the window opens.',
+  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when the current best ask is at least $0.60 and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. No entry-count limit per window. No new entries from 4:00 after the window opens.',
   execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
-  exitRule: 'Each lot is managed on its own: take profit when the best bid is at least its average entry price + $0.05; hard stop when the best bid is $0.20 or lower. Exits continue after the 3:00 entry cutoff. A lot still open at window end settles at the official market result.',
+  exitRule: 'Each lot is managed on its own: take profit when the best bid is at least its average entry price + $0.14; stop when the best bid is at or below its average entry price − $0.07. An average entry above $0.86 puts the target above $1, so that lot has no reachable take profit and is held to official settlement unless its stop triggers. Exits continue after the 4:00 entry cutoff. A lot still open at window end settles at the official market result.',
   warning: 'Paper simulation. Stop and take-profit prices are triggers, not guaranteed fills. No profitability is established.',
 });
 
@@ -271,7 +273,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       .filter((lot) => lot.marketId === market.id && lot.side === side && lot.tokenId === q.tokenId)
       .reverse(); // oldest lot gets the visible bid first
     for (const lot of lots) {
-      if (!lot.stopTriggeredAt && q.bestBid <= STRATEGY.stopLossBid + PRICE_EPS) {
+      if (!lot.stopTriggeredAt && q.bestBid <= lot.entryPrice - STRATEGY.stopLossPerShare + PRICE_EPS) {
         // Latched: the stop keeps selling the remainder even if the bid rebounds.
         lot.stopTriggeredAt = now;
         this.dirty = true;
@@ -440,6 +442,7 @@ class ClobDipStrategyBot extends CalibratedBot {
 ClobDipStrategyBot.STRATEGY = STRATEGY;
 ClobDipStrategyBot.STARTING_CAPITAL = STARTING_CAPITAL;
 ClobDipStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+ClobDipStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 ClobDipStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 ClobDipStrategyBot.quote = quote;
 
