@@ -81,9 +81,9 @@ test('duplicate quote ticks and re-evaluation never repeat an entry', () => {
 test('a stale tick neither triggers nor replaces the reference', () => {
   const f = fixture();
   f.tick(5, 'UP', 0.50);
-  f.tick(10, 'UP', 0.40, 0.39, { exchangeAt: START + 6000 });
+  f.tick(7, 'UP', 0.40, 0.39, { exchangeAt: START + 3500 });
   assert.equal(f.lots().length, 0);
-  f.tick(11, 'UP', 0.45);
+  f.tick(7.5, 'UP', 0.45);
   assert.equal(f.lots().length, 1);
 });
 
@@ -305,8 +305,9 @@ test('entries work from CLOB WebSocket messages without any reference or indicat
     bids: [{ price: '0.30', size: '100' }], asks: [{ price: String(ask), size: '100' }],
   });
   f.bot.handleMarketMessage(book('UP', START + 1000, 0.45), f.market);
+  f.at(2);
   f.bot.handleMarketMessage({
-    event_type: 'price_change', timestamp: String(START + 1000),
+    event_type: 'price_change', timestamp: String(START + 2000),
     price_changes: [
       { asset_id: 'token-up', side: 'SELL', price: '0.45', size: '0' },
       { asset_id: 'token-up', side: 'SELL', price: '0.40', size: '80' },
@@ -322,7 +323,7 @@ for (const side of ['UP', 'DOWN']) {
     f.tick(1.3, side, 0.48);
     f.tick(1.6, side, 0.46);
     assert.equal(f.lots().length, 0);
-    f.tick(1.9, side, 0.45);
+    f.tick(2, side, 0.45);
     assert.equal(f.lots().length, 1);
     const [entry] = f.bot.auditSnapshot().windows[0].audit;
     assert.deepEqual([entry.previousAsk, entry.ask, entry.drop], [0.50, 0.45, 0.05]);
@@ -340,12 +341,38 @@ test('the reference is the ask showing one second earlier, not an older one', ()
   assert.equal(f.lots()[0].entryTick.previousAsk, 0.52);
 });
 
-test('a single-tick drop after a long quiet spell still triggers', () => {
-  const f = fixture();
-  f.tick(1, 'UP', 0.50);
-  f.tick(30, 'UP', 0.45);
-  assert.equal(f.lots().length, 1);
-});
+for (const side of ['UP', 'DOWN']) {
+  test(`${side}: the reference must be at least 1000 ms old`, () => {
+    for (const second of [1.001, 1.5, 1.999]) {
+      const f = fixture();
+      f.tick(1, side, 0.50);
+      f.tick(second, side, 0.45);
+      assert.equal(f.lots().length, 0, `${second}`);
+      assert.equal(f.bot.auditSnapshot().windows.length, 0);
+    }
+    const f = fixture();
+    f.tick(1, side, 0.50);
+    f.tick(2, side, 0.45);
+    assert.equal(f.lots().length, 1);
+  });
+
+  test(`${side}: a reference older than 3000 ms is discarded and the quote becomes a baseline`, () => {
+    const edge = fixture();
+    edge.tick(1, side, 0.50);
+    edge.tick(4, side, 0.45);
+    assert.equal(edge.lots().length, 1);
+
+    const f = fixture();
+    f.tick(1, side, 0.60);
+    f.tick(4.001, side, 0.50);
+    assert.equal(f.lots().length, 0);
+    f.tick(4.5, side, 0.45);
+    assert.equal(f.lots().length, 0);
+    f.tick(5.001, side, 0.45);
+    assert.equal(f.lots().length, 1);
+    assert.equal(f.lots()[0].entryTick.previousAsk, 0.50);
+  });
+}
 
 for (const side of ['UP', 'DOWN']) {
   test(`${side}: a rise and fall back within one second does not trigger`, () => {
@@ -361,50 +388,65 @@ for (const side of ['UP', 'DOWN']) {
 test('a sustained dip fires once; a further $0.05 from the trigger fires again', () => {
   const f = fixture();
   f.tick(1, 'UP', 0.60);
-  [0.55, 0.54, 0.53, 0.52, 0.51].forEach((ask, i) => f.tick(1.1 + i * 0.1, 'UP', ask));
+  [0.55, 0.54, 0.53, 0.52, 0.51].forEach((ask, i) => f.tick(2 + i * 0.1, 'UP', ask));
   assert.equal(f.lots().length, 1);
-  f.tick(1.8, 'UP', 0.50);
-  assert.equal(f.lots().length, 2);
   f.tick(3, 'UP', 0.50);
   assert.equal(f.lots().length, 2);
+  f.tick(4, 'UP', 0.50);
+  assert.equal(f.lots().length, 2);
 });
 
-test('a trigger blocked by the floor also resets the reference', () => {
+test('after a trigger the same side needs a full new second', () => {
+  const f = fixture();
+  f.tick(1, 'UP', 0.60);
+  f.tick(2, 'UP', 0.55);
+  f.tick(2.999, 'UP', 0.45);
+  assert.equal(f.lots().length, 1);
+  f.tick(3, 'UP', 0.45);
+  assert.equal(f.lots().length, 2);
+  assert.equal(f.lots()[0].entryTick.previousAsk, 0.55);
+});
+
+test('a trigger blocked by the floor also restarts the baseline', () => {
   const f = fixture();
   f.tick(1, 'UP', 0.39);
-  f.tick(1.2, 'UP', 0.34);
-  f.tick(1.4, 'UP', 0.33);
-  f.tick(1.6, 'UP', 0.35);
-  assert.equal(f.lots().length, 0);
+  f.tick(2, 'UP', 0.34);
+  f.tick(2.5, 'UP', 0.29);
   assert.deepEqual(f.skips(), ['ASK_BELOW_ENTRY_FLOOR']);
+  f.tick(3, 'UP', 0.29);
+  assert.deepEqual(f.skips(), ['ASK_BELOW_ENTRY_FLOOR', 'ASK_BELOW_ENTRY_FLOOR']);
+  assert.equal(f.lots().length, 0);
 });
 
-test('after a reconnect the cached pre-gap quote cannot seed the baseline', () => {
+test('after a reconnect the new baseline needs a full second and the cached quote cannot seed it', () => {
   const f = fixture();
   f.tick(1, 'UP', 0.60);
   f.at(1.5);
   f.bot.onStreamStatus({ status: 'DISCONNECTED' });
   f.bot.consider('5m', START + 2000); // timer pass while the old quote still looks fresh
   f.tick(2.2, 'UP', 0.50);
+  f.tick(2.7, 'UP', 0.45);
   assert.equal(f.lots().length, 0);
-  f.tick(2.4, 'UP', 0.45);
+  f.tick(3.2, 'UP', 0.45);
   assert.equal(f.lots().length, 1);
+  assert.equal(f.lots()[0].entryTick.previousAsk, 0.50);
 });
 
-test('the first quote of a new window is only a baseline', () => {
+test('a new window starts its own baseline', () => {
   const f = fixture();
   f.tick(299, 'UP', 0.60);
   Object.assign(f.market, { id: 'm2', start: START + 300_000, end: START + 600_000 });
   f.tick(300.1, 'UP', 0.50);
+  f.tick(300.6, 'UP', 0.45);
   assert.equal(f.lots().length, 0);
-  f.tick(300.4, 'UP', 0.45);
+  f.tick(301.1, 'UP', 0.45);
   assert.equal(f.lots().length, 1);
 });
 
 test('a gradual drop completing at the cutoff does not enter', () => {
   const f = fixture();
-  f.tick(179.4, 'UP', 0.50);
-  f.tick(179.7, 'UP', 0.47);
+  f.tick(178.9, 'UP', 0.50);
+  f.tick(179.5, 'UP', 0.47);
   f.tick(180, 'UP', 0.45);
   assert.equal(f.lots().length, 0);
   assert.deepEqual(f.skips(), ['AFTER_ENTRY_CUTOFF']);
