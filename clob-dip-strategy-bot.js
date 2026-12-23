@@ -5,9 +5,9 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
 // The marker carried by the one ledger this reset is allowed to clear.
-const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-floor60-sl07-tp14-cutoff240-reset-20261223-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const EPS = 1e-7;

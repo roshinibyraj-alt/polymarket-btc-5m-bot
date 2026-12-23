@@ -107,8 +107,8 @@ test('startup rejects accidental live mode and missing legacy archives are harml
   }
 });
 
-const RESET_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
-const OLD_RESET_ID = 'polymarket-btc5m-floor60-sl07-tp14-cutoff240-reset-20261223-v1';
+const RESET_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
+const OLD_RESET_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
 
 function currentLedger(overrides = {}) {
   return {
