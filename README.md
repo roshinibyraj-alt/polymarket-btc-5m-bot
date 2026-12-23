@@ -24,18 +24,18 @@ Paper only. It does not sign transactions or send live orders, and refuses to st
 
 Starting capital is `$10,000`. The ledger is `/data/btc-5m-ask-drop-50sh-paper-v1.json`.
 
-### Reset status
+### One-time permanent clear
 
-This strategy update preserves the existing paper ledger, history, open positions, and reset marker; it does not clear or archive them. The previously completed one-time permanent clear used this approval value:
+This release permanently clears the current paper history and starts a fresh `$10,000` ledger. It does not archive the deleted history. The exact approval value is:
 
 ```
-PAPER_RESET_APPROVAL=polymarket-btc5m-band10-50-reset-20261223-v1
+PAPER_RESET_APPROVAL=polymarket-btc5m-fixed40-tp99-reset-20261224-v1
 ```
 
-The marker makes the earlier clear idempotent. Do not change it to apply this strategy update. The reset routine remains documented below for reference only; this strategy update does not invoke it.
+This marker makes the clear idempotent. Do not change it after deployment.
 
-- Only a ledger with the current strategy ID and the previous reset marker (`polymarket-btc5m-floor60-sl07-tp14-cutoff240-reset-20261223-v1`) is cleared. Anything else, including an unreadable file or an older strategy's ledger on its own, is left untouched and the bot pauses.
-- On that start, before any scan, the fresh ledger is atomically written over the old one with the new marker and the cleared closed-trade and open-lot counts. The ledger's own archive and temp files are then deleted, and the clear is marked complete. No archive is made. An interrupted clear is finished on the next start.
+- Only the current strategy ledger with the previous marker (`polymarket-btc5m-band10-50-reset-20261223-v1`) is cleared. Anything else, including an unreadable file or a ledger from an older strategy, is left untouched and the bot pauses.
+- Before scanning any markets, the fresh ledger is atomically written with the new marker and cleared trade/position counts. The ledger's archive and temp files are permanently deleted. An interrupted clear is completed before the next scan.
 - The marker stops the clear from repeating, even with the variable still set. Other files on the volume are left alone.
 - Older code that does not recognize the reset marker can leave the ledger untouched and pause.
 
