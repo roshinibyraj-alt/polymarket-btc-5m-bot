@@ -1,30 +1,38 @@
-# Polymarket BTC 5-minute Directional Indicator
+# Polymarket BTC 5-minute ask-drop paper bot
 
-This service runs a paper-only, Binance-informed directional indicator for Polymarket BTC Up/Down 5-minute markets. It does not sign transactions or send live orders, and it rejects startup when `LIVE_TRADING=true`.
+Paper only. It does not sign transactions or send live orders, and refuses to start when `LIVE_TRADING=true`.
 
 ## Strategy
 
-- The weighted indicator approximates the published TradingView description using Binance BTCUSDT trade and candle data. It selects the higher-scoring direction.
-- Enter only when the conservative modeled probability exceeds the visible CLOB ask plus the market fee and a five-point uncertainty haircut.
-- Each fresh directional side change can trigger once, with an independent limit of five UP entries and five DOWN entries per five-minute window. Brief no-signal gaps and edge fluctuations do not retrigger the same side.
-- There is no separate `$0.10` entry-price floor; the probability, fee, fresh-quote, and depth checks still apply.
-- Each eligible UP or DOWN entry targets the full share quantity affordable under the same flat `$50` total-cost cap, including fees. It is all-or-none: if the complete target cannot fill within visible positive-edge depth and the cap, the entry is skipped with no partial position.
-- Hold positions to official market settlement. No wallet or live order is used.
+- UP and DOWN are independent.
+- Buy exactly 50 shares of a side when its best ask falls by at least $0.05 from the immediately preceding distinct fresh quote tick, and the current best ask is at least $0.35.
+- Any number of entries and exits per side in a window.
+- No new entries from 3:00 after the window opens.
+- Each lot exits on its own: take profit when best bid ≥ its average entry + $0.05; hard stop when best bid ≤ $0.20. Exits continue after the entry cutoff.
+- A lot still open at window end settles at the official market result.
 
-## Signal source and limitation
+## Fill model
 
-Polymarket's exact-window Chainlink price-to-beat reference supplies the official opening value. Binance BTCUSDT spot and volume are movement proxies, not Chainlink settlement ticks. This is an approximation of the TradingView description, not an exact Pine Script port or a proven profitable model.
+- Entries are fill-or-kill for all 50 shares across visible asks; no price limit above the best ask. Taker fees are charged in cash on top. An entry is skipped if depth or paper cash cannot cover it.
+- Take profit sells only into bids at or above the lot's target. A triggered stop sells into any bid and stays triggered until the lot is closed.
+- Displayed size used by a paper fill is not reused by another lot.
+- A tick is distinct when the exchange timestamp, best bid or best ask changes. Quotes older than 3 seconds are ignored. After a reconnect or a new window, the first tick is only a baseline.
 
-## Dashboard and paper history
+## Paper history
 
-The mobile-first dashboard shows settled balance, realized P&L, the current indicator and UP/DOWN CLOB asks, open positions, settled trades, and the paper-equity curve.
+Starting capital is `$10,000`. The ledger is `/data/btc-5m-ask-drop-50sh-paper-v1.json`.
 
-The target starts at `$10,000`. Railway stores its active ledger at `/data/btc-5m-directional-indicator-paper-v1.json`. The flat-$50 reset marker performs a one-time permanent clear of the active ledger and known legacy archives, then starts a fresh `$10,000` paper ledger. Later releases and restarts preserve that ledger.
+### One-time permanent clear
+
+While `/data/btc-5m-directional-indicator-paper-v1.json` exists and the new ledger does not, the bot **pauses** (no scan, no trading, no writes) until this exact variable is set:
+
+```
+PAPER_RESET_APPROVAL=polymarket-btc5m-ask-drop-50sh-20261223-v1
+```
+
+On that start, before any scan, it writes a fresh $10,000 ledger with a reset marker, permanently deletes the old ledger (and its own archive/temp files), then marks the reset complete. No archive is made. An interrupted delete is finished on the next start; a completed reset never deletes again. Other files on the volume are left alone.
 
 ## Run and verify
 
-- `npm start` starts the service.
-- `npm test` runs the test suite.
-- `/api/state` and `/api/dashboard-state` return paper state; `/api/healthz` reports service health.
-
-The bot uses public Polymarket Gamma/CLOB endpoints for market discovery, order-book fills, fee data, and official settlement. Binance public BTCUSDT trades and one-minute candles provide the labeled proxy signal data. Coinbase candles no longer affect sizing or entry eligibility.
+- `npm start` starts the service; `npm test` runs the tests.
+- `/api/state`, `/api/dashboard-state`: paper state. `/api/audit`: per-window triggers, fills and exits (last 288 windows). `/api/healthz`: health.

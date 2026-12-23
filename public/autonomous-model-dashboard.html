@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0b1220">
-  <title>BTC CLOB Dip Paper Bot</title>
+  <title>BTC ask-drop paper bot</title>
   <style>
     :root{color-scheme:dark;--bg:#0b1220;--panel:#121e2d;--panel2:#172638;--line:#2a3b50;--text:#f2f6fb;--muted:#9aacc0;--green:#56d5a3;--red:#ff7c89;--amber:#f5ca72;--blue:#8bbaff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0,#182a40 0,var(--bg) 52%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -28,59 +28,51 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC direction paper bot</h1><div class="sub">Five-minute UP/DOWN · BTC indicator + CLOB paper fills</div></div>
+    <div><h1>BTC ask-drop paper bot</h1><div class="sub">Five-minute UP/DOWN · 50-share lots · CLOB paper fills</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
+
+  <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
 
   <section class="metrics">
     <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
     <div class="metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
-    <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
+    <div class="metric"><label>Open lots</label><strong id="openCount">0</strong></div>
   </section>
 
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
-    <div id="decision" class="notice warn">Waiting for Polymarket CLOB books.</div>
-    <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Waiting for the Polymarket price-to-beat reference and Binance BTC inputs.</div>
-    <div class="grid">
-      <div class="stat"><span>Directional score</span><b id="indicatorScore">—</b></div>
-      <div class="stat"><span>Adaptive weight regime</span><b id="weightRegime">—</b></div>
-      <div class="stat"><span>Modeled side probability</span><b id="modelProbability">—</b></div>
-      <div class="stat"><span>Conservative edge</span><b id="netEdge">—</b></div>
-      <div class="stat"><span>Binance BTC spot proxy</span><b id="btcSpot">—</b></div>
-      <div class="stat"><span>Position sizing</span><b>Flat $50 · both sides</b></div>
-      <div class="stat"><span>UP / DOWN entry cap</span><b id="sideStakeSizing">UP $50 · DOWN $50</b></div>
-      <div class="stat"><span>Polymarket price to beat</span><b id="priceToBeat">—</b></div>
-      <div class="stat"><span>Reference source</span><b id="priceToBeatSource">—</b></div>
-    </div>
-    <div class="notice" style="margin-top:8px">Every eligible UP or DOWN entry targets the full share quantity affordable under a $50 all-in cap. Fees count; if the full target cannot fill, the bot skips it—no partial position.</div>
-    <details style="margin-top:8px"><summary>Adaptive indicator weights</summary><div class="detail" style="margin:8px 0">The six weights rebalance by live BTC regime, are smoothed, stay within 7 points of baseline, and total 100%. Values below are current.</div><div id="indicatorComponents" class="grid"></div></details>
-    <div class="quotes" style="margin-top:9px">
-      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No current signal</div><div id="upCount" class="count">0 buys this window</div></div>
-      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No current signal</div><div id="downCount" class="count">0 buys this window</div></div>
+    <div class="quotes">
+      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upCount" class="count">0 entries this window</div></div>
+      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downCount" class="count">0 entries this window</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Direction</span><b>Higher weighted BTC score</b></div>
-      <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
-      <div class="stat"><span>Next trigger cap</span><b id="nextShares">—</b></div>
-      <div class="stat"><span>Entry limit</span><b>5 UP + 5 DOWN / window</b></div>
-      <div class="stat"><span>Entry availability</span><b>All 5 per side from window start</b></div>
-      <div class="stat"><span>Value gate</span><b>55% raw floor + positive net edge</b></div>
-      <div class="stat"><span>BTC inputs</span><b>Polymarket beat + Binance movement proxy</b></div>
-      <div class="stat"><span>Execution</span><b>Paper market · FOK all-or-none</b></div>
+      <div class="stat"><span>Entry trigger</span><b>Best ask drops ≥ $0.05 in one tick</b></div>
+      <div class="stat"><span>Entry floor</span><b>Best ask ≥ $0.35</b></div>
+      <div class="stat"><span>Lot size</span><b>50 shares</b></div>
+      <div class="stat"><span>Entries per window</span><b>No count limit</b></div>
+      <div class="stat"><span>Entry cutoff</span><b>3:00 after open</b></div>
+      <div class="stat"><span>Take profit</span><b>Bid ≥ lot entry + $0.05</b></div>
+      <div class="stat"><span>Hard stop</span><b>Bid ≤ $0.20</b></div>
+      <div class="stat"><span>Execution</span><b>Paper only · no live orders</b></div>
     </div>
     <div id="reset" class="reset"></div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>Open positions</h2><span id="openLabel" class="badge">0</span></div>
-    <div id="positions" class="list"><div class="empty">No open positions</div></div>
+    <div class="head"><h2>Open lots</h2><span id="openLabel" class="badge">0</span></div>
+    <div id="positions" class="list"><div class="empty">No open lots</div></div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>Recent settled buys</h2><span id="tradeCount" class="badge">0</span></div>
-    <div id="history" class="list"><div class="empty">No settled trades yet</div></div>
+    <div class="head"><h2>This window audit</h2><a class="badge" href="/api/audit">All windows</a></div>
+    <div id="audit" class="list"><div class="empty">No triggers yet</div></div>
+  </section>
+
+  <section class="card">
+    <div class="head"><h2>Recent closed lots</h2><span id="tradeCount" class="badge">0</span></div>
+    <div id="history" class="list"><div class="empty">No closed lots yet</div></div>
   </section>
 
   <section class="card">
@@ -92,21 +84,13 @@
   </section>
 
   <section class="card">
-    <details><summary>Strategy rules</summary>
-      <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Adaptive directional score</b><small>Baseline weights are intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. Weights adapt within the window to trending, ranging, reversal, or transitional price action; smoothing limits flicker, each stays within 7 points of baseline, and the total remains 100%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Require the exact Polymarket Chainlink price-to-beat reference and matching Binance five-minute candle open. The weighted technical direction must agree with modeled probability above 55% before the existing 5-point uncertainty haircut. Re-evaluate on fresh Binance trade ticks and CLOB book updates; after the haircut, probability must still exceed executable asks plus actual fees.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal. All five entry slots per side are available from the start of the five-minute window; no slots are reserved by elapsed time. The direction must change and return for another entry on that side. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap, including actual fees. The FOK rule requires the complete target share quantity or skips the entry. There is no separate $0.10 entry-price floor.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Use a paper market FOK sweep across fresh visible CLOB asks that pass the conservative edge check and market fee schedule. Fill the complete target share quantity or skip the entire entry; never book a partial position. The full target must remain within the $50 all-in cap. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference. Adaptive weights are rule-based, not trained or calibrated. Binance is not Chainlink settlement data. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
-      </div>
-    </details>
+    <details><summary>Strategy rules</summary><div class="list" style="margin-top:9px">
+      <div class="row"><div class="rowMain"><b>Entry</b><small id="entryRule">—</small></div></div>
+      <div class="row"><div class="rowMain"><b>Paper fills</b><small id="executionRule">—</small></div></div>
+      <div class="row"><div class="rowMain"><b>Exits</b><small id="exitRule">—</small></div></div>
+    </div></details>
   </section>
-
-  <section class="card">
-    <details><summary>Recent activity</summary><div id="events" class="list" style="margin-top:8px"><div class="empty">No activity yet</div></div></details>
-  </section>
-  <div class="foot">PAPER ONLY · Polymarket Chainlink opening reference · Binance movement proxy · flat $50 entry cap · CLOB execution · no live orders</div>
+  <div class="foot">PAPER ONLY · Polymarket CLOB books · no live orders</div>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -125,75 +109,40 @@
     const d=xy.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
   }
-  function renderSide(side,window){
-    const prefix=side.toLowerCase(),signal=window.signals?.[side],indicator=window.indicator||{};
-    const entries=Number(window.buysBySide?.[side])||0;
-    $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
-      ?'Waiting for next full window'
-      :signal
-      ?`Selected · score ${Number(signal.confidence||0).toFixed(1)} · ${when(signal.at)}`
-      :indicator.candidateSide===side
-        ?`Leading score ${Number(indicator.confidence||0).toFixed(1)} · awaiting entry filters`
-        :indicator.status==='SIGNAL'?'Not selected · other side scored higher':'No confirmed signal';
-    $(prefix+'Signal').className='detail '+(signal?'green':'');
-    $(prefix+'Count').textContent=`${entries}/5 entries · no time gate`;
-  }
   function render(s){
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
-    const indicator=w.indicator||{},feed=s.feed?.indicator||{};
-    $('status').textContent=s.status||'UNKNOWN';$('status').className='badge '+(s.status==='RUNNING'?'good':'warn');
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},hold=s.resetHold;
+    $('status').textContent=hold?'PAUSED':s.status||'UNKNOWN';$('status').className='badge '+(!hold&&s.status==='RUNNING'?'good':'warn');
+    $('hold').hidden=!hold;
+    $('hold').textContent=hold?`${hold.reason} Previous ledger at startup: ${hold.previousClosed??'?'} closed, ${hold.previousOpen??'?'} open.`:'';
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(num(a.realizedPnl)||0)>=0?'green':'red';
     $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    const action=d.action||w.phase||'WAIT';
-    $('phase').textContent=String(action).replaceAll('_',' ');
-    $('phase').className='badge '+(action==='TRADED'?'good':action==='SKIPPED'?'warn':'');
-    $('decision').textContent=d.reason||w.status||'Waiting for Polymarket CLOB books.';
-    $('decision').className='notice '+(action==='TRADED'?'good':'warn');
-    $('indicatorSummary').textContent=indicator.reason||`${feed.status||'WAITING'} · ${feed.historyCandles||0} closed BTC minute candles`;
-    $('indicatorSummary').className='notice '+(indicator.status==='SIGNAL'?'good':indicator.status==='NO_SIGNAL'?'warn':'');
-    $('indicatorScore').textContent=indicator.confidence==null?'—':`${Number(indicator.confidence).toFixed(1)}/100 ${indicator.side||indicator.candidateSide||''}`.trim();
-    $('weightRegime').textContent=indicator.weightRegime||'Waiting for BTC regime';
-    $('modelProbability').textContent=num(indicator.sideProbability)==null?'—':`${(Number(indicator.sideProbability)*100).toFixed(1)}%`;
-    $('netEdge').textContent=num(indicator.expectedEdge)==null?'—':`${(Number(indicator.expectedEdge)*100).toFixed(1)}¢`;
-    $('btcSpot').textContent=num(indicator.spot)==null
-      ?(num(feed.latestPrice)==null?'—':'$'+Number(feed.latestPrice).toLocaleString())
-      :'$'+Number(indicator.spot).toLocaleString();
-    const stakeBySide=w.stakeBySide||{UP:50,DOWN:50};
-    $('sideStakeSizing').textContent=`UP ${money(stakeBySide.UP)} · DOWN ${money(stakeBySide.DOWN)}`;
-    $('priceToBeat').textContent=money(w.priceToBeat);
-    $('priceToBeatSource').textContent=w.priceToBeatSource==='POLYMARKET_CHAINLINK_OPEN_REFERENCE'
-      ?'Polymarket · Chainlink open'
-      :w.priceToBeatError?'Unavailable':'Waiting';
-    const componentNames={intrabarMomentum:'Momentum',probabilityAcceleration:'Prob. change',volumePressure:'Volume',trendAlignment:'Trend',rsiMomentum:'RSI',breakoutConfirmation:'Breakout'};
-    $('indicatorComponents').innerHTML=Object.entries(indicator.components||{}).map(([key,value])=>{
-      const support=(indicator.side||indicator.candidateSide)==='DOWN'?value.downSupport:value.upSupport;
-      return `<div class="stat"><span>${esc(componentNames[key]||key)} · ${Number(value.weight||0)}%</span><b>${support==null?'—':`${(Number(support)*100).toFixed(0)}%`}</b></div>`;
-    }).join('')||'<div class="empty">Waiting for indicator calculations</div>';
-    renderSide('UP',w);renderSide('DOWN',w);
-    $('nextCheck').textContent=w.strategyActiveForWindow===false?'Next full window':'Every fresh tick · latest CLOB book';
-    $('nextShares').textContent=w.nextStakeUsd==null
-      ?(w.entryCapacityReached?'Window entry limit reached':w.strategyActiveForWindow===false?'Next full window':'Waiting for signal')
-      :`${money(w.nextStakeUsd)} max${num(w.nextEntryShares)==null?'':` · ${Number(w.nextEntryShares).toFixed(2)} shares est.`}`;
-    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).slice(0,10).map(p=>{
+    $('phase').textContent=w.start?(w.entriesOpen?'ENTRIES OPEN':'EXITS ONLY'):'WAITING';
+    for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} entries this window`;
+    $('entryRule').textContent=s.strategy?.entryRule||'—';
+    $('executionRule').textContent=s.strategy?.execution||'—';
+    $('exitRule').textContent=s.strategy?.exitRule||'—';
+    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.initialShares||p.shares||0).toFixed(0)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · flat stake cap ${money(p.riskBudget)} · score ${Number(p.signalConfidence||0).toFixed(1)} · edge ${num(p.expectedEdge)==null?'—':`${(Number(p.expectedEdge)*100).toFixed(1)}¢`}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
-    }).join(''):'<div class="empty">No open positions</div>';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} of ${Number(p.initialShares)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · target ${price(p.entryPrice+0.05)} · ${esc(p.status)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+    }).join(''):'<div class="empty">No open lots</div>';
+    $('audit').innerHTML=(w.audit||[]).length?(w.audit||[]).slice(-30).reverse().map(e=>{
+      const detail=e.type==='EXIT'
+        ?`${e.shares==null?'':Number(e.shares).toFixed(2)+' shares '}at ${price(e.price)} · ${e.reason}`
+        :`ask ${price(e.previousAsk)} → ${price(e.ask)} · ${e.type==='ENTRY'?`${e.shares} shares filled at ${price(e.price)}`:e.reason}`;
+      return `<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.side)} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
+    }).join(''):'<div class="empty">No triggers yet</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} closed`;
-    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,8).map(p=>{
-      const outcome=p.winner===p.side?'WIN':'LOSS';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${outcome} · ${money(p.pnl)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares||p.shares||0).toFixed(2)} shares · entry ${price(p.entryPrice)} · stake ${money(p.riskBudget)}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`;
-    }).join(''):'<div class="empty">No settled trades yet</div>';
+    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,12).map(p=>
+      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.exitReason||p.status)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
+    ).join(''):'<div class="empty">No closed lots yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
-    $('reset').textContent=s.ledgerReset?.permanentClear
-      ?`Paper history permanently cleared · fresh $${Number(s.ledgerReset.initialCapital||10000).toLocaleString()} · no previous archive retained.`
-      :s.ledgerReset?.archived
-        ?`Previous paper ledger archived · fresh $${Number(s.ledgerReset.initialCapital||10000).toLocaleString()} · ${s.ledgerReset.archivedClosed||0} closed trades and ${s.ledgerReset.archivedOpen||0} open positions archived${s.ledgerReset.archiveFile?' · archive '+s.ledgerReset.archiveFile:''}`
-        :'Paper history is active; no reset reported.';
-    $('events').innerHTML=(s.events||[]).slice(0,8).map(e=>`<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.message)}</small></div></div>`).join('')||'<div class="empty">No activity yet</div>';
+    const r=s.ledgerReset;
+    $('reset').textContent=!r?'':r.mode==='clear'?'Previous paper history permanently cleared.'
+      :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
   }
   async function refresh(){
     try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}

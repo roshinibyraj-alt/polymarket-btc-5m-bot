@@ -25,13 +25,16 @@ function startServer(bot, port, { listen = true } = {}) {
         ok: healthy,
         mode: state.mode,
         status: state.status,
-        modelStatus: state.model?.status,
         now: state.now,
       });
       return;
     }
     if (pathname === '/api/state' || pathname === '/api/dashboard-state') {
       sendJson(response, 200, bot.snapshot());
+      return;
+    }
+    if (pathname === '/api/audit') {
+      sendJson(response, 200, bot.auditSnapshot?.() || { windows: [] });
       return;
     }
     if (pathname === '/api/live-quotes') {

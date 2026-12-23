@@ -3,7 +3,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ClobDipStrategyBot = require('../clob-dip-strategy-bot');
-const { STRATEGY } = require('../index');
 
 const START = Math.floor(1_750_000_000_000 / 300_000) * 300_000;
 
@@ -30,12 +29,6 @@ test('UP/DOWN live quote state is driven by CLOB WebSocket books, not REST polli
   let streamClosed = false;
   const marketData = {
     getBtcMarket: async () => market,
-    getBtcPriceToBeat: async (_market, at) => ({
-      price: 100_000,
-      at,
-      referenceTimestamp: START,
-      source: 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
-    }),
     getBook: async () => {
       restBookCalls += 1;
       throw new Error('REST book polling must not be used');
@@ -48,32 +41,11 @@ test('UP/DOWN live quote state is driven by CLOB WebSocket books, not REST polli
       return { close: () => { streamClosed = true; } };
     },
   };
-  const indicator = {
-    start: async () => {},
-    stop: () => {},
-    snapshot: () => ({ status: 'CONNECTED', tickAgeMs: 0 }),
-    evaluate: (_market, at) => ({
-      status: 'SIGNAL',
-      at,
-      side: 'UP',
-      candidateSide: 'UP',
-      confidence: 90,
-      sideProbability: 0.95,
-      upProbability: 0.95,
-      downProbability: 0.05,
-      upScore: 90,
-      downScore: 10,
-      reason: 'test signal',
-    }),
-    feed: { onTick: () => () => {} },
-  };
   const bot = new ClobDipStrategyBot({
     marketData,
-    indicator,
     now: () => now,
     ledgerStore: { save: async () => {} },
   });
-  bot.strategyActivatedAt = START;
   bot.running = true;
 
   try {
@@ -92,11 +64,7 @@ test('UP/DOWN live quote state is driven by CLOB WebSocket books, not REST polli
     assert.equal(restBookCalls, 0);
     assert.equal(bot.records['5m'].quotes.UP.bestAsk, 0.4);
     assert.equal(bot.records['5m'].quotes.UP.exchangeAt, now);
-    assert.equal(bot.accounts['5m'].positions.length, 1);
-    assert.equal(bot.accounts['5m'].positions[0].riskBudget, 50);
-    assert.equal(bot.accounts['5m'].positions[0].side, 'UP');
-    assert.equal(STRATEGY.fixedStakeUsd, 50);
-    assert.equal(STRATEGY.maxEntriesPerSide, 5);
+    assert.equal(bot.accounts['5m'].positions.length, 0);
 
     handlers.onMessage({
       event_type: 'book',
@@ -122,7 +90,7 @@ test('UP/DOWN live quote state is driven by CLOB WebSocket books, not REST polli
     assert.equal(live.websocket.status, 'CONNECTED');
     assert.equal(live.quotes.UP.bestAsk, 0.38);
     assert.equal(live.quotes.DOWN.bestAsk, 0.61);
-    assert.equal(bot.accounts['5m'].positions.length, 1);
+    assert.equal(bot.accounts['5m'].positions.length, 0);
     assert.equal(restBookCalls, 0);
   } finally {
     bot.stop();

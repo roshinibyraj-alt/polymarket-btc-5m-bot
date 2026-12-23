@@ -185,6 +185,7 @@ class CalibratedBot {
           onStatus: update => {
             if (generation !== this.streamGeneration) return;
             this.websocket = { ...this.websocket, ...update };
+            this.onStreamStatus?.(update);
             if (update.status === 'CONNECTED') this.websocket.connectedAt = this.now();
           },
           onMessage: message => {
