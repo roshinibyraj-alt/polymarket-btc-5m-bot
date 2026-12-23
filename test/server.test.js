@@ -67,43 +67,18 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trading state', async (t) => {
+test('dashboard explains the ask-drop rules without old indicator labels', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  assert.match(html, /BTC direction paper bot/);
-  assert.match(html, /Settled balance/);
-  assert.match(html, /Paper equity/);
-  assert.match(html, /Adaptive indicator weights/);
-  assert.match(html, /Polymarket price to beat/);
-  assert.match(html, /Chainlink price-to-beat reference/);
-  assert.match(html, /Flat \$50 · both sides/);
-  assert.match(html, /Every eligible UP or DOWN entry targets the full share quantity affordable under a \$50 all-in cap/i);
-  assert.match(html, /Paper market · FOK all-or-none/);
-  assert.match(html, /complete target share quantity or skip the entire entry/i);
-  assert.match(html, /same flat \$50 total-cost cap/i);
-  assert.doesNotMatch(html, /Coinbase .*sizing|previous closed Coinbase/i);
-  assert.match(html, /UP \/ DOWN entry cap/);
-  assert.match(html, /5 UP \+ 5 DOWN \/ window/);
-  assert.match(html, /All 5 per side from window start/i);
-  assert.match(html, /All five entry slots per side are available from the start/i);
-  assert.doesNotMatch(html, /reserved until|slots unlocked/i);
-  assert.match(html, /one entry per fresh directional signal/i);
-  assert.match(html, /no separate \$0\.10 entry-price floor/i);
-  assert.match(html, /modeled probability above 55%/i);
-  assert.match(html, /Adaptive directional score/i);
-  assert.match(html, /Adaptive weight regime/i);
-  assert.match(html, /hold positions to official market resolution/i);
-  assert.match(html, /Open positions/);
-  assert.match(html, /PAPER ONLY/);
-  assert.match(html, /api\/dashboard-state/);
-  assert.match(html, /api\/live-quotes/);
-  assert.match(html, /setInterval\(refreshLiveQuotes,250\)/);
-  assert.match(html, /viewport-fit=cover/);
-  assert.doesNotMatch(html, /Tail Sweeper|Resting \$0\.70 entry|anti-martingale|take-profit limit/i);
+  for (const text of [/BTC ask-drop paper bot/, /Best ask drops ≥ \$0\.05/, /Best ask ≥ \$0\.35/, /50 shares/,
+    /Bid ≥ lot entry \+ \$0\.05/, /Bid ≤ \$0\.20/, /3:00 after open/, /PAPER ONLY/, /api\/audit/,
+    /api\/dashboard-state/, /api\/live-quotes/]) assert.match(html, text);
+  assert.doesNotMatch(html, /indicator|probability|Chainlink|Binance|Flat \$50|FOK all-or-none|5 UP/i);
+  assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });
 
 test('unknown dashboard paths still return 404', async (t) => {
