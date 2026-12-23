@@ -49,12 +49,13 @@
     </div>
     <div class="grid">
       <div class="stat"><span>Entry trigger</span><b>Best ask ≥ $0.05 below 1–3 seconds earlier</b></div>
-      <div class="stat"><span>Entry price</span><b>$0.10–$0.50 inclusive</b></div>
+      <div class="stat"><span>Entry floor</span><b>Best ask ≥ $0.60</b></div>
       <div class="stat"><span>Lot size</span><b>50 shares</b></div>
       <div class="stat"><span>Entries per window</span><b>No count limit</b></div>
+      <div class="stat"><span>Entry delay</span><b>First 30 seconds blocked</b></div>
       <div class="stat"><span>Entry cutoff</span><b>4:00 after open</b></div>
-      <div class="stat"><span>Take profit</span><b>Bid ≥ lot entry + $0.14 · above $1: hold to settlement</b></div>
-      <div class="stat"><span>Stop loss</span><b>Bid ≤ lot entry − $0.07</b></div>
+      <div class="stat"><span>Take profit</span><b>Bid ≥ $0.99 · paper credit $1/share</b></div>
+      <div class="stat"><span>Hard stop</span><b>Bid ≤ $0.40 · then 10s global entry cooldown</b></div>
       <div class="stat"><span>Execution</span><b>Paper only · no live orders</b></div>
     </div>
     <div id="reset" class="reset"></div>
@@ -119,18 +120,22 @@
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    $('phase').textContent=w.start?(w.entriesOpen?'ENTRIES OPEN':'EXITS ONLY'):'WAITING';
+    $('phase').textContent=!w.start?'WAITING'
+      :num(w.cooldownRemainingMs)>0?`STOP COOLDOWN ${Math.ceil(w.cooldownRemainingMs/1000)}s`
+        :num(w.entryDelayRemainingMs)>0?`WAIT ${Math.ceil(w.entryDelayRemainingMs/1000)}s`
+          :w.entriesOpen?'ENTRIES OPEN':'EXITS ONLY';
     for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} entries this window`;
     $('entryRule').textContent=s.strategy?.entryRule||'—';
     $('executionRule').textContent=s.strategy?.execution||'—';
     $('exitRule').textContent=s.strategy?.exitRule||'—';
     $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
       const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} of ${Number(p.initialShares)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · ${p.entryPrice+0.14>1?'no target, hold to settlement':'target '+price(p.entryPrice+0.14)} · stop ${price(p.entryPrice-0.07)} · ${esc(p.status)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} of ${Number(p.initialShares)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · shared TP ${price(0.99)} (paper credit $1/share) · hard stop ${price(0.40)} · ${esc(p.status)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open lots</div>';
     $('audit').innerHTML=(w.audit||[]).length?(w.audit||[]).slice(-30).reverse().map(e=>{
+      const credit=e.paperCreditPrice!=null?` · credited ${price(e.paperCreditPrice)}/share`:'';
       const detail=e.type==='EXIT'
-        ?`${e.shares==null?'':Number(e.shares).toFixed(2)+' shares '}at ${price(e.price)} · ${e.reason}`
+        ?`${e.shares==null?'':Number(e.shares).toFixed(2)+' shares '}at ${price(e.price)}${credit} · ${e.reason}`
         :`ask ${price(e.previousAsk)} → ${price(e.ask)} · ${e.type==='ENTRY'?`${e.shares} shares filled at ${price(e.price)}`:e.reason}`;
       return `<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.side)} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
     }).join(''):'<div class="empty">No triggers yet</div>';

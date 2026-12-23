@@ -15,10 +15,9 @@ const PRICE_EPS = 1e-9;
 const MAX_QUOTE_AGE_MS = 3000;
 // Retention limit for the audit log only; it never limits trading.
 const MAX_AUDIT_WINDOWS = 288;
-
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-ask-drop-50sh-paper-v1',
-  version: 2,
+  version: 3,
   name: 'BTC 5m · 5¢ ask-drop scalp · 50 shares',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -29,16 +28,18 @@ const STRATEGY = Object.freeze({
   entryAskDrop: 0.05,
   entryLookbackMs: 1000,
   entryReferenceMaxAgeMs: 3000,
-  minimumEntryAsk: 0.10,
-  maximumEntryAsk: 0.50,
-  takeProfitPerShare: 0.14,
-  stopLossPerShare: 0.07,
+  minimumEntryAsk: 0.60,
+  entryDelayMs: 30_000,
   entryCutoffMs: 240_000,
+  stopLossBid: 0.40,
+  entryCooldownMs: 10_000,
+  takeProfitBid: 0.99,
+  takeProfitCreditPerShare: 1.00,
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when the current best ask is from $0.10 to $0.50 inclusive and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. No entry-count limit per window. No new entries from 4:00 after the window opens.',
-  execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, never above $0.50 on any level, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
-  exitRule: 'Each lot is managed on its own: take profit when the best bid is at least its average entry price + $0.14; stop when the best bid is at or below its average entry price − $0.07. An average entry above $0.86 puts the target above $1, so that lot has no reachable take profit and is held to official settlement unless its stop triggers. Exits continue after the 4:00 entry cutoff. A lot still open at window end settles at the official market result.',
-  warning: 'Paper simulation. Stop and take-profit prices are triggers, not guaranteed fills. No profitability is established.',
+  entryRule: 'UP and DOWN are independent. Wait until 30 seconds after the window opens, then buy exactly 50 shares of a side when its best ask is at least $0.60 and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. A hard stop starts a global 10-second entry cooldown for both sides; exits continue during cooldown. No entry-count limit per window. No new entries from 4:00 after the window opens.',
+  execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
+  exitRule: 'All lots share one take-profit trigger: best bid at or above $0.99. Paper proceeds are credited as $1.00 per share; taker fees are calculated from actual bid fills. Absolute hard stop when best bid is at or below $0.40. A stop starts a global 10-second entry cooldown for both sides; exits remain active. A lot still open at window end settles at the official market result.',
+  warning: 'Paper simulation. The $1.00 take-profit credit at a $0.99 trigger is an accounting assumption; stops and take-profit prices are triggers, not guaranteed fills.',
 });
 
 function emptyAccount() {
@@ -72,6 +73,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.ledgerReset = null;
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.resetHold = null;
+    this.entryCooldownUntil = 0;
     this.resetTickState(null);
   }
 
@@ -153,9 +155,14 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
     if (this.tickState.windowStart !== Number(market.start)) this.resetTickState(Number(market.start));
-    record.status = now - Number(market.start) < STRATEGY.entryCutoffMs
-      ? 'Watching for a 5¢ ask drop on either side'
-      : 'Entry cutoff passed; managing open lots only';
+    const elapsed = now - Number(market.start);
+    record.status = elapsed < STRATEGY.entryDelayMs
+      ? `Waiting ${Math.ceil((STRATEGY.entryDelayMs - elapsed) / 1000)}s before entries`
+      : now < this.entryCooldownUntil
+        ? `Global stop cooldown ${Math.ceil((this.entryCooldownUntil - now) / 1000)}s`
+        : elapsed < STRATEGY.entryCutoffMs
+          ? 'Watching for a 5¢ ask drop on either side'
+          : 'Entry cutoff passed; managing open lots only';
 
     for (const side of SIDES) {
       const q = record.quotes[side];
@@ -204,9 +211,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       drop: Number((previous.ask - q.bestAsk).toFixed(6)),
     };
     const skip = (reason) => this.audit(Number(market.start), { type: 'TRIGGER_SKIPPED', ...tick, reason });
+    if (now - Number(market.start) < STRATEGY.entryDelayMs) return skip('BEFORE_ENTRY_DELAY');
     if (q.bestAsk < STRATEGY.minimumEntryAsk - PRICE_EPS) return skip('ASK_BELOW_ENTRY_FLOOR');
-    if (q.bestAsk > STRATEGY.maximumEntryAsk + PRICE_EPS) return skip('ASK_ABOVE_ENTRY_CEILING');
     if (now - Number(market.start) >= STRATEGY.entryCutoffMs) return skip('AFTER_ENTRY_CUTOFF');
+    if (now < this.entryCooldownUntil) return skip('STOP_COOLDOWN_ACTIVE');
     const fees = feeSchedule(market);
     if (!fees) return skip('FEE_SCHEDULE_UNAVAILABLE');
 
@@ -214,7 +222,6 @@ class ClobDipStrategyBot extends CalibratedBot {
     const fills = [];
     let remaining = STRATEGY.entryShares;
     for (const level of q.asks) {
-      if (level.price > STRATEGY.maximumEntryAsk + PRICE_EPS) continue;
       const shares = Math.min(remaining, depth[level.price]?.available || 0);
       if (shares <= EPS) continue;
       fills.push({ price: level.price, shares, fee: takerFee(shares, level.price, fees) });
@@ -276,28 +283,31 @@ class ClobDipStrategyBot extends CalibratedBot {
       .filter((lot) => lot.marketId === market.id && lot.side === side && lot.tokenId === q.tokenId)
       .reverse(); // oldest lot gets the visible bid first
     for (const lot of lots) {
-      if (!lot.stopTriggeredAt && q.bestBid <= lot.entryPrice - STRATEGY.stopLossPerShare + PRICE_EPS) {
+      if (!lot.stopTriggeredAt && q.bestBid <= STRATEGY.stopLossBid + PRICE_EPS) {
         // Latched: the stop keeps selling the remainder even if the bid rebounds.
         lot.stopTriggeredAt = now;
+        this.entryCooldownUntil = Math.max(this.entryCooldownUntil, now + STRATEGY.entryCooldownMs);
         this.dirty = true;
       }
-      const target = lot.entryPrice + STRATEGY.takeProfitPerShare;
       const stopping = Boolean(lot.stopTriggeredAt);
-      if (!stopping && q.bestBid < target - PRICE_EPS) continue;
+      if (!stopping && q.bestBid < STRATEGY.takeProfitBid - PRICE_EPS) continue;
       const reason = stopping ? 'STOP_LOSS' : 'TAKE_PROFIT';
       const depth = this.tickState.depth[side].bids;
       for (const level of q.bids) {
-        if (lot.shares <= EPS || (!stopping && level.price < target - PRICE_EPS)) break;
+        if (lot.shares <= EPS || (!stopping && level.price < STRATEGY.takeProfitBid - PRICE_EPS)) break;
         const shares = Math.min(lot.shares, depth[level.price]?.available || 0);
         if (shares <= EPS) continue;
         const fee = takerFee(shares, level.price, { rate: lot.feeRate, exponent: lot.feeExponent });
-        const sale = { at: now, price: level.price, shares, fee, reason, bid: q.bestBid, exchangeAt: q.exchangeAt };
+        const paperCreditPrice = stopping ? level.price : STRATEGY.takeProfitCreditPerShare;
+        const sale = {
+          at: now, price: level.price, paperCreditPrice, shares, fee, reason, bid: q.bestBid, exchangeAt: q.exchangeAt,
+        };
         depth[level.price].available -= shares;
         lot.shares -= shares;
         lot.exitFees += fee;
         lot.fees += fee;
-        lot.proceeds += shares * level.price - fee;
-        account.cash += shares * level.price - fee;
+        lot.proceeds += shares * paperCreditPrice - fee;
+        account.cash += shares * paperCreditPrice - fee;
         lot.sales.push(sale);
         this.audit(lot.windowStart, { type: 'EXIT', side, lotId: lot.id, ...sale });
       }
@@ -357,6 +367,8 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.tradeSequence = Number(saved.tradeSequence) || 0;
     this.ledgerReset = saved.ledgerReset || null;
     this.windowSchedules = saved.windowSchedules || {};
+    this.entryCooldownUntil = Number.isFinite(Number(saved.entryCooldownUntil))
+      ? Math.max(0, Number(saved.entryCooldownUntil)) : 0;
     this.resetTickState(null);
   }
 
@@ -365,6 +377,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.events = [];
     this.windowSchedules = {};
     this.tradeSequence = 0;
+    this.entryCooldownUntil = 0;
     this.resetTickState(null);
     this.ledgerReset = {
       requestId: RESET_REQUEST_ID,
@@ -387,6 +400,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       events: this.events,
       tradeSequence: this.tradeSequence,
       windowSchedules: this.windowSchedules,
+      entryCooldownUntil: this.entryCooldownUntil,
       ledgerReset: this.ledgerReset,
       savedAt: this.now(),
     }));
@@ -422,7 +436,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       end: Number(market.end),
       secondsElapsed: Math.floor(elapsed / 1000),
       secondsRemaining: Math.max(0, Math.ceil((Number(market.end) - now) / 1000)),
-      entriesOpen: !this.resetHold && elapsed < STRATEGY.entryCutoffMs && now < Number(market.end),
+      entryDelayRemainingMs: Math.max(0, STRATEGY.entryDelayMs - elapsed),
+      cooldownRemainingMs: Math.max(0, this.entryCooldownUntil - now),
+      entriesOpen: !this.resetHold && elapsed >= STRATEGY.entryDelayMs
+        && elapsed < STRATEGY.entryCutoffMs && now >= this.entryCooldownUntil && now < Number(market.end),
       status: record.status,
       entriesBySide: schedule?.entryCountsBySide || { UP: 0, DOWN: 0 },
       audit: schedule?.audit.slice(-200) || [],

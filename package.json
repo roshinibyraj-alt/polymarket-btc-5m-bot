@@ -2,7 +2,7 @@
   "name": "polymarket-btc-ask-drop-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute ask-drop scalp: 50-share lots with +$0.14 take profit and -$0.07 stop from each lot's entry.",
+  "description": "Paper-only BTC 5-minute ask-drop strategy: 50-share lots, $0.40 hard stop, shared $0.99 take-profit trigger.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
