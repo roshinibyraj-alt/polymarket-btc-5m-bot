@@ -22,12 +22,15 @@ Paper only. It does not sign transactions or send live orders, and refuses to st
 
 Starting capital is `$10,000`. The ledger is `/data/btc-5m-ask-drop-50sh-paper-v1.json`.
 
-If a previous strategy's ledger exists and this one does not, the bot **pauses** (no trading, no writes) until `PAPER_RESET_APPROVAL` is set:
+### One-time permanent clear
 
-- `archive`: copy the previous ledger to an `.archive-*` file, keep the originals, start at $10,000.
-- `clear`: start at $10,000, then permanently delete previous ledgers and archives.
+While `/data/btc-5m-directional-indicator-paper-v1.json` exists and the new ledger does not, the bot **pauses** (no scan, no trading, no writes) until this exact variable is set:
 
-The variable has no effect once the new ledger exists.
+```
+PAPER_RESET_APPROVAL=polymarket-btc5m-ask-drop-50sh-20261223-v1
+```
+
+On that start, before any scan, it writes a fresh $10,000 ledger with a reset marker, permanently deletes the old ledger (and its own archive/temp files), then marks the reset complete. No archive is made. An interrupted delete is finished on the next start; a completed reset never deletes again. Other files on the volume are left alone.
 
 ## Run and verify
 

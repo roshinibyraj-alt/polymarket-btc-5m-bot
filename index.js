@@ -9,14 +9,11 @@ const startServer = require('./server');
 const STRATEGY = ClobDipStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = ClobDipStrategyBot.RESET_REQUEST_ID;
 const PAPER_LEDGER_FILENAME = ClobDipStrategyBot.PAPER_LEDGER_FILENAME;
-const PREVIOUS_PAPER_LEDGER_FILENAMES = [
-  'btc-5m-directional-indicator-paper-v1.json',
-  'btc-5m-tail-sweeper-paper-v1.json',
-  'btc-5m-limit-martingale-paper-v2.json',
-  'btc-5m-limit-martingale-paper-v1.json',
-  'top-movers-paper-v5.json',
-];
-const RESET_APPROVALS = ['archive', 'clear'];
+// The one ledger this reset may delete (with its own archives and temp files).
+const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-btc-indicator-paper-v1';
+// Deliberately specific to this reset, so a leftover variable cannot approve another one.
+const CLEAR_APPROVAL = RESET_REQUEST_ID;
 
 function countArchivedOpenPositions(oldState) {
   const account = oldState?.accounts?.['5m'] || oldState?.account || {};
@@ -82,46 +79,51 @@ async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID)
   }
 }
 
-async function clearPreviousLedgerFiles(stateDir, activeLedgerPath) {
-  const knownLedgerNames = [PAPER_LEDGER_FILENAME, ...PREVIOUS_PAPER_LEDGER_FILENAMES];
-  const activePath = path.resolve(activeLedgerPath);
-  const entries = await fs.promises.readdir(stateDir, { withFileTypes: true });
-  const staleFiles = entries.filter((entry) => entry.isFile()
-    && path.resolve(stateDir, entry.name) !== activePath
-    && knownLedgerNames.some((name) => entry.name === name
-      || entry.name.startsWith(`${name}.archive-`)));
-
-  for (const entry of staleFiles) {
-    try {
-      await fs.promises.unlink(path.join(stateDir, entry.name));
-    } catch (error) {
-      if (error.code !== 'ENOENT') {
-        throw new Error(`Could not permanently clear an old paper ledger file: ${error.message || String(error)}`);
-      }
-    }
-  }
-  return staleFiles.length;
-}
-
 async function listPreviousLedgerFiles(stateDir) {
   let entries;
   try {
-    entries = await fs.promises.readdir(stateDir);
+    entries = await fs.promises.readdir(stateDir, { withFileTypes: true });
   } catch (error) {
     if (error.code === 'ENOENT') return [];
     throw error;
   }
-  return entries.filter((entry) => PREVIOUS_PAPER_LEDGER_FILENAMES
-    .some((name) => entry === name || entry.startsWith(`${name}.archive-`)));
+  return entries
+    .filter((entry) => entry.isFile() && (entry.name === PREVIOUS_LEDGER_FILENAME
+      || entry.name.startsWith(`${PREVIOUS_LEDGER_FILENAME}.`)))
+    .map((entry) => entry.name);
 }
 
-// The previous strategy's ledger is only archived or deleted after an explicit
-// PAPER_RESET_APPROVAL. Without one the bot holds: no trading and no writes.
+async function clearPreviousLedgerFiles(stateDir) {
+  const files = await listPreviousLedgerFiles(stateDir);
+  for (const name of files) {
+    try {
+      await fs.promises.unlink(path.join(stateDir, name));
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw new Error(`Could not permanently clear the old paper ledger: ${error.message || String(error)}`);
+      }
+    }
+  }
+  return files.length;
+}
+
+// Deletes the old files, then durably records that the reset is done. A crash in
+// between leaves clearPending set, so the next start finishes before any scan.
+async function completeClear(bot, stateDir) {
+  const removed = await clearPreviousLedgerFiles(stateDir);
+  bot.ledgerReset = { ...bot.ledgerReset, clearPending: false, clearCompletedAt: bot.now() };
+  await bot.flushLedger();
+  console.log(`[paper-state] Permanently cleared the previous paper ledger (${removed} file(s)).`);
+}
+
+// Runs to completion before the bot starts. The old ledger is deleted only with
+// the exact PAPER_RESET_APPROVAL value; otherwise the bot holds and writes nothing.
 async function initializeLedger(bot, store, stateDir, approval) {
   const saved = store.load?.() || null;
   if (saved) {
     bot.restoreLedger(saved);
-    if (bot.ledgerReset?.permanentClear) await clearPreviousLedgerFiles(stateDir, store.filePath);
+    // Once completed, the marker prevents this reset from ever deleting again.
+    if (bot.ledgerReset?.clearPending) await completeClear(bot, stateDir);
     return;
   }
 
@@ -132,39 +134,35 @@ async function initializeLedger(bot, store, stateDir, approval) {
     return;
   }
 
-  const activeName = PREVIOUS_PAPER_LEDGER_FILENAMES.find((name) => previousFiles.includes(name));
-  if (!RESET_APPROVALS.includes(approval)) {
-    let counts = { closed: null, open: null };
-    if (activeName) {
-      const contents = JSON.parse(await fs.promises.readFile(path.join(stateDir, activeName), 'utf8'));
-      const oldState = contents?.state || contents;
-      counts = { closed: countArchivedClosedTrades(oldState), open: countArchivedOpenPositions(oldState) };
-    }
+  let previous = null;
+  if (previousFiles.includes(PREVIOUS_LEDGER_FILENAME)) {
+    previous = JSON.parse(await fs.promises.readFile(path.join(stateDir, PREVIOUS_LEDGER_FILENAME), 'utf8'));
+  }
+  const recognized = previous?.strategyId === PREVIOUS_STRATEGY_ID && Boolean(previous.accounts?.['5m']);
+  const counts = {
+    previousClosed: previous ? countArchivedClosedTrades(previous) : null,
+    previousOpen: previous ? countArchivedOpenPositions(previous) : null,
+  };
+  if (approval !== CLEAR_APPROVAL || !recognized) {
     bot.holdForReset({
-      previousClosed: counts.closed,
-      previousOpen: counts.open,
-      reason: 'Paused until a paper-history reset is approved (PAPER_RESET_APPROVAL=archive or clear). The previous ledger is untouched and its open positions are not being managed.',
+      ...counts,
+      reason: approval === CLEAR_APPROVAL
+        ? 'Paused: the previous ledger is not the expected one, so nothing was deleted.'
+        : `Paused until the permanent clear is approved (PAPER_RESET_APPROVAL=${CLEAR_APPROVAL}). The previous ledger is untouched and its open positions are not being managed.`,
     });
     return;
   }
 
-  if (approval === 'archive') {
-    const archived = await archivePreviousLedger(path.join(stateDir, activeName || previousFiles[0]));
-    bot.startFreshLedger({
-      mode: 'archive',
-      permanentClear: false,
-      archiveFile: archived.archiveName,
-      archivedClosed: archived.previousTradeCount,
-      archivedOpen: archived.previousOpenPositionCount,
-    });
-    await bot.flushLedger();
-    return;
-  }
-
-  bot.startFreshLedger({ mode: 'clear', permanentClear: true });
+  // The marker is written first: if that fails, nothing has been deleted.
+  bot.startFreshLedger({
+    mode: 'clear',
+    permanentClear: true,
+    clearPending: true,
+    clearedClosed: counts.previousClosed,
+    clearedOpen: counts.previousOpen,
+  });
   await bot.flushLedger();
-  const removed = await clearPreviousLedgerFiles(stateDir, store.filePath);
-  console.log(`[paper-state] Permanently cleared ${removed} previous ledger/archive file(s).`);
+  await completeClear(bot, stateDir);
 }
 
 async function startApplication({
@@ -195,7 +193,7 @@ async function startApplication({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
   });
-  const approval = String(env.PAPER_RESET_APPROVAL || '').trim().toLowerCase();
+  const approval = String(env.PAPER_RESET_APPROVAL || '').trim();
   await initializeLedger(resolvedBot, resolvedStore, stateDir, approval);
   if (resolvedBot.resetHold) console.warn(`[paper-state] ${resolvedBot.resetHold.reason}`);
 
@@ -235,5 +233,6 @@ module.exports = {
   clearPreviousLedgerFiles,
   STRATEGY,
   PAPER_LEDGER_FILENAME,
-  PREVIOUS_PAPER_LEDGER_FILENAMES,
+  PREVIOUS_LEDGER_FILENAME,
+  CLEAR_APPROVAL,
 };

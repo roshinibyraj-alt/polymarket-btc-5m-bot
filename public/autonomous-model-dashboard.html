@@ -141,8 +141,8 @@
     ).join(''):'<div class="empty">No closed lots yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     const r=s.ledgerReset;
-    $('reset').textContent=!r?'':r.mode==='archive'?`Previous paper ledger archived (${r.archivedClosed||0} closed, ${r.archivedOpen||0} open).`
-      :r.mode==='clear'?'Previous paper history permanently cleared.':`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
+    $('reset').textContent=!r?'':r.mode==='clear'?'Previous paper history permanently cleared.'
+      :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
   }
   async function refresh(){
     try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
