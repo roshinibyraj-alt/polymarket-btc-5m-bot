@@ -51,7 +51,7 @@ for (const side of ['UP', 'DOWN']) {
   });
 }
 
-test('the drop is measured from the preceding tick only, never accumulated', () => {
+test('falls spread over more than one second are not accumulated', () => {
   const f = fixture();
   [0.60, 0.57, 0.54, 0.51].forEach((ask, i) => f.tick(i + 1, 'UP', ask));
   assert.equal(f.lots().length, 0);
@@ -200,7 +200,7 @@ test('cutoff at +180s blocks entries only; take profit and stop still run', () =
   f.tick(179.999, 'UP', 0.40, 0.39);
   assert.equal(f.lots().length, 3);
   f.tick(180, 'DOWN', 0.50, 0.39);
-  f.tick(180.5, 'DOWN', 0.40, 0.39);
+  f.tick(181, 'DOWN', 0.40, 0.39);
   assert.equal(f.lots().length, 3);
   assert.deepEqual(f.skips(), ['AFTER_ENTRY_CUTOFF']);
   f.tick(240, 'UP', 0.46, 0.45);
@@ -313,4 +313,99 @@ test('entries work from CLOB WebSocket messages without any reference or indicat
     ],
   }, f.market);
   assert.equal(f.lots().length, 1);
+});
+
+for (const side of ['UP', 'DOWN']) {
+  test(`${side}: gradual falls within one second add up to a trigger`, () => {
+    const f = fixture();
+    f.tick(1, side, 0.50);
+    f.tick(1.3, side, 0.48);
+    f.tick(1.6, side, 0.46);
+    assert.equal(f.lots().length, 0);
+    f.tick(1.9, side, 0.45);
+    assert.equal(f.lots().length, 1);
+    const [entry] = f.bot.auditSnapshot().windows[0].audit;
+    assert.deepEqual([entry.previousAsk, entry.ask, entry.drop], [0.50, 0.45, 0.05]);
+  });
+}
+
+test('the reference is the ask showing one second earlier, not an older one', () => {
+  const f = fixture();
+  f.tick(1, 'UP', 0.55);
+  f.tick(1.5, 'UP', 0.52);
+  f.tick(2.5, 'UP', 0.50); // against 0.52, showing at 1.5s; 0.55 has aged out
+  assert.equal(f.lots().length, 0);
+  f.tick(3.4, 'UP', 0.47); // against 0.52, still showing at 2.4s
+  assert.equal(f.lots().length, 1);
+  assert.equal(f.lots()[0].entryTick.previousAsk, 0.52);
+});
+
+test('a single-tick drop after a long quiet spell still triggers', () => {
+  const f = fixture();
+  f.tick(1, 'UP', 0.50);
+  f.tick(30, 'UP', 0.45);
+  assert.equal(f.lots().length, 1);
+});
+
+for (const side of ['UP', 'DOWN']) {
+  test(`${side}: a rise and fall back within one second does not trigger`, () => {
+    const f = fixture();
+    f.tick(1, side, 0.45);
+    f.tick(3, side, 0.50);
+    f.tick(3.2, side, 0.45); // one second earlier the ask was 0.45
+    assert.equal(f.lots().length, 0);
+    assert.equal(f.bot.auditSnapshot().windows.length, 0);
+  });
+}
+
+test('a sustained dip fires once; a further $0.05 from the trigger fires again', () => {
+  const f = fixture();
+  f.tick(1, 'UP', 0.60);
+  [0.55, 0.54, 0.53, 0.52, 0.51].forEach((ask, i) => f.tick(1.1 + i * 0.1, 'UP', ask));
+  assert.equal(f.lots().length, 1);
+  f.tick(1.8, 'UP', 0.50);
+  assert.equal(f.lots().length, 2);
+  f.tick(3, 'UP', 0.50);
+  assert.equal(f.lots().length, 2);
+});
+
+test('a trigger blocked by the floor also resets the reference', () => {
+  const f = fixture();
+  f.tick(1, 'UP', 0.39);
+  f.tick(1.2, 'UP', 0.34);
+  f.tick(1.4, 'UP', 0.33);
+  f.tick(1.6, 'UP', 0.35);
+  assert.equal(f.lots().length, 0);
+  assert.deepEqual(f.skips(), ['ASK_BELOW_ENTRY_FLOOR']);
+});
+
+test('after a reconnect the cached pre-gap quote cannot seed the baseline', () => {
+  const f = fixture();
+  f.tick(1, 'UP', 0.60);
+  f.at(1.5);
+  f.bot.onStreamStatus({ status: 'DISCONNECTED' });
+  f.bot.consider('5m', START + 2000); // timer pass while the old quote still looks fresh
+  f.tick(2.2, 'UP', 0.50);
+  assert.equal(f.lots().length, 0);
+  f.tick(2.4, 'UP', 0.45);
+  assert.equal(f.lots().length, 1);
+});
+
+test('the first quote of a new window is only a baseline', () => {
+  const f = fixture();
+  f.tick(299, 'UP', 0.60);
+  Object.assign(f.market, { id: 'm2', start: START + 300_000, end: START + 600_000 });
+  f.tick(300.1, 'UP', 0.50);
+  assert.equal(f.lots().length, 0);
+  f.tick(300.4, 'UP', 0.45);
+  assert.equal(f.lots().length, 1);
+});
+
+test('a gradual drop completing at the cutoff does not enter', () => {
+  const f = fixture();
+  f.tick(179.4, 'UP', 0.50);
+  f.tick(179.7, 'UP', 0.47);
+  f.tick(180, 'UP', 0.45);
+  assert.equal(f.lots().length, 0);
+  assert.deepEqual(f.skips(), ['AFTER_ENTRY_CUTOFF']);
 });
