@@ -22,24 +22,19 @@ const MIGRATABLE_STRATEGY_IDS = Object.freeze(['invented-btc5m-clob-dip-10s-v1']
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const EPS = 1e-7;
 const MAX_SCHEDULES = 600;
-const ENTRY_RESERVATIONS = Object.freeze({
-  fourthEntryAfterElapsedSeconds: 240,
-  fifthEntryAfterElapsedSeconds: 270,
+const MAX_ENTRIES_PER_SIDE = 5;
+const ENTRY_AVAILABILITY = Object.freeze({
+  mode: 'ALL_FROM_WINDOW_START',
+  entriesPerSide: MAX_ENTRIES_PER_SIDE,
 });
 
-function maxEntriesAvailableAt(elapsedMs) {
-  if (elapsedMs >= ENTRY_RESERVATIONS.fifthEntryAfterElapsedSeconds * 1000) return 5;
-  if (elapsedMs >= ENTRY_RESERVATIONS.fourthEntryAfterElapsedSeconds * 1000) return 4;
-  return 3;
-}
-
-function formatElapsedTime(seconds) {
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+function entriesAvailablePerSideAtElapsed(elapsedMs) {
+  return elapsedMs >= 0 ? MAX_ENTRIES_PER_SIDE : 0;
 }
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 16,
+  version: 17,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -47,8 +42,8 @@ const STRATEGY = Object.freeze({
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: 300_000,
   maxEntriesPerWindow: 10,
-  maxEntriesPerSide: 5,
-  entryReservations: ENTRY_RESERVATIONS,
+  maxEntriesPerSide: MAX_ENTRIES_PER_SIDE,
+  entryAvailability: ENTRY_AVAILABILITY,
   fixedStakeUsd: 50,
   maxStakeUsd: 50,
   stakeSizingRule: 'Flat $50 maximum total cost per eligible entry on either UP or DOWN; fees are included inside the cap.',
@@ -71,7 +66,7 @@ const STRATEGY = Object.freeze({
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
-  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The adaptive weighted technical side must agree with modeled probability above 55% before the 5-point uncertainty haircut. Enter once per fresh directional signal when the conservative probability still exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap and all-or-none target share fill, including fees.',
+  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The adaptive weighted technical side must agree with modeled probability above 55% before the 5-point uncertainty haircut. Enter once per fresh directional signal when the conservative probability still exceeds fresh executable asks plus actual fees. All five entries per side are available from the start of each window, with a ten-entry total window cap. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap and all-or-none target share fill, including fees.',
   execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Adapt the six technical component weights each fresh evaluation using the current trend, volatility, breakout, and short-term reversal regime. Smooth weight changes, keep profiles within seven points of baseline, normalize to 100 points, and reset to baseline each new window. Sweep fresh visible CLOB asks with positive conservative edge after actual fees using paper FOK semantics: calculate the full share target from the $50 all-in cap, and skip the entire entry if all shares cannot fill within the cap. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
@@ -390,34 +385,6 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
 
-    const elapsedMs = Math.max(0, now - Number(market.start));
-    const entriesAvailableAtElapsed = maxEntriesAvailableAt(elapsedMs);
-    if (sideEntryCount >= entriesAvailableAtElapsed) {
-      const reservedEntryNumber = sideEntryCount + 1;
-      const availableAtSeconds = reservedEntryNumber === 4
-        ? ENTRY_RESERVATIONS.fourthEntryAfterElapsedSeconds
-        : ENTRY_RESERVATIONS.fifthEntryAfterElapsedSeconds;
-      const availableAt = formatElapsedTime(availableAtSeconds);
-      const reason = `${side} entry ${reservedEntryNumber} is reserved until ${availableAt} elapsed; ${entriesAvailableAtElapsed} entries per side are available so far.`;
-      schedule.attempts.last = {
-        status: 'ENTRY_SLOT_RESERVED',
-        at: now,
-        side,
-        sideEntryCount,
-        entriesAvailableAtElapsed,
-        nextEntryAvailableAtSeconds: availableAtSeconds,
-        reason,
-      };
-      this.recordDecision(record, 'ENTRY_SLOT_RESERVED', reason, {
-        side,
-        sideEntryCount,
-        entriesAvailableAtElapsed,
-        nextEntryAvailableAtSeconds: availableAtSeconds,
-        indicator: signal,
-      });
-      return;
-    }
-
     if (Number(schedule.entryCount) >= STRATEGY.maxEntriesPerWindow) {
       this.recordDecision(record, 'WINDOW_ENTRY_LIMIT_REACHED',
         'This window reached its ten-entry total cap.', { side, indicator: signal });
@@ -529,7 +496,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       riskBudget,
       stakeSizingSource: 'FIXED_FLAT_USD',
       stakeSizingMode: 'FLAT_FIXED_USD',
-      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; every eligible UP or DOWN entry has a flat $50 total-cost cap including fees. One fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, three entries per side before 4:00, a fourth from 4:00, and a fifth from 4:30.',
+      entryReason: 'Tick-driven BTC directional approximation using Polymarket’s exact-window Chainlink price-to-beat reference and Binance movement proxy; every eligible UP or DOWN entry has a flat $50 total-cost cap including fees. One fee- and uncertainty-adjusted CLOB paper entry per fresh directional signal, with all five per-side entries available from window start.',
       slotIndex: null,
       slotSecond: Math.floor((now - Number(market.start)) / 1000),
     };
@@ -815,10 +782,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       maximumEntriesPerSide: STRATEGY.maxEntriesPerSide,
       executionOrderType: STRATEGY.executionOrderType,
       partialFillsAllowed: STRATEGY.partialFillsAllowed,
-      entriesAvailablePerSideAtElapsed: maxEntriesAvailableAt(
+      entriesAvailablePerSideAtElapsed: entriesAvailablePerSideAtElapsed(
         Math.max(0, now - Number(market.start)),
       ),
-      entryReservations: STRATEGY.entryReservations,
+      entryAvailability: STRATEGY.entryAvailability,
       entriesThisWindow,
       entriesBySide,
       stakeSizingMode: 'FLAT_FIXED_USD',

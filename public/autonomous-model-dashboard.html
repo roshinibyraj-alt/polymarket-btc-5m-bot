@@ -65,7 +65,7 @@
       <div class="stat"><span>Evaluation</span><b id="nextCheck">Fresh ticks + CLOB refresh</b></div>
       <div class="stat"><span>Next trigger cap</span><b id="nextShares">—</b></div>
       <div class="stat"><span>Entry limit</span><b>5 UP + 5 DOWN / window</b></div>
-      <div class="stat"><span>Reserved entries</span><b>3 before 4:00 · 4th at 4:00 · 5th at 4:30</b></div>
+      <div class="stat"><span>Entry availability</span><b>All 5 per side from window start</b></div>
       <div class="stat"><span>Value gate</span><b>55% raw floor + positive net edge</b></div>
       <div class="stat"><span>BTC inputs</span><b>Polymarket beat + Binance movement proxy</b></div>
       <div class="stat"><span>Execution</span><b>Paper market · FOK all-or-none</b></div>
@@ -96,7 +96,7 @@
       <div class="list" style="margin-top:9px">
         <div class="row"><div class="rowMain"><b>Adaptive directional score</b><small>Baseline weights are intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. Weights adapt within the window to trending, ranging, reversal, or transitional price action; smoothing limits flicker, each stays within 7 points of baseline, and the total remains 100%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry filters</b><small>Require the exact Polymarket Chainlink price-to-beat reference and matching Binance five-minute candle open. The weighted technical direction must agree with modeled probability above 55% before the existing 5-point uncertainty haircut. Re-evaluate on fresh Binance trade ticks and CLOB book updates; after the haircut, probability must still exceed executable asks plus actual fees.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal. For each side, the first three entries can trigger at any time; reserve a fourth until 4:00 elapsed and a fifth until 4:30 elapsed in the five-minute window. The direction must change and return for another entry on that side. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap, including actual fees; available cash and visible positive-edge ask depth can reduce the fill. There is no separate $0.10 entry-price floor.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal. All five entry slots per side are available from the start of the five-minute window; no slots are reserved by elapsed time. The direction must change and return for another entry on that side. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap, including actual fees. The FOK rule requires the complete target share quantity or skips the entry. There is no separate $0.10 entry-price floor.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Use a paper market FOK sweep across fresh visible CLOB asks that pass the conservative edge check and market fee schedule. Fill the complete target share quantity or skip the entire entry; never book a partial position. The full target must remain within the $50 all-in cap. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
         <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference. Adaptive weights are rule-based, not trained or calibrated. Binance is not Chainlink settlement data. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
       </div>
@@ -128,8 +128,6 @@
   function renderSide(side,window){
     const prefix=side.toLowerCase(),signal=window.signals?.[side],indicator=window.indicator||{};
     const entries=Number(window.buysBySide?.[side])||0;
-    const unlocked=Number(window.entriesAvailablePerSideAtElapsed)
-      ||(Number(window.secondsElapsed)>=270?5:Number(window.secondsElapsed)>=240?4:3);
     $(prefix+'Signal').textContent=window.strategyActiveForWindow===false
       ?'Waiting for next full window'
       :signal
@@ -138,7 +136,7 @@
         ?`Leading score ${Number(indicator.confidence||0).toFixed(1)} · awaiting entry filters`
         :indicator.status==='SIGNAL'?'Not selected · other side scored higher':'No confirmed signal';
     $(prefix+'Signal').className='detail '+(signal?'green':'');
-    $(prefix+'Count').textContent=`${entries}/5 buys · ${unlocked} slots unlocked`;
+    $(prefix+'Count').textContent=`${entries}/5 entries · no time gate`;
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},d=w.decision||{};
