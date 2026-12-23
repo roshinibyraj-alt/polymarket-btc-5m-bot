@@ -74,9 +74,12 @@ test('dashboard explains the ask-drop rules without old indicator labels', async
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC ask-drop paper bot/, /Best ask ≥ \$0\.05 below 1–3 seconds earlier/, /Best ask ≥ \$0\.35/, /50 shares/,
-    /Bid ≥ lot entry \+ \$0\.05/, /Bid ≤ \$0\.20/, /3:00 after open/, /PAPER ONLY/, /api\/audit/,
+  for (const text of [/BTC ask-drop paper bot/, /Best ask ≥ \$0\.05 below 1–3 seconds earlier/, /Best ask ≥ \$0\.60/, /50 shares/,
+    /Bid ≥ lot entry \+ \$0\.14/, /Bid ≤ lot entry − \$0\.07/, /4:00 after open/, /PAPER ONLY/, /api\/audit/,
     /api\/dashboard-state/, /api\/live-quotes/]) assert.match(html, text);
+  const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
+  assert.ok(main.trimEnd().endsWith('</section>'), 'a card is the last dashboard content');
+  assert.match(main.slice(main.lastIndexOf('<section')), /This window audit[\s\S]*id="audit"/);
   assert.doesNotMatch(html, /indicator|probability|Chainlink|Binance|Flat \$50|FOK all-or-none|5 UP/i);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });
