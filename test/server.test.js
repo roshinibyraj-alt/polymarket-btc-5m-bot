@@ -74,7 +74,7 @@ test('dashboard explains the ask-drop rules without old indicator labels', async
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC ask-drop paper bot/, /Best ask ≥ \$0\.05 below 1–3 seconds earlier/, /Best ask ≥ \$0\.60/, /50 shares/,
+  for (const text of [/BTC ask-drop paper bot/, /Best ask ≥ \$0\.05 below 1–3 seconds earlier/, /\$0\.10–\$0\.50 inclusive/, /50 shares/,
     /Bid ≥ lot entry \+ \$0\.14/, /Bid ≤ lot entry − \$0\.07/, /4:00 after open/, /PAPER ONLY/, /api\/audit/,
     /api\/dashboard-state/, /api\/live-quotes/]) assert.match(html, text);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
