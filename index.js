@@ -8,6 +8,7 @@ const startServer = require('./server');
 
 const STRATEGY = ClobDipStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = ClobDipStrategyBot.RESET_REQUEST_ID;
+const PERMANENT_CLEAR_RESET_ID = ClobDipStrategyBot.PERMANENT_CLEAR_RESET_ID;
 const PAPER_LEDGER_FILENAME = ClobDipStrategyBot.PAPER_LEDGER_FILENAME;
 const PREVIOUS_PAPER_LEDGER_FILENAMES = [
   'btc-5m-tail-sweeper-paper-v1.json',
@@ -121,6 +122,44 @@ async function resetFromArchive(resolvedBot, stateDir, ledgerPath) {
   await resolvedBot.flushLedger();
 }
 
+async function clearPreviousLedgerFiles(stateDir, activeLedgerPath) {
+  const knownLedgerNames = [PAPER_LEDGER_FILENAME, ...PREVIOUS_PAPER_LEDGER_FILENAMES];
+  const activePath = path.resolve(activeLedgerPath);
+  const entries = await fs.promises.readdir(stateDir, { withFileTypes: true });
+  const staleFiles = entries.filter((entry) => entry.isFile()
+    && path.resolve(stateDir, entry.name) !== activePath
+    && knownLedgerNames.some((name) => entry.name === name
+      || entry.name.startsWith(`${name}.archive-`)));
+
+  for (const entry of staleFiles) {
+    try {
+      await fs.promises.unlink(path.join(stateDir, entry.name));
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw new Error(`Could not permanently clear an old paper ledger file: ${error.message || String(error)}`);
+      }
+    }
+  }
+  return staleFiles.length;
+}
+
+async function resetPermanently(resolvedBot, stateDir, ledgerPath) {
+  resolvedBot.resetPaperHistory(null, null, RESET_REQUEST_ID);
+  resolvedBot.ledgerReset = {
+    ...resolvedBot.ledgerReset,
+    archiveFile: null,
+    archived: false,
+    archivedClosed: 0,
+    archivedOpen: 0,
+    previousCash: null,
+    permanentClear: true,
+    reason: 'Prior paper history and ledger archives were permanently cleared.',
+  };
+  await resolvedBot.flushLedger();
+  const removedFiles = await clearPreviousLedgerFiles(stateDir, ledgerPath);
+  console.log(`[paper-state] Permanently cleared prior BTC paper ledgers; removed ${removedFiles} old ledger/archive file(s).`);
+}
+
 async function startApplication({
   env = process.env,
   port = Number(env.PORT || 8080),
@@ -129,7 +168,6 @@ async function startApplication({
   marketData = null,
   priceFeed = null,
   indicator = null,
-  coinbaseCandleFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
@@ -152,7 +190,6 @@ async function startApplication({
     marketData: marketData || undefined,
     btcFeed: priceFeed || undefined,
     indicator: indicator || undefined,
-    coinbaseCandleFeed: coinbaseCandleFeed || undefined,
     ledgerStore: resolvedStore,
   });
   const savedLedger = resolvedStore.load?.() || null;
@@ -161,25 +198,37 @@ async function startApplication({
       throw new Error(`Unexpected paper ledger ${savedLedger.strategyId || 'unknown'}; it was left untouched.`);
     }
     if (savedLedger.historyResetRequestId !== RESET_REQUEST_ID) {
-      await resetFromArchive(resolvedBot, stateDir, resolvedStore.filePath);
+      if (RESET_REQUEST_ID === PERMANENT_CLEAR_RESET_ID) {
+        await resetPermanently(resolvedBot, stateDir, resolvedStore.filePath);
+      } else {
+        await resetFromArchive(resolvedBot, stateDir, resolvedStore.filePath);
+      }
     } else {
       resolvedBot.restoreLedger(savedLedger);
-      const archiveCounts = await readArchiveCounts(stateDir, resolvedBot.ledgerReset);
-      if (archiveCounts && (
-        archiveCounts.archivedClosed !== resolvedBot.ledgerReset?.archivedClosed
-        || archiveCounts.archivedOpen !== resolvedBot.ledgerReset?.archivedOpen
-      )) {
-        resolvedBot.ledgerReset = { ...resolvedBot.ledgerReset, ...archiveCounts };
-        resolvedBot.dirty = true;
-        await resolvedBot.flushLedger();
+      if (resolvedBot.ledgerReset?.permanentClear) {
+        await clearPreviousLedgerFiles(stateDir, resolvedStore.filePath);
+      } else {
+        const archiveCounts = await readArchiveCounts(stateDir, resolvedBot.ledgerReset);
+        if (archiveCounts && (
+          archiveCounts.archivedClosed !== resolvedBot.ledgerReset?.archivedClosed
+          || archiveCounts.archivedOpen !== resolvedBot.ledgerReset?.archivedOpen
+        )) {
+          resolvedBot.ledgerReset = { ...resolvedBot.ledgerReset, ...archiveCounts };
+          resolvedBot.dirty = true;
+          await resolvedBot.flushLedger();
+        }
       }
     }
   } else {
-    const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
-      .map((filename) => path.join(stateDir, filename));
-    const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
-      || previousLedgerPaths[previousLedgerPaths.length - 1];
-    await resetFromArchive(resolvedBot, stateDir, previousLedgerPath);
+    if (RESET_REQUEST_ID === PERMANENT_CLEAR_RESET_ID) {
+      await resetPermanently(resolvedBot, stateDir, resolvedStore.filePath);
+    } else {
+      const previousLedgerPaths = PREVIOUS_PAPER_LEDGER_FILENAMES
+        .map((filename) => path.join(stateDir, filename));
+      const previousLedgerPath = previousLedgerPaths.find((candidate) => fs.existsSync(candidate))
+        || previousLedgerPaths[previousLedgerPaths.length - 1];
+      await resetFromArchive(resolvedBot, stateDir, previousLedgerPath);
+    }
   }
 
   resolvedBot.start();
@@ -215,6 +264,7 @@ module.exports = {
   archivePreviousLedger,
   countArchivedOpenPositions,
   countArchivedClosedTrades,
+  clearPreviousLedgerFiles,
   STRATEGY,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_PAPER_LEDGER_FILENAMES,

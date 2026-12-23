@@ -126,7 +126,7 @@ function fixture({ signalSide = 'UP', feesEnabled = false, cash = 1000, candleCo
   };
 }
 
-test('target uses paper-only $10,000 capital, five entries per side, and candle-based stake caps', () => {
+test('target uses paper-only $10,000 capital, five entries per side, and flat $50 caps', () => {
   const bot = new ClobDipStrategyBot({ indicator: fakeIndicator() });
   const state = bot.snapshot();
   assert.equal(state.mode, 'PAPER');
@@ -134,13 +134,12 @@ test('target uses paper-only $10,000 capital, five entries per side, and candle-
   assert.equal(state.accounts['5m'].cash, 10000);
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.fixedStakeUsd, 50);
-  assert.equal(STRATEGY.favoredSideStakeUsd, 100);
-  assert.equal(STRATEGY.otherSideStakeUsd, 50);
-  assert.equal(STRATEGY.maxStakeUsd, 100);
+  assert.equal(STRATEGY.maxStakeUsd, 50);
+  assert.match(STRATEGY.stakeSizingRule, /flat \$50.*either UP or DOWN.*fees are included/i);
   assert.equal(STRATEGY.maxEntriesPerWindow, 10);
   assert.equal(STRATEGY.maxEntriesPerSide, 5);
   assert.equal(STRATEGY.minimumSideProbability, 0.55);
-  assert.equal(STRATEGY.version, 14);
+  assert.equal(STRATEGY.version, 15);
   assert.equal(STRATEGY.adaptiveWeighting.enabled, true);
   assert.equal(STRATEGY.adaptiveWeighting.maximumDeviationPoints, 7);
   assert.deepEqual(STRATEGY.entryReservations, {
@@ -149,42 +148,23 @@ test('target uses paper-only $10,000 capital, five entries per side, and candle-
   });
 });
 
-test('a green Coinbase candle sizes UP at $100 and DOWN at $50 without changing signal logic', () => {
-  const f = fixture({ candleColor: 'GREEN' });
-  f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 100);
-  assert.ok(f.bot.accounts['5m'].positions[0].totalCost <= 100);
-
-  f.setSide('DOWN');
-  f.evaluate(2, { upAsk: 0.6, downAsk: 0.4 });
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
-  assert.deepEqual(f.bot.snapshot().currentWindow.stakeBySide, { UP: 100, DOWN: 50 });
-});
-
-test('a red Coinbase candle sizes DOWN at $100 and UP at $50', () => {
-  const f = fixture({ signalSide: 'DOWN', candleColor: 'RED' });
-  f.evaluate(1, { upAsk: 0.6, downAsk: 0.4 });
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 100);
-
-  f.setSide('UP');
-  f.evaluate(2, { upAsk: 0.4, downAsk: 0.6 });
-  assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].riskBudget, 50);
-});
-
-test('a doji or missing Coinbase candle keeps the existing $50 cap for both sides', () => {
-  const doji = fixture({ candleColor: 'DOJI' });
-  doji.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
-  assert.equal(doji.bot.accounts['5m'].positions[0].riskBudget, 50);
-  assert.equal(doji.bot.snapshot().currentWindow.coinbaseCandleSizing.color, 'DOJI');
-
-  const missing = fixture();
-  missing.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
-  assert.equal(missing.bot.accounts['5m'].positions[0].riskBudget, 50);
-  assert.deepEqual(missing.bot.snapshot().currentWindow.stakeBySide, { UP: 50, DOWN: 50 });
+test('every eligible side uses a fee-inclusive flat $50 cap regardless of Coinbase candle', () => {
+  for (const [signalSide, candleColor] of [
+    ['UP', 'GREEN'], ['UP', 'RED'], ['DOWN', 'GREEN'], ['DOWN', 'RED'],
+  ]) {
+    const f = fixture({ signalSide, candleColor, feesEnabled: true });
+    f.evaluate(1, { upAsk: 0.4, downAsk: 0.4 });
+    const state = f.bot.snapshot();
+    const position = f.bot.accounts['5m'].positions[0];
+    assert.equal(position.side, signalSide);
+    assert.equal(position.riskBudget, 50);
+    assert.ok(position.totalCost <= 50);
+    assert.equal(position.stakeSizingMode, 'FLAT_FIXED_USD');
+    assert.deepEqual(state.currentWindow.stakeBySide, { UP: 50, DOWN: 50 });
+    assert.equal(state.currentWindow.stakeSizingMode, 'FLAT_FIXED_USD');
+    assert.equal(state.currentWindow.coinbaseCandleSizing, undefined);
+    assert.equal(position.coinbaseCandleColor, undefined);
+  }
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
@@ -466,7 +446,7 @@ test('existing paper history restores and reconciles per-side entry counts', () 
   assert.deepEqual(bot.windowSchedules[String(START)].entryCountsBySide, { UP: 4, DOWN: 3 });
 });
 
-test('first target startup archives old history and creates a clean $10,000 ledger', async () => {
+test('first target startup permanently clears prior history and creates a clean $10,000 ledger', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-indicator-reset-'));
   const oldPath = path.join(directory, PREVIOUS_PAPER_LEDGER_FILENAMES[0]);
   const oldContents = JSON.stringify({
@@ -495,14 +475,19 @@ test('first target startup archives old history and creates a clean $10,000 ledg
     assert.equal(state.accounts['5m'].initialCapital, 10000);
     assert.equal(state.accounts['5m'].cash, 10000);
     assert.equal(state.accounts?.['5m']?.history?.length || 0, 0);
-    assert.equal(state.ledgerReset.archivedClosed, 2);
-    assert.equal(state.ledgerReset.archivedOpen, 1);
-    assert.equal(await fs.readFile(oldPath, 'utf8'), oldContents);
-    assert.equal(await fs.readFile(path.join(directory, state.ledgerReset.archiveFile), 'utf8'), oldContents);
+    assert.equal(state.accounts['5m'].positions.length, 0);
+    assert.equal(state.ledgerReset.permanentClear, true);
+    assert.equal(state.ledgerReset.archived, false);
+    assert.equal(state.ledgerReset.archivedClosed, 0);
+    assert.equal(state.ledgerReset.archivedOpen, 0);
+    assert.equal(state.ledgerReset.archiveFile, null);
+    await assert.rejects(fs.access(oldPath), { code: 'ENOENT' });
+    assert.equal((await fs.readdir(directory)).some(name => name.includes('.archive-')), false);
     const saved = JSON.parse(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'));
     assert.equal(saved.strategyId, STRATEGY.id);
     assert.equal(saved.accounts['5m'].cash, 10000);
     assert.equal(saved.accounts['5m'].history.length, 0);
+    assert.equal(saved.ledgerReset.permanentClear, true);
   } finally {
     if (application) {
       application.bot.stop();
@@ -512,9 +497,11 @@ test('first target startup archives old history and creates a clean $10,000 ledg
   }
 });
 
-test('a new reset request archives the current paper ledger and starts at $10,000', async () => {
+test('permanent reset removes the current ledger and old archives before starting at $10,000', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-indicator-active-reset-'));
   const ledgerPath = path.join(directory, PAPER_LEDGER_FILENAME);
+  const oldArchivePath = `${ledgerPath}.archive-polymarket-btc5m-indicator-fixed50-reset-20261219-v4`;
+  const oldLegacyPath = path.join(directory, PREVIOUS_PAPER_LEDGER_FILENAMES[0]);
   const oldLedger = {
     strategyId: STRATEGY.id,
     strategyVersion: 7,
@@ -533,7 +520,10 @@ test('a new reset request archives the current paper ledger and starts at $10,00
     windowSchedules: {},
   };
   await fs.writeFile(ledgerPath, JSON.stringify(oldLedger));
+  await fs.writeFile(oldArchivePath, JSON.stringify({ history: [{ id: 'archived-old' }] }));
+  await fs.writeFile(oldLegacyPath, JSON.stringify({ trades: [{ id: 'legacy-old' }] }));
   let application;
+  let restartedApplication;
   try {
     application = await startApplication({
       env: { BOT_STATE_DIR: directory },
@@ -552,19 +542,44 @@ test('a new reset request archives the current paper ledger and starts at $10,00
     assert.equal(state.accounts['5m'].cash, 10000);
     assert.equal(state.accounts['5m'].history.length, 0);
     assert.equal(state.accounts['5m'].positions.length, 0);
-    assert.equal(state.ledgerReset.archivedClosed, 1);
-    assert.equal(state.ledgerReset.archivedOpen, 1);
-    assert.equal(state.ledgerReset.previousCash, 12.5);
+    assert.equal(state.ledgerReset.permanentClear, true);
+    assert.equal(state.ledgerReset.archived, false);
+    assert.equal(state.ledgerReset.archivedClosed, 0);
+    assert.equal(state.ledgerReset.archivedOpen, 0);
+    assert.equal(state.ledgerReset.archiveFile, null);
     assert.equal(state.historyResetRequestId, ClobDipStrategyBot.RESET_REQUEST_ID);
-    const archivePath = path.join(directory, `${PAPER_LEDGER_FILENAME}.archive-${ClobDipStrategyBot.RESET_REQUEST_ID}`);
-    assert.deepEqual(JSON.parse(await fs.readFile(archivePath, 'utf8')), oldLedger);
+    await assert.rejects(fs.access(oldArchivePath), { code: 'ENOENT' });
+    await assert.rejects(fs.access(oldLegacyPath), { code: 'ENOENT' });
     const saved = JSON.parse(await fs.readFile(ledgerPath, 'utf8'));
     assert.equal(saved.accounts['5m'].initialCapital, 10000);
     assert.equal(saved.accounts['5m'].positions.length, 0);
+    assert.equal(saved.accounts['5m'].history.length, 0);
+    assert.equal(saved.ledgerReset.permanentClear, true);
+    saved.events = [{ type: 'RESET_IDEMPOTENCE_CHECK', message: 'retained after restart' }];
+    await fs.writeFile(ledgerPath, JSON.stringify(saved));
+    restartedApplication = await startApplication({
+      env: { BOT_STATE_DIR: directory },
+      port: 0,
+      marketData: {
+        getBtcMarket: async () => null,
+        getBook: async () => ({ bids: [], asks: [] }),
+        getMarket: async () => null,
+        resolvedWinner: () => null,
+      },
+      indicator: fakeIndicator(),
+      listen: false,
+    });
+    assert.equal(restartedApplication.bot.accounts['5m'].history.length, 0);
+    assert.equal(restartedApplication.bot.accounts['5m'].positions.length, 0);
+    assert.equal(restartedApplication.bot.events[0].message, 'retained after restart');
   } finally {
     if (application) {
       application.bot.stop();
       await application.bot.flushLedger();
+    }
+    if (restartedApplication) {
+      restartedApplication.bot.stop();
+      await restartedApplication.bot.flushLedger();
     }
     await fs.rm(directory, { recursive: true, force: true });
   }
