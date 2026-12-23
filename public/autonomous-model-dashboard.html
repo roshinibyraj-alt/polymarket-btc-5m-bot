@@ -45,6 +45,7 @@
     <div id="indicatorSummary" class="notice warn" style="margin-top:8px">Waiting for the Polymarket price-to-beat reference and Binance BTC inputs.</div>
     <div class="grid">
       <div class="stat"><span>Directional score</span><b id="indicatorScore">—</b></div>
+      <div class="stat"><span>Adaptive weight regime</span><b id="weightRegime">—</b></div>
       <div class="stat"><span>Modeled side probability</span><b id="modelProbability">—</b></div>
       <div class="stat"><span>Conservative edge</span><b id="netEdge">—</b></div>
       <div class="stat"><span>Binance BTC spot proxy</span><b id="btcSpot">—</b></div>
@@ -54,7 +55,7 @@
       <div class="stat"><span>Reference source</span><b id="priceToBeatSource">—</b></div>
     </div>
     <div id="candleSizingNote" class="notice" style="margin-top:8px">Coinbase candle affects stake size only; direction still comes from the existing indicator.</div>
-    <details style="margin-top:8px"><summary>Indicator components</summary><div id="indicatorComponents" class="grid"></div></details>
+    <details style="margin-top:8px"><summary>Adaptive indicator weights</summary><div class="detail" style="margin:8px 0">The six weights rebalance by live BTC regime, are smoothed, stay within 7 points of baseline, and total 100%. Values below are current.</div><div id="indicatorComponents" class="grid"></div></details>
     <div class="quotes" style="margin-top:9px">
       <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upSignal" class="detail">No current signal</div><div id="upCount" class="count">0 buys this window</div></div>
       <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downSignal" class="detail">No current signal</div><div id="downCount" class="count">0 buys this window</div></div>
@@ -65,7 +66,7 @@
       <div class="stat"><span>Next trigger cap</span><b id="nextShares">—</b></div>
       <div class="stat"><span>Entry limit</span><b>5 UP + 5 DOWN / window</b></div>
       <div class="stat"><span>Reserved entries</span><b>3 before 4:00 · 4th at 4:00 · 5th at 4:30</b></div>
-      <div class="stat"><span>Value gate</span><b>Positive after fees + 5pt margin</b></div>
+      <div class="stat"><span>Value gate</span><b>55% raw floor + positive net edge</b></div>
       <div class="stat"><span>BTC inputs</span><b>Polymarket beat + Binance movement proxy</b></div>
       <div class="stat"><span>Execution</span><b>Paper taker + fees</b></div>
     </div>
@@ -93,11 +94,11 @@
   <section class="card">
     <details><summary>Strategy rules</summary>
       <div class="list" style="margin-top:9px">
-        <div class="row"><div class="rowMain"><b>Directional score</b><small>Approximate the published weights: intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Require the exact Polymarket Chainlink price-to-beat reference and matching Binance five-minute candle open. The weighted technical direction must agree with modeled probability above 50%. Re-evaluate on fresh Binance trade ticks and CLOB book updates; require probability after a 5-point uncertainty haircut to exceed executable asks plus actual fees.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Adaptive directional score</b><small>Baseline weights are intrabar momentum 25%, probability acceleration 25%, volume pressure 20%, trend 15%, RSI 10%, and breakout 5%. Weights adapt within the window to trending, ranging, reversal, or transitional price action; smoothing limits flicker, each stays within 7 points of baseline, and the total remains 100%. The higher weighted score selects direction; it is not a measured win probability.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry filters</b><small>Require the exact Polymarket Chainlink price-to-beat reference and matching Binance five-minute candle open. The weighted technical direction must agree with modeled probability above 55% before the existing 5-point uncertainty haircut. Re-evaluate on fresh Binance trade ticks and CLOB book updates; after the haircut, probability must still exceed executable asks plus actual fees.</small></div></div>
         <div class="row"><div class="rowMain"><b>Position size</b><small>Allow one entry per fresh directional signal. For each side, the first three entries can trigger at any time; reserve a fourth until 4:00 elapsed and a fifth until 4:30 elapsed in the five-minute window. The direction must change and return for another entry on that side. Use the previous closed Coinbase BTC-USD five-minute candle for sizing only: green gives UP a $100 cap and DOWN $50; red reverses those caps. A doji or unavailable candle keeps both sides at $50. Each cap includes actual fees and is lowered by available cash. Visible positive-edge ask depth still determines shares. There is no separate $0.10 entry-price floor.</small></div></div>
         <div class="row"><div class="rowMain"><b>Paper fills and exits</b><small>Sweep fresh visible CLOB asks that pass the conservative edge check and apply the market fee schedule. There is no separate slippage ceiling. Hold positions to official market resolution. No wallet or live order is used.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference; Coinbase BTC-USD’s previous closed five-minute candle affects stake size only. Neither is Chainlink settlement data. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Data limitation</b><small>Polymarket’s public price-to-beat endpoint supplies the official Chainlink opening reference. Binance BTCUSDT price changes proxy movement from that reference; Coinbase BTC-USD’s previous closed five-minute candle affects stake size only. Adaptive weights are rule-based, not trained or calibrated. Neither feed is Chainlink settlement data. This approximates the TradingView description, is not an exact Pine port, and has no proven profitability.</small></div></div>
       </div>
     </details>
   </section>
@@ -157,6 +158,7 @@
     $('indicatorSummary').textContent=indicator.reason||`${feed.status||'WAITING'} · ${feed.historyCandles||0} closed BTC minute candles`;
     $('indicatorSummary').className='notice '+(indicator.status==='SIGNAL'?'good':indicator.status==='NO_SIGNAL'?'warn':'');
     $('indicatorScore').textContent=indicator.confidence==null?'—':`${Number(indicator.confidence).toFixed(1)}/100 ${indicator.side||indicator.candidateSide||''}`.trim();
+    $('weightRegime').textContent=indicator.weightRegime||'Waiting for BTC regime';
     $('modelProbability').textContent=num(indicator.sideProbability)==null?'—':`${(Number(indicator.sideProbability)*100).toFixed(1)}%`;
     $('netEdge').textContent=num(indicator.expectedEdge)==null?'—':`${(Number(indicator.expectedEdge)*100).toFixed(1)}¢`;
     $('btcSpot').textContent=num(indicator.spot)==null
@@ -175,7 +177,7 @@
       :w.priceToBeatError?'Unavailable':'Waiting';
     const componentNames={intrabarMomentum:'Momentum',probabilityAcceleration:'Prob. change',volumePressure:'Volume',trendAlignment:'Trend',rsiMomentum:'RSI',breakoutConfirmation:'Breakout'};
     $('indicatorComponents').innerHTML=Object.entries(indicator.components||{}).map(([key,value])=>{
-      const support=indicator.side==='DOWN'?value.downSupport:value.upSupport;
+      const support=(indicator.side||indicator.candidateSide)==='DOWN'?value.downSupport:value.upSupport;
       return `<div class="stat"><span>${esc(componentNames[key]||key)} · ${Number(value.weight||0)}%</span><b>${support==null?'—':`${(Number(support)*100).toFixed(0)}%`}</b></div>`;
     }).join('')||'<div class="empty">Waiting for indicator calculations</div>';
     renderSide('UP',w);renderSide('DOWN',w);

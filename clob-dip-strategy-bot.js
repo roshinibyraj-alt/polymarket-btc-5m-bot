@@ -4,6 +4,10 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const {
   ClobBtcDirectionalIndicator,
   MINIMUM_SIDE_PROBABILITY,
+  COMPONENT_WEIGHTS,
+  WEIGHT_PROFILES,
+  ADAPTIVE_WEIGHT_ALPHA,
+  MAX_WEIGHT_DEVIATION,
 } = require('./clob-btc-directional-indicator');
 const CoinbaseFiveMinuteCandleFeed = require('./coinbase-5m-candle-feed');
 
@@ -36,7 +40,7 @@ function formatElapsedTime(seconds) {
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 13,
+  version: 14,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -51,11 +55,25 @@ const STRATEGY = Object.freeze({
   favoredSideStakeUsd: 100,
   otherSideStakeUsd: 50,
   stakeSizingRule: 'Previous closed Coinbase BTC-USD 5-minute candle: GREEN favors UP at $100 and DOWN at $50; RED favors DOWN at $100 and UP at $50. DOJI or unavailable candle uses $50 on both sides.',
+  adaptiveWeighting: Object.freeze({
+    enabled: true,
+    baselineWeights: COMPONENT_WEIGHTS,
+    regimeProfiles: WEIGHT_PROFILES,
+    smoothingAlpha: ADAPTIVE_WEIGHT_ALPHA,
+    maximumDeviationPoints: MAX_WEIGHT_DEVIATION,
+    updateCadence: 'Each fresh directional evaluation within the current five-minute window; reset to baseline for the next window.',
+    regimes: Object.freeze({
+      TRENDING: 'Raise trend and short-term momentum emphasis when trend strength and expansion or breakout agree.',
+      RANGING: 'Reduce trend/breakout emphasis and rebalance toward volume and RSI when trend and volatility are subdued.',
+      REVERSAL: 'Raise short-term momentum, probability-change, and volume emphasis when they conflict with the prior trend.',
+      TRANSITIONAL: 'Use the published baseline weights while the regime is mixed.',
+    }),
+  }),
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
-  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The weighted technical side must agree with modeled probability above 50%. Enter once per fresh directional signal when probability after a 5-point uncertainty haircut exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap. Coinbase candle color changes stake size only; it does not select or block a direction.',
-  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Use the previous closed Coinbase BTC-USD five-minute candle only to size UP/DOWN stakes: $100 on the favored side and $50 on the other, with $50/$50 for a doji or unavailable candle. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees; each stake cap includes fees and available cash. Paper-only; no live orders.',
+  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The adaptive weighted technical side must agree with modeled probability above 55% before the 5-point uncertainty haircut. Enter once per fresh directional signal when the conservative probability still exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap. Coinbase candle color changes stake size only; it does not select or block a direction.',
+  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Adapt the six technical component weights each fresh evaluation using the current trend, volatility, breakout, and short-term reversal regime. Smooth weight changes, keep profiles within seven points of baseline, normalize to 100 points, and reset to baseline each new window. Use the previous closed Coinbase BTC-USD five-minute candle only to size UP/DOWN stakes: $100 on the favored side and $50 on the other, with $50/$50 for a doji or unavailable candle. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees; each stake cap includes fees and available cash. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
 });

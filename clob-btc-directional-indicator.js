@@ -13,7 +13,36 @@ const COMPONENT_WEIGHTS = Object.freeze({
   rsiMomentum: 10,
   breakoutConfirmation: 5,
 });
-const MINIMUM_SIDE_PROBABILITY = 0.5;
+const WEIGHT_PROFILES = Object.freeze({
+  TRENDING: Object.freeze({
+    intrabarMomentum: 27,
+    probabilityAcceleration: 26,
+    volumePressure: 18,
+    trendAlignment: 19,
+    rsiMomentum: 4,
+    breakoutConfirmation: 6,
+  }),
+  RANGING: Object.freeze({
+    intrabarMomentum: 22,
+    probabilityAcceleration: 22,
+    volumePressure: 25,
+    trendAlignment: 12,
+    rsiMomentum: 14,
+    breakoutConfirmation: 5,
+  }),
+  REVERSAL: Object.freeze({
+    intrabarMomentum: 30,
+    probabilityAcceleration: 29,
+    volumePressure: 22,
+    trendAlignment: 8,
+    rsiMomentum: 9,
+    breakoutConfirmation: 2,
+  }),
+  TRANSITIONAL: COMPONENT_WEIGHTS,
+});
+const ADAPTIVE_WEIGHT_ALPHA = 0.25;
+const MAX_WEIGHT_DEVIATION = 7;
+const MINIMUM_SIDE_PROBABILITY = 0.55;
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 const finite = Number.isFinite;
@@ -70,9 +99,65 @@ function pointAtOrBefore(points, targetAt, maxAgeMs = 2_500) {
   return null;
 }
 
-function weightedScore(supports) {
-  return Object.entries(COMPONENT_WEIGHTS)
+function weightedScore(supports, weights = COMPONENT_WEIGHTS) {
+  return Object.entries(weights)
     .reduce((total, [key, weight]) => total + weight * supports[key], 0);
+}
+
+function adaptiveWeightRegime({
+  trendZ = 0,
+  volatilityRatio = 0,
+  breakout = 'NONE',
+  momentumUp = 0.5,
+  probabilityAccelerationUp = 0.5,
+} = {}) {
+  const trendStrength = Math.abs(Number(trendZ) || 0);
+  const fastBias = ((Number(momentumUp) - 0.5)
+    + (Number(probabilityAccelerationUp) - 0.5)) / 2;
+  const trendDirection = Math.sign(Number(trendZ) || 0);
+  const fastDirection = Math.sign(fastBias);
+  const hasBreakout = breakout === 'UP' || breakout === 'DOWN';
+
+  if (trendStrength >= 0.65 && Math.abs(fastBias) >= 0.12
+    && fastDirection !== 0 && trendDirection !== 0 && fastDirection !== trendDirection) {
+    return 'REVERSAL';
+  }
+  if (trendStrength >= 0.65 && (Number(volatilityRatio) >= 1 || hasBreakout)) {
+    return 'TRENDING';
+  }
+  if (trendStrength <= 0.3 && Number(volatilityRatio) <= 0.9 && !hasBreakout) {
+    return 'RANGING';
+  }
+  return 'TRANSITIONAL';
+}
+
+function adaptiveComponentWeights(features = {}, previousWeights = COMPONENT_WEIGHTS) {
+  const regime = adaptiveWeightRegime(features);
+  const keys = Object.keys(COMPONENT_WEIGHTS);
+  const previousTotal = keys.reduce((sum, key) => sum + Number(previousWeights?.[key]), 0);
+  const previousIsValid = keys.every((key) => Number.isFinite(Number(previousWeights?.[key]))
+    && Number(previousWeights[key]) >= COMPONENT_WEIGHTS[key] - MAX_WEIGHT_DEVIATION
+    && Number(previousWeights[key]) <= COMPONENT_WEIGHTS[key] + MAX_WEIGHT_DEVIATION)
+    && Math.abs(previousTotal - 100) < 0.01;
+  const previous = previousIsValid ? previousWeights : COMPONENT_WEIGHTS;
+  const target = WEIGHT_PROFILES[regime];
+  const weights = Object.fromEntries(keys.map((key) => {
+    const blended = Number(previous[key]) * (1 - ADAPTIVE_WEIGHT_ALPHA)
+      + Number(target[key]) * ADAPTIVE_WEIGHT_ALPHA;
+    return [key, clamp(blended, COMPONENT_WEIGHTS[key] - MAX_WEIGHT_DEVIATION,
+      COMPONENT_WEIGHTS[key] + MAX_WEIGHT_DEVIATION)];
+  }));
+
+  // Keep a normalized 100-point score while correcting only floating-point drift.
+  const total = keys.reduce((sum, key) => sum + weights[key], 0);
+  weights.intrabarMomentum += 100 - total;
+  return {
+    regime,
+    weights,
+    trendStrength: Math.abs(Number(features.trendZ) || 0),
+    volatilityRatio: Number(features.volatilityRatio) || 0,
+    smoothingAlpha: ADAPTIVE_WEIGHT_ALPHA,
+  };
 }
 
 function evaluateDirectionalIndicator({
@@ -82,6 +167,7 @@ function evaluateDirectionalIndicator({
   now,
   previousProbabilities = [],
   openingReference = null,
+  previousComponentWeights = COMPONENT_WEIGHTS,
 }) {
   const blocked = (status, reason, extras = {}) => ({ status, reason, at: now, ...extras });
 
@@ -221,6 +307,14 @@ function evaluateDirectionalIndicator({
   const recentHigh = Math.max(...priorRange.map(candle => Number(candle.high)));
   const recentLow = Math.min(...priorRange.map(candle => Number(candle.low)));
   const breakoutUp = spot > recentHigh ? 1 : spot < recentLow ? 0 : 0.5;
+  const breakout = breakoutUp === 1 ? 'UP' : breakoutUp === 0 ? 'DOWN' : 'NONE';
+  const weightAdaptation = adaptiveComponentWeights({
+    trendZ,
+    volatilityRatio: volatilityPerMinute / atr,
+    breakout,
+    momentumUp,
+    probabilityAccelerationUp,
+  }, previousComponentWeights);
 
   const upSupports = {
     intrabarMomentum: momentumUp,
@@ -233,8 +327,8 @@ function evaluateDirectionalIndicator({
   const downSupports = Object.fromEntries(
     Object.entries(upSupports).map(([key, value]) => [key, 1 - value]),
   );
-  const upScore = weightedScore(upSupports);
-  const downScore = weightedScore(downSupports);
+  const upScore = weightedScore(upSupports, weightAdaptation.weights);
+  const downScore = weightedScore(downSupports, weightAdaptation.weights);
   const side = upScore >= downScore ? 'UP' : 'DOWN';
   const confidence = side === 'UP' ? upScore : downScore;
   const sideProbability = side === 'UP' ? upProbability : 1 - upProbability;
@@ -242,12 +336,13 @@ function evaluateDirectionalIndicator({
   const directionConfirmed = sideProbability > MINIMUM_SIDE_PROBABILITY;
   const status = directionConfirmed ? 'SIGNAL' : 'NO_SIGNAL';
   const reason = directionConfirmed
-    ? `${side} candidate from the higher weighted technical score (${confidence.toFixed(1)} vs ${Math.min(upScore, downScore).toFixed(1)}); reference-adjusted side probability ${(sideProbability * 100).toFixed(1)}% confirms direction.`
-    : `${side} has the higher technical score (${confidence.toFixed(1)}), but the reference-adjusted probability favors the opposite side; entry blocked.`;
+    ? `${side} candidate from the adaptive weighted technical score (${confidence.toFixed(1)} vs ${Math.min(upScore, downScore).toFixed(1)}); reference-adjusted side probability ${(sideProbability * 100).toFixed(1)}% clears the 55% floor.`
+    : `${side} has the higher adaptive technical score (${confidence.toFixed(1)}), but the reference-adjusted probability does not exceed 55%; entry blocked.`;
 
   const componentDetails = Object.fromEntries(
     Object.entries(upSupports).map(([key, value]) => [key, {
-      weight: COMPONENT_WEIGHTS[key],
+      weight: Number(weightAdaptation.weights[key].toFixed(2)),
+      baselineWeight: COMPONENT_WEIGHTS[key],
       upSupport: Number(value.toFixed(4)),
       downSupport: Number((1 - value).toFixed(4)),
     }]),
@@ -262,6 +357,15 @@ function evaluateDirectionalIndicator({
     upScore: Number(upScore.toFixed(2)),
     downScore: Number(downScore.toFixed(2)),
     scoreGap: Number(scoreGap.toFixed(2)),
+    weightRegime: weightAdaptation.regime,
+    adaptiveWeights: { ...weightAdaptation.weights },
+    weightAdaptation: {
+      regime: weightAdaptation.regime,
+      trendStrength: Number(weightAdaptation.trendStrength.toFixed(4)),
+      volatilityRatio: Number(weightAdaptation.volatilityRatio.toFixed(4)),
+      smoothingAlpha: weightAdaptation.smoothingAlpha,
+      maximumDeviationPoints: MAX_WEIGHT_DEVIATION,
+    },
     upProbability: Number(upProbability.toFixed(6)),
     downProbability: Number((1 - upProbability).toFixed(6)),
     sideProbability: Number(sideProbability.toFixed(6)),
@@ -306,6 +410,8 @@ class ClobBtcDirectionalIndicator {
     this.refreshing = null;
     this.running = false;
     this.historyTimer = null;
+    this.weightWindowStart = null;
+    this.adaptiveWeights = { ...COMPONENT_WEIGHTS };
   }
 
   start() {
@@ -384,14 +490,22 @@ class ClobBtcDirectionalIndicator {
         historyCandles: this.minuteCandles.length,
       };
     }
-    return evaluateDirectionalIndicator({
+    const marketStart = Number(market?.start);
+    if (this.weightWindowStart !== marketStart) {
+      this.weightWindowStart = marketStart;
+      this.adaptiveWeights = { ...COMPONENT_WEIGHTS };
+    }
+    const result = evaluateDirectionalIndicator({
       market,
       feed: this.feed,
       minuteCandles: this.minuteCandles,
       now,
       previousProbabilities,
       openingReference,
+      previousComponentWeights: this.adaptiveWeights,
     });
+    if (result.adaptiveWeights) this.adaptiveWeights = { ...result.adaptiveWeights };
+    return result;
   }
 
   snapshot() {
@@ -422,5 +536,10 @@ module.exports = {
   calculateRsi,
   evaluateDirectionalIndicator,
   weightedScore,
+  adaptiveWeightRegime,
+  adaptiveComponentWeights,
   MINIMUM_SIDE_PROBABILITY,
+  WEIGHT_PROFILES,
+  ADAPTIVE_WEIGHT_ALPHA,
+  MAX_WEIGHT_DEVIATION,
 };

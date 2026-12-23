@@ -77,7 +77,7 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /BTC direction paper bot/);
   assert.match(html, /Settled balance/);
   assert.match(html, /Paper equity/);
-  assert.match(html, /Indicator components/);
+  assert.match(html, /Adaptive indicator weights/);
   assert.match(html, /Polymarket price to beat/);
   assert.match(html, /Chainlink price-to-beat reference/);
   assert.match(html, /previous closed Coinbase BTC-USD five-minute candle/i);
@@ -89,7 +89,9 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /reserve a fourth until 4:00 elapsed and a fifth until 4:30 elapsed/i);
   assert.match(html, /one entry per fresh directional signal/i);
   assert.match(html, /no separate \$0\.10 entry-price floor/i);
-  assert.match(html, /reference-adjusted side probability above 50%|modeled probability above 50%/i);
+  assert.match(html, /modeled probability above 55%/i);
+  assert.match(html, /Adaptive directional score/i);
+  assert.match(html, /Adaptive weight regime/i);
   assert.match(html, /hold positions to official market resolution/i);
   assert.match(html, /Open positions/);
   assert.match(html, /PAPER ONLY/);

@@ -139,8 +139,10 @@ test('target uses paper-only $10,000 capital, five entries per side, and candle-
   assert.equal(STRATEGY.maxStakeUsd, 100);
   assert.equal(STRATEGY.maxEntriesPerWindow, 10);
   assert.equal(STRATEGY.maxEntriesPerSide, 5);
-  assert.equal(STRATEGY.minimumSideProbability, 0.5);
-  assert.equal(STRATEGY.version, 13);
+  assert.equal(STRATEGY.minimumSideProbability, 0.55);
+  assert.equal(STRATEGY.version, 14);
+  assert.equal(STRATEGY.adaptiveWeighting.enabled, true);
+  assert.equal(STRATEGY.adaptiveWeighting.maximumDeviationPoints, 7);
   assert.deepEqual(STRATEGY.entryReservations, {
     fourthEntryAfterElapsedSeconds: 240,
     fifthEntryAfterElapsedSeconds: 270,
