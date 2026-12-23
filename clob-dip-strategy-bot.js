@@ -39,7 +39,7 @@ function formatElapsedTime(seconds) {
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-btc-indicator-paper-v1',
-  version: 15,
+  version: 16,
   name: 'BTC 5m · Chainlink-reference directional indicator',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -52,6 +52,8 @@ const STRATEGY = Object.freeze({
   fixedStakeUsd: 50,
   maxStakeUsd: 50,
   stakeSizingRule: 'Flat $50 maximum total cost per eligible entry on either UP or DOWN; fees are included inside the cap.',
+  executionOrderType: 'PAPER_MARKET_FOK',
+  partialFillsAllowed: false,
   adaptiveWeighting: Object.freeze({
     enabled: true,
     baselineWeights: COMPONENT_WEIGHTS,
@@ -69,8 +71,8 @@ const STRATEGY = Object.freeze({
   modelUncertaintyHaircut: 0.05,
   minimumNetEdge: 0,
   minimumSideProbability: MINIMUM_SIDE_PROBABILITY,
-  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The adaptive weighted technical side must agree with modeled probability above 55% before the 5-point uncertainty haircut. Enter once per fresh directional signal when the conservative probability still exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap, including fees.',
-  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Adapt the six technical component weights each fresh evaluation using the current trend, volatility, breakout, and short-term reversal regime. Smooth weight changes, keep profiles within seven points of baseline, normalize to 100 points, and reset to baseline each new window. Sweep only fresh visible CLOB asks with positive conservative edge after actual fees; each entry is capped at $50 total cost including fees and available cash. Paper-only; no live orders.',
+  entryRule: 'Require a matching Polymarket Chainlink price-to-beat reference and fresh Binance BTCUSDT movement data. The adaptive weighted technical side must agree with modeled probability above 55% before the 5-point uncertainty haircut. Enter once per fresh directional signal when the conservative probability still exceeds fresh executable asks plus actual fees. Each side may use three entries before 4:00 elapsed, a fourth from 4:00, and a fifth from 4:30, with a five-entry per-side cap. Every eligible UP or DOWN entry uses the same flat $50 total-cost cap and all-or-none target share fill, including fees.',
+  execution: 'Use Polymarket’s public BTC price-to-beat reference for the exact market window and Binance BTCUSDT movement from the matching five-minute open as a proxy, not as settlement data. Adapt the six technical component weights each fresh evaluation using the current trend, volatility, breakout, and short-term reversal regime. Smooth weight changes, keep profiles within seven points of baseline, normalize to 100 points, and reset to baseline each new window. Sweep fresh visible CLOB asks with positive conservative edge after actual fees using paper FOK semantics: calculate the full share target from the $50 all-in cap, and skip the entire entry if all shares cannot fill within the cap. Paper-only; no live orders.',
   exitRule: 'Hold each paper position through official market resolution. No early take-profit or stop-loss.',
   warning: 'This is a documented-rule approximation, not an exact Pine Script port. The weighted technical score and modeled probability are not calibrated guarantees. Binance BTCUSDT is only a movement proxy; Polymarket’s Chainlink price-to-beat is used as the official window reference. Paper-only; no profitability is established.',
 });
@@ -109,30 +111,38 @@ function buildBuyPlan(
     || !Number.isFinite(conservativeProbability)
     || !Number.isFinite(maxStakeUsd) || maxStakeUsd <= 0) return null;
   const spendingLimit = Math.min(cash, maxStakeUsd);
+  const asks = (book.asks || [])
+    .map((level) => ({ price: Number(level.price), size: Number(level.size) }))
+    .filter((level) => Number.isFinite(level.price) && level.price > 0 && level.price < 1
+      && Number.isFinite(level.size) && level.size > 0)
+    .sort((a, b) => a.price - b.price);
+  const firstEligibleAsk = asks.find((level) => (
+    conservativeProbability - level.price - unitFee(level.price, fees) > STRATEGY.minimumNetEdge
+  ));
+  if (!firstEligibleAsk) return null;
+  const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
+  const requestedShares = Math.floor(
+    ((spendingLimit - roundingBuffer)
+      / (firstEligibleAsk.price + unitFee(firstEligibleAsk.price, fees))) * 1_000_000,
+  ) / 1_000_000;
+  if (requestedShares <= EPS) return null;
 
   let shares = 0;
   let cost = 0;
   let totalFees = 0;
   let minimumExpectedEdge = Infinity;
   const fills = [];
-  for (const level of book.asks || []) {
-    const price = Number(level.price);
-    const depth = Number(level.size);
-    if (!Number.isFinite(price) || price <= 0 || price >= 1
-      || !Number.isFinite(depth) || depth <= 0) {
-      continue;
-    }
+  for (const level of asks) {
+    if (shares + EPS >= requestedShares) break;
+    const { price, size: depth } = level;
     const perShareFee = unitFee(price, fees);
     const expectedEdge = conservativeProbability - price - perShareFee;
-    if (expectedEdge <= STRATEGY.minimumNetEdge) continue;
-    const roundingBuffer = fees.rate > 0 ? 0.00001 : 0;
-    const remainingBudget = spendingLimit - cost - totalFees - roundingBuffer;
-    const affordableShares = Math.floor(
-      (Math.max(0, remainingBudget) / (price + perShareFee)) * 1_000_000,
-    ) / 1_000_000;
-    const quantity = Math.floor(Math.min(affordableShares, depth) * 1_000_000) / 1_000_000;
+    if (expectedEdge <= STRATEGY.minimumNetEdge) break;
+    const remainingShares = requestedShares - shares;
+    const quantity = Math.floor(Math.min(remainingShares, depth) * 1_000_000) / 1_000_000;
     if (quantity <= EPS) continue;
     const fee = Number((quantity * perShareFee).toFixed(5));
+    if (cost + quantity * price + totalFees + fee > spendingLimit + EPS) return null;
     fills.push({ price, shares: quantity, fee, expectedEdge });
     shares += quantity;
     cost += quantity * price;
@@ -140,12 +150,14 @@ function buildBuyPlan(
     minimumExpectedEdge = Math.min(minimumExpectedEdge, expectedEdge);
   }
 
-  if (shares <= EPS || cost + totalFees > spendingLimit + EPS) return null;
+  if (shares + EPS < requestedShares || cost + totalFees > spendingLimit + EPS) return null;
   return {
     shares,
+    requestedShares,
     cost: Number(cost.toFixed(6)),
     fees: Number(totalFees.toFixed(5)),
     totalCost: Number((cost + totalFees).toFixed(5)),
+    fillPolicy: 'FOK',
     fills,
     entryPrice: cost / shares,
     feeRate: fees.rate,
@@ -425,7 +437,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     const availableBook = this.entryBook(record, market, side);
     const conservativeProbability = Math.max(0, Number(signal.sideProbability) - STRATEGY.modelUncertaintyHaircut);
     const stakeCapUsd = this.stakeForSide(schedule, side);
-    const riskBudget = Math.min(account.cash, stakeCapUsd);
+    const riskBudget = stakeCapUsd;
     const fees = feeSchedule(market);
     const bestAskFee = fees && ask > 0 ? unitFee(ask, fees) : null;
     const bestAskEdge = bestAskFee == null ? null : conservativeProbability - ask - bestAskFee;
@@ -434,6 +446,15 @@ class ClobDipStrategyBot extends CalibratedBot {
     signal.expectedEdge = bestAskEdge;
     signal.stakeCapUsd = riskBudget;
     signal.stakeSizingMode = 'FLAT_FIXED_USD';
+
+    if (account.cash + EPS < stakeCapUsd) {
+      const reason = `Available cash is below the full $${stakeCapUsd.toFixed(2)} entry cap; partial entries are not allowed.`;
+      schedule.attempts.last = { status: 'WAITING_FOR_FULL_STAKE', at: now, side, ask, riskBudget, reason };
+      this.recordDecision(record, 'WAITING_FOR_FULL_STAKE', reason, {
+        side, ask, riskBudget, indicator: signal,
+      });
+      return;
+    }
 
     if (!fees) {
       const reason = 'The current Polymarket fee schedule is unavailable; skipped this signal.';
@@ -454,10 +475,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       availableBook, market, account.cash, conservativeProbability, riskBudget,
     );
     if (!plan) {
-      const reason = `Waiting for visible ${side} ask depth with positive conservative edge within the $${riskBudget.toFixed(2)} total-cost cap for this signal.`;
-      schedule.attempts.last = { status: 'WAITING_FOR_DEPTH', at: now, side, ask, expectedEdge: bestAskEdge, reason };
+      const reason = `The full ${side} FOK share target is not available within the $${riskBudget.toFixed(2)} fee-inclusive cap and positive-edge ask depth; no partial position was opened.`;
+      schedule.attempts.last = { status: 'WAITING_FOR_FULL_FOK_DEPTH', at: now, side, ask, expectedEdge: bestAskEdge, reason };
       this.recordDecision(record, 'WAITING_FOR_DEPTH', reason, {
-        side, ask, riskBudget, expectedEdge: bestAskEdge, indicator: signal,
+        side, ask, riskBudget, expectedEdge: bestAskEdge, fillPolicy: 'FOK', indicator: signal,
       });
       return;
     }
@@ -477,6 +498,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       windowEnd: Number(market.end),
       status: 'OPEN',
       shares: plan.shares,
+      requestedShares: plan.requestedShares,
+      filledShares: plan.shares,
+      fillPolicy: plan.fillPolicy,
       initialShares: plan.shares,
       cost: plan.cost,
       initialCost: plan.cost,
@@ -789,6 +813,8 @@ class ClobDipStrategyBot extends CalibratedBot {
       evaluationMode: 'Every fresh Binance trade tick and CLOB book refresh',
       maximumEntriesPerWindow: STRATEGY.maxEntriesPerWindow,
       maximumEntriesPerSide: STRATEGY.maxEntriesPerSide,
+      executionOrderType: STRATEGY.executionOrderType,
+      partialFillsAllowed: STRATEGY.partialFillsAllowed,
       entriesAvailablePerSideAtElapsed: maxEntriesAvailableAt(
         Math.max(0, now - Number(market.start)),
       ),

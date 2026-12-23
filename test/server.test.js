@@ -81,7 +81,9 @@ test('dashboard shows the BTC indicator rules, paper mode, and mobile-first trad
   assert.match(html, /Polymarket price to beat/);
   assert.match(html, /Chainlink price-to-beat reference/);
   assert.match(html, /Flat \$50 · both sides/);
-  assert.match(html, /Every eligible UP or DOWN entry has a \$50 maximum total-cost cap/i);
+  assert.match(html, /Every eligible UP or DOWN entry targets the full share quantity affordable under a \$50 all-in cap/i);
+  assert.match(html, /Paper market · FOK all-or-none/);
+  assert.match(html, /complete target share quantity or skip the entire entry/i);
   assert.match(html, /same flat \$50 total-cost cap/i);
   assert.doesNotMatch(html, /Coinbase .*sizing|previous closed Coinbase/i);
   assert.match(html, /UP \/ DOWN entry cap/);

@@ -139,9 +139,11 @@ test('target uses paper-only $10,000 capital, five entries per side, and flat $5
   assert.equal(STRATEGY.maxEntriesPerWindow, 10);
   assert.equal(STRATEGY.maxEntriesPerSide, 5);
   assert.equal(STRATEGY.minimumSideProbability, 0.55);
-  assert.equal(STRATEGY.version, 15);
+  assert.equal(STRATEGY.version, 16);
   assert.equal(STRATEGY.adaptiveWeighting.enabled, true);
   assert.equal(STRATEGY.adaptiveWeighting.maximumDeviationPoints, 7);
+  assert.equal(STRATEGY.executionOrderType, 'PAPER_MARKET_FOK');
+  assert.equal(STRATEGY.partialFillsAllowed, false);
   assert.deepEqual(STRATEGY.entryReservations, {
     fourthEntryAfterElapsedSeconds: 240,
     fifthEntryAfterElapsedSeconds: 270,
@@ -159,12 +161,39 @@ test('every eligible side uses a fee-inclusive flat $50 cap regardless of Coinba
     assert.equal(position.side, signalSide);
     assert.equal(position.riskBudget, 50);
     assert.ok(position.totalCost <= 50);
+    assert.equal(position.requestedShares, position.filledShares);
+    assert.equal(position.fillPolicy, 'FOK');
     assert.equal(position.stakeSizingMode, 'FLAT_FIXED_USD');
     assert.deepEqual(state.currentWindow.stakeBySide, { UP: 50, DOWN: 50 });
     assert.equal(state.currentWindow.stakeSizingMode, 'FLAT_FIXED_USD');
     assert.equal(state.currentWindow.coinbaseCandleSizing, undefined);
     assert.equal(position.coinbaseCandleColor, undefined);
   }
+});
+
+test('a FOK entry skips entirely when visible depth cannot fill the full $50 target', () => {
+  const f = fixture({ feesEnabled: true });
+  const cashBefore = f.bot.accounts['5m'].cash;
+  const decision = f.evaluate(1, {
+    upAsk: 0.4,
+    downAsk: 0.6,
+    upDepth: 25,
+  });
+  assert.equal(decision.action, 'WAITING_FOR_DEPTH');
+  assert.equal(decision.fillPolicy, 'FOK');
+  assert.match(decision.reason, /no partial position was opened/i);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].cash, cashBefore);
+  assert.equal(f.bot.windowSchedules[String(START)].entryCountsBySide.UP, 0);
+});
+
+test('a FOK entry never reduces its share target when cash is below $50', () => {
+  const f = fixture({ cash: 49.99, feesEnabled: true });
+  const decision = f.evaluate(1, { upAsk: 0.4, downAsk: 0.6 });
+  assert.equal(decision.action, 'WAITING_FOR_FULL_STAKE');
+  assert.match(decision.reason, /partial entries are not allowed/i);
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].cash, 49.99);
 });
 
 test('restart restores a ledger from the previous indicator version without resetting it', () => {
