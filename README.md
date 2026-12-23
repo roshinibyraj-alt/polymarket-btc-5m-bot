@@ -11,7 +11,6 @@ Paper only. It does not sign transactions or send live orders, and refuses to st
 - No new entries from 4:00 after the window opens.
 - Each lot exits on its own: take profit when best bid ≥ its average entry + $0.14; stop when best bid ≤ its average entry − $0.07. Thresholds are on price; fees are not part of them but are deducted from net P&L. Exits continue after the entry cutoff.
 - An average entry above $0.86 puts the target above $1. The target is not capped and the entry is not blocked: the lot is held to official settlement unless its stop triggers.
-- The thresholds are computed from each lot's stored entry price, so lots already open at deploy time follow them too. A stop already triggered stays triggered.
 - A lot still open at window end settles at the official market result.
 
 ## Fill model
