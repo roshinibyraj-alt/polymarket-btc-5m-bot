@@ -31,7 +31,7 @@ const STRATEGY = Object.freeze({
   stopLossBid: 0.20,
   entryCutoffMs: 180_000,
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference (the ask showing one second earlier, by exchange time; until that exists, the baseline from the window’s first quote, a reconnect or the last handled trigger), or below the immediately preceding tick, and the current best ask is at least $0.35. No entry-count limit per window. No new entries from 3:00 after the window opens.',
+  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference (the ask showing one second earlier, by exchange time; until that exists, the baseline from the window’s first quote, a reconnect or the last handled trigger) and the current best ask is at least $0.35. No entry-count limit per window. No new entries from 3:00 after the window opens.',
   execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
   exitRule: 'Each lot is managed on its own: take profit when the best bid is at least its average entry price + $0.05; hard stop when the best bid is $0.20 or lower. Exits continue after the 3:00 entry cutoff. A lot still open at window end settles at the official market result.',
   warning: 'Paper simulation. Stop and take-profit prices are triggers, not guaranteed fills. No profitability is established.',
@@ -174,15 +174,12 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
     const tick = { ask: q.bestAsk, exchangeAt: q.exchangeAt };
     const history = state.history[side] || (state.history[side] = []);
-    const preceding = history[history.length - 1];
     history.push(tick);
     // The reference is the newest tick at least one second older than this one.
     const cutoff = q.exchangeAt - STRATEGY.entryLookbackMs;
     while (history.length > 1 && history[1].exchangeAt <= cutoff) history.shift();
-    // A single-tick drop also counts, even if the ask was lower a second ago.
-    const reference = [history[0], preceding].find((from) => from
-      && from.ask - q.bestAsk >= STRATEGY.entryAskDrop - PRICE_EPS);
-    if (!reference) return;
+    const reference = history[0];
+    if (reference.ask - q.bestAsk < STRATEGY.entryAskDrop - PRICE_EPS) return;
     this.handleTrigger(market, side, q, reference, now);
     // Entered or skipped, this dip is used up.
     state.history[side] = [tick];

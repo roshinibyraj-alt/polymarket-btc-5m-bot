@@ -5,7 +5,7 @@ Paper only. It does not sign transactions or send live orders, and refuses to st
 ## Strategy
 
 - UP and DOWN are independent.
-- Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference or below the preceding distinct tick, and the current best ask is at least $0.35. The reference is the ask showing one second earlier (exchange time), so several smaller falls within that second add up.
+- Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference, and the current best ask is at least $0.35. The reference is the ask showing one second earlier (exchange time), so several smaller falls within that second add up, and a rise and fall back inside it does not count.
 - Until a side has a one-second-old quote, the reference is its baseline. A qualifying drop resets the baseline to the triggering quote, whether it entered or was skipped.
 - Any number of entries and exits per side in a window.
 - No new entries from 3:00 after the window opens.

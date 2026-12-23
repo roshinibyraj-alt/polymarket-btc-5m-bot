@@ -200,7 +200,7 @@ test('cutoff at +180s blocks entries only; take profit and stop still run', () =
   f.tick(179.999, 'UP', 0.40, 0.39);
   assert.equal(f.lots().length, 3);
   f.tick(180, 'DOWN', 0.50, 0.39);
-  f.tick(180.5, 'DOWN', 0.40, 0.39);
+  f.tick(181, 'DOWN', 0.40, 0.39);
   assert.equal(f.lots().length, 3);
   assert.deepEqual(f.skips(), ['AFTER_ENTRY_CUTOFF']);
   f.tick(240, 'UP', 0.46, 0.45);
@@ -347,14 +347,16 @@ test('a single-tick drop after a long quiet spell still triggers', () => {
   assert.equal(f.lots().length, 1);
 });
 
-test('a single-tick $0.05 drop still triggers when the ask was low a second ago', () => {
-  const f = fixture();
-  f.tick(1, 'UP', 0.45);
-  f.tick(3, 'UP', 0.50);
-  f.tick(3.2, 'UP', 0.45);
-  assert.equal(f.lots().length, 1);
-  assert.equal(f.lots()[0].entryTick.previousAsk, 0.50);
-});
+for (const side of ['UP', 'DOWN']) {
+  test(`${side}: a rise and fall back within one second does not trigger`, () => {
+    const f = fixture();
+    f.tick(1, side, 0.45);
+    f.tick(3, side, 0.50);
+    f.tick(3.2, side, 0.45); // one second earlier the ask was 0.45
+    assert.equal(f.lots().length, 0);
+    assert.equal(f.bot.auditSnapshot().windows.length, 0);
+  });
+}
 
 test('a sustained dip fires once; a further $0.05 from the trigger fires again', () => {
   const f = fixture();
