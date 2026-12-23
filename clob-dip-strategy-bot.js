@@ -26,12 +26,13 @@ const STRATEGY = Object.freeze({
   entryShares: 50,
   entryAskDrop: 0.05,
   entryLookbackMs: 1000,
+  entryReferenceMaxAgeMs: 3000,
   minimumEntryAsk: 0.35,
   takeProfitPerShare: 0.05,
   stopLossBid: 0.20,
   entryCutoffMs: 180_000,
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference (the ask showing one second earlier, by exchange time; until that exists, the baseline from the window’s first quote, a reconnect or the last handled trigger) and the current best ask is at least $0.35. No entry-count limit per window. No new entries from 3:00 after the window opens.',
+  entryRule: 'UP and DOWN are independent. Buy exactly 50 shares of a side when the current best ask is at least $0.35 and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. No entry-count limit per window. No new entries from 3:00 after the window opens.',
   execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
   exitRule: 'Each lot is managed on its own: take profit when the best bid is at least its average entry price + $0.05; hard stop when the best bid is $0.20 or lower. Exits continue after the 3:00 entry cutoff. A lot still open at window end settles at the official market result.',
   warning: 'Paper simulation. Stop and take-profit prices are triggers, not guaranteed fills. No profitability is established.',
@@ -82,7 +83,7 @@ class ClobDipStrategyBot extends CalibratedBot {
   }
 
   resetTickState(windowStart) {
-    // history: per side, the reference tick followed by every newer distinct tick.
+    // history: per side, the distinct ticks that are, or can become, a reference.
     this.tickState = { windowStart, lastKey: {}, history: {}, depth: {}, disconnectedAt: -Infinity };
   }
 
@@ -175,10 +176,13 @@ class ClobDipStrategyBot extends CalibratedBot {
     const tick = { ask: q.bestAsk, exchangeAt: q.exchangeAt };
     const history = state.history[side] || (state.history[side] = []);
     history.push(tick);
-    // The reference is the newest tick at least one second older than this one.
+    // The reference is the latest tick 1–3 seconds older than this one, by exchange
+    // time. Older ticks can never qualify again, so they are dropped.
+    while (q.exchangeAt - history[0].exchangeAt > STRATEGY.entryReferenceMaxAgeMs) history.shift();
     const cutoff = q.exchangeAt - STRATEGY.entryLookbackMs;
     while (history.length > 1 && history[1].exchangeAt <= cutoff) history.shift();
     const reference = history[0];
+    if (reference.exchangeAt > cutoff) return;
     if (reference.ask - q.bestAsk < STRATEGY.entryAskDrop - PRICE_EPS) return;
     this.handleTrigger(market, side, q, reference, now);
     // Entered or skipped, this dip is used up.

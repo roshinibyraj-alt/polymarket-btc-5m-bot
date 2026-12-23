@@ -5,8 +5,8 @@ Paper only. It does not sign transactions or send live orders, and refuses to st
 ## Strategy
 
 - UP and DOWN are independent.
-- Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference, and the current best ask is at least $0.35. The reference is the ask showing one second earlier (exchange time), so several smaller falls within that second add up, and a rise and fall back inside it does not count.
-- Until a side has a one-second-old quote, the reference is its baseline. A qualifying drop resets the baseline to the triggering quote, whether it entered or was skipped.
+- Buy exactly 50 shares of a side when its best ask is at least $0.05 below its one-second-old reference, and the current best ask is at least $0.35. The reference is that side's latest quote at least 1 second and at most 3 seconds older than the current one (exchange time), so several smaller falls within that second add up, and a rise and fall back inside it does not count.
+- With no quote in that age range there is no trigger, and the current quote serves as a baseline once it is 1 second old. A qualifying drop restarts the baseline at the triggering quote, whether it entered or was skipped.
 - Any number of entries and exits per side in a window.
 - No new entries from 3:00 after the window opens.
 - Each lot exits on its own: take profit when best bid ≥ its average entry + $0.05; hard stop when best bid ≤ $0.20. Exits continue after the entry cutoff.
