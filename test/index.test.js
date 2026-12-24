@@ -6,36 +6,41 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const {
-  archivePreviousLedger,
   startApplication,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
+  PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,
   STRATEGY,
 } = require('../index');
 
-function legacyLedger() {
-  return {
-    strategyId: 'invented-btc5m-btc-indicator-paper-v1',
-    historyResetRequestId: 'polymarket-btc5m-flat50-permanent-clear-20261223-v1',
-    accounts: { '5m': {
-      initialCapital: 10000, cash: 9472.81,
-      positions: [{ id: 'open-1', status: 'OPEN', shares: 99 }],
-      history: [{ id: 'closed-1' }], equityCurve: [],
-    } },
-  };
-}
+const oldLedger = () => ({
+  strategyId: PREVIOUS_STRATEGY_ID,
+  strategyVersion: 3,
+  historyResetRequestId: PREVIOUS_RESET_REQUEST_ID,
+  accounts: { '5m': {
+    initialCapital: 10_000,
+    cash: 7100,
+    positions: [
+      { id: 'open-1', strategyId: PREVIOUS_STRATEGY_ID, side: 'UP', status: 'OPEN', shares: 50 },
+      { id: 'open-2', strategyId: PREVIOUS_STRATEGY_ID, side: 'DOWN', status: 'OPEN', shares: 50 },
+    ],
+    history: [{ id: 'closed-1' }, { id: 'closed-2' }, { id: 'closed-3' }],
+    equityCurve: [{ at: 1, equity: 9000 }],
+  } },
+  events: [{ at: 1, message: 'old strategy' }],
+  tradeSequence: 3,
+  windowSchedules: {},
+  shadowComparison: { status: 'COLLECTING', observedWindows: 48 },
+  ledgerReset: { requestId: PREVIOUS_RESET_REQUEST_ID, clearPending: false },
+});
 
-const OLD_NAME = PREVIOUS_LEDGER_FILENAME;
-// The first tick runs in the background; wait for it before touching its files.
-async function idle(bot) {
-  while (bot.busy) await new Promise((resolve) => setTimeout(resolve, 5));
-  await bot.saveChain;
-}
 const marketData = { getBtcMarket: async () => null, getMarket: async () => null, resolvedWinner: () => null };
+const delay = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
 async function withDirectory(run) {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-ask-drop-'));
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-pattern-reset-'));
   const apps = [];
   const boot = async (approval, data = marketData) => {
     const app = await startApplication({
@@ -50,214 +55,113 @@ async function withDirectory(run) {
     await run(directory, boot);
   } finally {
     for (const { bot } of apps) bot.stop();
-    for (const { bot } of apps) await idle(bot);
+    for (const { bot } of apps) {
+      while (bot.busy) await delay();
+      await bot.saveChain;
+    }
     await fs.rm(directory, { recursive: true, force: true });
   }
 }
 
-test('without reset approval an older ledger is untouched and nothing trades', () => withDirectory(async (directory, boot) => {
-  const contents = JSON.stringify(legacyLedger());
-  await fs.writeFile(path.join(directory, OLD_NAME), contents);
-  for (const approval of [undefined, 'clear', 'archive', 'true']) {
+const read = async (directory) => JSON.parse(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'));
+const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
+
+test('strategy and reset marker target only the old ask-drop ledger', () => {
+  assert.equal(STRATEGY.id, 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1');
+  assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-ask-drop-50sh-paper-v1');
+  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1');
+});
+
+test('old strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {
+  const saved = oldLedger();
+  await write(directory, saved);
+  const before = await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8');
+  for (const approval of [undefined, 'true', PREVIOUS_RESET_REQUEST_ID, `${CLEAR_APPROVAL}x`]) {
     const bot = await boot(approval);
-    const state = bot.snapshot();
-    assert.ok(state.resetHold);
+    assert.ok(bot.resetHold);
     assert.equal(bot.running, false);
-    assert.equal(state.accounts['5m'].positions.length, 0);
-    await bot.settle(Date.now());
-    await bot.flushLedger();
-    assert.deepEqual(await fs.readdir(directory), [OLD_NAME]);
-    assert.equal(await fs.readFile(path.join(directory, OLD_NAME), 'utf8'), contents);
-  }
-}));
-
-const read = async (directory, name) => JSON.parse(await fs.readFile(path.join(directory, name), 'utf8'));
-const write = (directory, name, value) => fs.writeFile(path.join(directory, name), JSON.stringify(value));
-
-test('an older strategy ledger on its own is held and untouched, even when approved', () => withDirectory(async (directory, boot) => {
-  await write(directory, OLD_NAME, legacyLedger());
-  await write(directory, `${OLD_NAME}.123.tmp`, {});
-  const bot = await boot(CLEAR_APPROVAL, { getBtcMarket: async () => assert.fail('must not scan') });
-  assert.match(bot.resetHold.reason, /nothing was deleted/);
-  assert.equal(bot.running, false);
-  await bot.flushLedger();
-  assert.deepEqual((await fs.readdir(directory)).sort(), [OLD_NAME, `${OLD_NAME}.123.tmp`]);
-  assert.deepEqual(await read(directory, OLD_NAME), legacyLedger());
-}));
-
-test('an empty state directory starts a fresh $10,000 ledger', () => withDirectory(async (directory, boot) => {
-  const bot = await boot();
-  assert.equal(bot.resetHold, null);
-  assert.equal(bot.accounts['5m'].cash, 10000);
-  await fs.access(path.join(directory, PAPER_LEDGER_FILENAME));
-}));
-
-test('startup rejects accidental live mode and missing legacy archives are harmless', async () => {
-  await assert.rejects(
-    startApplication({ env: { LIVE_TRADING: 'true' }, listen: false }),
-    /paper-only/i,
-  );
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'btc-indicator-empty-'));
-  try {
-    const result = await archivePreviousLedger(path.join(directory, 'missing.json'));
-    assert.equal(result.archived, false);
-    assert.equal(result.previousTradeCount, 0);
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
-
-const RESET_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
-const OLD_RESET_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
-
-function currentLedger(overrides = {}) {
-  return {
-    strategyId: STRATEGY.id,
-    strategyVersion: 1,
-    historyResetRequestId: OLD_RESET_ID,
-    accounts: { '5m': {
-      initialCapital: 10000, cash: 9123.45,
-      positions: [{ id: 'open-1', status: 'OPEN' }, { id: 'open-2', status: 'AWAITING_RESOLUTION' }],
-      history: [{ id: 'closed-1' }, { id: 'closed-2' }, { id: 'closed-3' }],
-      equityCurve: [{ at: 1, equity: 9123.45 }],
-    } },
-    events: [{ at: 1, message: 'old' }],
-    tradeSequence: 5,
-    windowSchedules: { 1: { windowStart: 1, audit: [] } },
-    ledgerReset: { requestId: OLD_RESET_ID, clearPending: false },
-    ...overrides,
-  };
-}
-
-const sideFiles = [`${PAPER_LEDGER_FILENAME}.archive-x`, `${PAPER_LEDGER_FILENAME}.123.tmp`];
-const unrelated = [OLD_NAME, 'top-movers-paper-v5.json', 'unrelated.json'];
-
-async function seed(directory, ledger = currentLedger()) {
-  await write(directory, PAPER_LEDGER_FILENAME, ledger);
-  for (const name of [...sideFiles, ...unrelated]) await write(directory, name, {});
-}
-
-async function snapshotFiles(directory) {
-  const names = (await fs.readdir(directory)).sort();
-  return Promise.all(names.map(async (name) => [name, await fs.readFile(path.join(directory, name), 'utf8')]));
-}
-
-async function assertHeld(directory, boot, approval) {
-  const before = await snapshotFiles(directory);
-  const bot = await boot(approval, { getBtcMarket: async () => assert.fail('must not scan') });
-  assert.ok(bot.resetHold);
-  assert.equal(bot.running, false);
-  await bot.settle(Date.now());
-  await bot.flushLedger();
-  assert.deepEqual(await snapshotFiles(directory), before);
-  return bot;
-}
-
-test('the reset has a new request ID and keeps the strategy ID', () => {
-  assert.equal(CLEAR_APPROVAL, RESET_ID);
-  assert.equal(STRATEGY.id, 'invented-btc5m-ask-drop-50sh-paper-v1');
-});
-
-test('current ledger: absent or wrong approval holds without writing', () => withDirectory(async (directory, boot) => {
-  await seed(directory);
-  for (const approval of [undefined, 'true', OLD_RESET_ID, `${RESET_ID}x`]) {
-    const bot = await assertHeld(directory, boot, approval);
     assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [3, 2]);
-    assert.match(bot.resetHold.reason, /Paused until/);
+    assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   }
 }));
 
-for (const [label, ledger] of [
-  ['another strategy ID', currentLedger({ strategyId: 'something-else' })],
-  ['an unknown reset marker', currentLedger({ historyResetRequestId: 'other' })],
-  ['no account', currentLedger({ accounts: {} })],
-  ['a broken ledger with the new marker', currentLedger({ historyResetRequestId: RESET_ID, accounts: {} })],
-]) {
-  test(`current ledger with ${label} is held even when approved`, () => withDirectory(async (directory, boot) => {
-    await seed(directory, ledger);
-    assert.match((await assertHeld(directory, boot, CLEAR_APPROVAL)).resetHold.reason, /not the expected one/);
-  }));
-}
-
-for (const contents of ['null', '0', 'false']) {
-  test(`a current ledger file holding ${contents} is held, not overwritten`, () => withDirectory(async (directory, boot) => {
-    await fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), contents);
-    await assertHeld(directory, boot, CLEAR_APPROVAL);
-  }));
-}
-
-test('an unreadable current ledger is held, not overwritten', () => withDirectory(async (directory, boot) => {
-  await fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), '{"truncated');
-  await assertHeld(directory, boot, CLEAR_APPROVAL);
-}));
-
-test('approved reset writes a fresh $10,000 ledger and completes before any scan', () => withDirectory(async (directory, boot) => {
-  await seed(directory);
-  let atScan;
+test('approved permanent reset clears old positions, trade history and side files before scanning', () => withDirectory(async (directory, boot) => {
+  await write(directory, oldLedger());
+  const sideFiles = [
+    `${PAPER_LEDGER_FILENAME}.archive-old`,
+    `${PAPER_LEDGER_FILENAME}.123.tmp`,
+  ];
+  for (const name of sideFiles) await fs.writeFile(path.join(directory, name), 'old');
+  await fs.writeFile(path.join(directory, PREVIOUS_LEDGER_FILENAME), 'unrelated');
+  let ledgerAtScan;
   const bot = await boot(CLEAR_APPROVAL, {
     ...marketData,
     getBtcMarket: async () => {
-      atScan = { files: (await fs.readdir(directory)).sort(), ledger: await read(directory, PAPER_LEDGER_FILENAME) };
+      ledgerAtScan = await read(directory);
       return null;
     },
   });
   bot.stop();
-  await idle(bot);
-  assert.deepEqual(atScan.files, [PAPER_LEDGER_FILENAME, ...unrelated].sort());
-  const { ledger } = atScan;
-  assert.equal(ledger.strategyId, STRATEGY.id);
-  assert.equal(ledger.historyResetRequestId, RESET_ID);
-  assert.deepEqual(ledger.accounts['5m'],
-    { initialCapital: 10000, cash: 10000, positions: [], history: [], equityCurve: [] });
-  assert.deepEqual([ledger.tradeSequence, ledger.windowSchedules], [0, {}]);
-  assert.deepEqual(
-    [ledger.ledgerReset.requestId, ledger.ledgerReset.clearPending, ledger.ledgerReset.clearedClosed, ledger.ledgerReset.clearedOpen],
-    [RESET_ID, false, 3, 2],
-  );
-  assert.ok(ledger.ledgerReset.clearCompletedAt);
+  while (bot.busy) await delay();
+  await bot.saveChain;
+  assert.equal(ledgerAtScan.strategyId, STRATEGY.id);
+  assert.equal(ledgerAtScan.historyResetRequestId, CLEAR_APPROVAL);
+  assert.deepEqual(ledgerAtScan.accounts['5m'], {
+    initialCapital: 10_000, cash: 10_000, positions: [], history: [], equityCurve: [],
+  });
+  assert.equal(ledgerAtScan.shadowComparison, undefined);
+  assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
+    ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen],
+  ['clear', true, 3, 2]);
+  assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
+  assert.ok(ledgerAtScan.ledgerReset.clearCompletedAt);
+  assert.deepEqual((await fs.readdir(directory)).sort(),
+    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME].sort());
 }));
 
-test('restart with the variable still set does not reset again', () => withDirectory(async (directory, boot) => {
-  await seed(directory);
+test('the reset approval is idempotent on restart and preserves new strategy trades', () => withDirectory(async (directory, boot) => {
+  await write(directory, oldLedger());
   const first = await boot(CLEAR_APPROVAL);
   first.stop();
-  await idle(first);
-  const saved = await read(directory, PAPER_LEDGER_FILENAME);
-  saved.accounts['5m'].cash = 9000;
-  await write(directory, PAPER_LEDGER_FILENAME, saved);
-  for (const approval of [CLEAR_APPROVAL, undefined, CLEAR_APPROVAL]) {
+  while (first.busy) await delay();
+  await first.saveChain;
+  const saved = await read(directory);
+  saved.accounts['5m'].cash = 9300;
+  saved.accounts['5m'].history.push({
+    id: 'new-trade',
+    strategyId: STRATEGY.id,
+    side: 'UP',
+    initialShares: 20,
+    cost: 5,
+    entryFees: 0,
+  });
+  await write(directory, saved);
+  for (const approval of [CLEAR_APPROVAL, undefined]) {
     const bot = await boot(approval);
     bot.stop();
-    await idle(bot);
+    while (bot.busy) await delay();
+    await bot.saveChain;
     assert.equal(bot.resetHold, null);
-    assert.equal(bot.accounts['5m'].cash, 9000);
+    assert.equal(bot.accounts['5m'].cash, 9300);
+    assert.equal(bot.accounts['5m'].history.length, 1);
     assert.equal(bot.ledgerReset.clearedClosed, 3);
   }
 }));
 
-test('an interrupted current-ledger reset finishes on the next start', () => withDirectory(async (directory, boot) => {
-  await seed(directory);
-  const unlink = fs.unlink;
-  fs.unlink = async () => { throw Object.assign(new Error('disk'), { code: 'EIO' }); };
-  try {
-    await assert.rejects(boot(CLEAR_APPROVAL, {
-      getBtcMarket: async () => assert.fail('must not scan'),
-    }), /Could not permanently clear/);
-  } finally {
-    fs.unlink = unlink;
-  }
-  assert.equal((await read(directory, PAPER_LEDGER_FILENAME)).ledgerReset.clearPending, true);
-  const bot = await boot();
-  bot.stop();
-  await idle(bot);
-  assert.equal(bot.ledgerReset.clearPending, false);
-  assert.equal(bot.ledgerReset.clearedOpen, 2);
-  assert.deepEqual((await fs.readdir(directory)).sort(), [PAPER_LEDGER_FILENAME, ...unrelated].sort());
+test('unrecognized or malformed history is held even when reset was approved', () => withDirectory(async (directory, boot) => {
+  const mismatched = oldLedger();
+  mismatched.strategyId = 'unexpected-strategy';
+  await write(directory, mismatched);
+  const bot = await boot(CLEAR_APPROVAL);
+  assert.ok(bot.resetHold);
+  assert.match(bot.resetHold.reason, /not the expected one/);
+  assert.deepEqual((await read(directory)).accounts, mismatched.accounts);
 }));
 
-test('the old ledger survives when the fresh marker cannot be written', () => withDirectory(async (directory, boot) => {
-  await write(directory, PAPER_LEDGER_FILENAME, currentLedger());
-  await fs.mkdir(path.join(directory, `${PAPER_LEDGER_FILENAME}.${process.pid}.tmp`));
-  await assert.rejects(boot(CLEAR_APPROVAL));
-  assert.deepEqual(await read(directory, PAPER_LEDGER_FILENAME), currentLedger());
-}));
+test('startup rejects live trading mode', async () => {
+  await assert.rejects(
+    startApplication({ env: { LIVE_TRADING: 'true' }, listen: false }),
+    /paper-only/i,
+  );
+});

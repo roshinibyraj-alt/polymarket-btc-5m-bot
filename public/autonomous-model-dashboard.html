@@ -3,205 +3,184 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b1220">
-  <title>BTC ask-drop paper bot</title>
+  <meta name="theme-color" content="#091320">
+  <title>BTC candle-pattern paper bot</title>
   <style>
-    :root{color-scheme:dark;--bg:#0b1220;--panel:#121e2d;--panel2:#172638;--line:#2a3b50;--text:#f2f6fb;--muted:#9aacc0;--green:#56d5a3;--red:#ff7c89;--amber:#f5ca72;--blue:#8bbaff}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 18% 0,#182a40 0,var(--bg) 52%);color:var(--text);font:500 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-    main{max-width:760px;margin:auto;padding:14px 12px 30px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:4px 0 14px}
-    h1{font-size:clamp(21px,6vw,29px);line-height:1.12;margin:0;font-weight:850;letter-spacing:-.03em}h2{font-size:15px;margin:0;font-weight:800}h3{font-size:13px;margin:0}
-    .sub,.muted,small{color:var(--muted)}.sub{font-size:11px;margin-top:4px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 9px;font-size:10px;font-weight:850;letter-spacing:.06em;background:#0e1928;color:var(--muted);white-space:nowrap}
-    .badge.good{color:var(--green);border-color:#266a56}.badge.warn{color:var(--amber);border-color:#765d2c}.badge.bad{color:var(--red);border-color:#7e3945}
-    .card{background:linear-gradient(145deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:15px;padding:13px;margin-bottom:9px;box-shadow:0 12px 32px #0002}
-    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}.metric{background:#0d1826;border:1px solid var(--line);border-radius:11px;padding:9px;min-width:0}.metric label{display:block;color:var(--muted);font-size:9px;font-weight:800;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;font-size:clamp(16px,4.5vw,21px);font-weight:850;margin-top:3px;overflow-wrap:anywhere}
-    .green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.blue{color:var(--blue)}
-    .head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:10px}.subtle{font-size:11px;color:var(--muted)}
-    .notice{padding:10px 11px;border-radius:10px;background:#0c1724;border:1px solid var(--line);color:#d8e3ef;font-size:12px;overflow-wrap:anywhere}.notice.warn{border-color:#765d2c;background:#241f15}.notice.good{border-color:#266a56;background:#10241f}
-    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.side{background:#0c1724;border:1px solid var(--line);border-radius:11px;padding:10px;min-width:0}.side h3{color:var(--muted);letter-spacing:.06em}.price{font-size:25px;font-weight:900;margin:5px 0 2px}.side .detail{font-size:11px;color:var(--muted);overflow-wrap:anywhere}.side .count{font-size:12px;font-weight:800;margin-top:7px}
-    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:9px}.stat{display:flex;justify-content:space-between;gap:8px;padding:7px 8px;border-radius:9px;background:#0c1724;border:1px solid var(--line);font-size:10px}.stat b{text-align:right;overflow-wrap:anywhere}
-    .list{display:grid;gap:7px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:9px;padding:8px 0;border-bottom:1px solid #26374b}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;overflow-wrap:anywhere}.rowMain small{display:block;margin-top:3px;font-size:10px;overflow-wrap:anywhere}.empty{color:var(--muted);padding:12px 0;text-align:center}
-    details>summary{cursor:pointer;font-weight:800;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:18px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:9px;border-bottom:1px solid var(--line);margin-bottom:9px}
-    .chart{width:100%;height:145px;display:block;background:#0c1724;border:1px solid var(--line);border-radius:10px}.foot{color:var(--muted);font-size:10px;text-align:center;padding:6px 3px 14px}.reset{font-size:10px;color:var(--muted);margin-top:9px;overflow-wrap:anywhere}
-    @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}}
+    :root{color-scheme:dark;--bg:#091320;--panel:#132234;--panel2:#192d43;--line:#29445d;--text:#f4f8fc;--muted:#a4b7c9;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 50%);color:var(--text);font:600 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{max-width:760px;margin:auto;padding:14px 11px 30px}.top{display:flex;align-items:flex-start;justify-content:space-between;gap:9px;margin:5px 1px 13px}
+    h1{font-size:clamp(22px,6vw,30px);line-height:1.1;margin:0;font-weight:950;letter-spacing:-.035em}h2{font-size:15px;line-height:1.2;margin:0;font-weight:900}h3{font-size:12px;line-height:1.2;margin:0;font-weight:900}
+    .sub,.muted,small{color:var(--muted)}.sub{font-size:10px;margin-top:4px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 8px;font-size:9px;font-weight:950;letter-spacing:.06em;background:#0d1a29;color:var(--muted);white-space:nowrap}
+    .badge.good{color:var(--green);border-color:#287a5f}.badge.warn{color:var(--amber);border-color:#80672b}.badge.bad{color:var(--red);border-color:#843b4c}
+    .card{background:linear-gradient(150deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:9px;box-shadow:0 11px 30px #0003}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}.metric{background:#0c1927;border:1px solid var(--line);border-radius:12px;padding:9px;min-width:0}.metric label{display:block;color:var(--muted);font-size:8px;font-weight:950;text-transform:uppercase;letter-spacing:.07em}.metric strong{display:block;font-size:clamp(17px,4.7vw,22px);font-weight:950;margin-top:3px;overflow-wrap:anywhere}
+    .green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.blue{color:var(--blue)}.purple{color:var(--purple)}
+    .head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:9px}.notice{padding:9px 10px;border-radius:11px;background:#0c1927;border:1px solid var(--line);color:#deebf6;font-size:11px;overflow-wrap:anywhere}.notice.warn{border-color:#80672b;background:#282314}.notice.good{border-color:#287a5f;background:#10261f}
+    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.side{background:#0b1826;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.side h3{color:var(--muted);letter-spacing:.08em}.price{font-size:clamp(25px,7vw,32px);font-weight:1000;margin:5px 0 1px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}.count{font-size:10px;font-weight:900;margin-top:7px}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.stat{padding:7px 8px;border-radius:10px;background:#0c1927;border:1px solid var(--line);font-size:9px;min-width:0}.stat span{display:block;color:var(--muted);font-weight:800}.stat b{display:block;margin-top:3px;font-size:10px;overflow-wrap:anywhere}
+    .candles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}.candle{min-width:0;border-radius:10px;padding:8px;background:#0c1927;border:1px solid var(--line)}.candle.greenC{border-color:#287a5f}.candle.redC{border-color:#843b4c}.candle .time{font-size:8px;color:var(--muted);font-weight:850}.candle strong{display:block;font-size:14px;font-weight:1000;margin-top:2px}.candle small{display:block;font-size:8px;overflow-wrap:anywhere}
+    .list{display:grid;gap:1px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid #284057}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-size:11px;overflow-wrap:anywhere}.rowMain small{display:block;margin-top:3px;font-size:9px;overflow-wrap:anywhere;line-height:1.4}.empty{color:var(--muted);padding:11px 0;text-align:center;font-size:11px}
+    details>summary{cursor:pointer;font-weight:900;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:17px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}
+    .chart{width:100%;height:145px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:9px;text-align:center;padding:5px 2px 10px}.reset{font-size:9px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
+    @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
   </style>
 </head>
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC ask-drop paper bot</h1><div class="sub">Five-minute UP/DOWN · 50-share lots · CLOB paper fills</div></div>
+    <div><h1>BTC candle-pattern bot</h1><div class="sub">Five-minute markets · Coinbase BTC-USD 1-minute candles · paper only</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
-
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
-
   <section class="metrics">
     <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
-    <div class="metric"><label>Realized P&amp;L</label><strong id="realized">—</strong></div>
+    <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
-    <div class="metric"><label>Open lots</label><strong id="openCount">0</strong></div>
+    <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
   </section>
 
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="quotes">
-      <div class="side"><h3>UP</h3><div id="upAsk" class="price">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upCount" class="count">0 entries this window</div></div>
-      <div class="side"><h3>DOWN</h3><div id="downAsk" class="price">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downCount" class="count">0 entries this window</div></div>
+      <div class="side"><h3>UP · ASK</h3><div id="upAsk" class="price blue">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upCount" class="count">0 fills this window</div></div>
+      <div class="side"><h3>DOWN · ASK</h3><div id="downAsk" class="price purple">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downCount" class="count">0 fills this window</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Entry trigger</span><b>Best ask ≥ $0.05 below 1–3 seconds earlier</b></div>
-      <div class="stat"><span>Entry floor</span><b>Best ask ≥ $0.60</b></div>
-      <div class="stat"><span>Lot size</span><b>50 shares</b></div>
-      <div class="stat"><span>Entries per window</span><b>No count limit</b></div>
-      <div class="stat"><span>Entry delay</span><b>First 30 seconds blocked</b></div>
-      <div class="stat"><span>Entry cutoff</span><b>4:00 after open</b></div>
-      <div class="stat"><span>Take profit</span><b>Bid ≥ $0.99 · paper credit $1/share</b></div>
-      <div class="stat"><span>Hard stop</span><b>Bid ≤ $0.40 · then 10s global entry cooldown</b></div>
-      <div class="stat"><span>Execution</span><b>Paper only · no live orders</b></div>
+      <div class="stat"><span>Coinbase candle feed</span><b id="coinbaseStatus">—</b></div>
+      <div class="stat"><span>Entry price</span><b>Best ask strictly below $0.30</b></div>
+      <div class="stat"><span>Trigger size</span><b>Up to $200 all-in, fees included</b></div>
+      <div class="stat"><span>Entry frequency</span><b>One fill per new matching candle</b></div>
+      <div class="stat"><span>Window cutoff</span><b>Entries allowed while window is open</b></div>
+      <div class="stat"><span>Position exit</span><b>Hold until official resolution</b></div>
     </div>
+    <div id="candles" class="candles"><div class="empty">Waiting for Coinbase candles</div></div>
+    <div class="sub" id="feedNote">Coinbase BTC-USD is a reference feed; it may differ from Polymarket’s settlement source.</div>
     <div id="reset" class="reset"></div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>Forward shadow comparison</h2><a class="badge" href="/api/shadow-audit">Shadow log</a></div>
-    <div id="shadowMeta" class="notice">Starting separate paper simulations…</div>
-    <div id="shadowVariants" class="list" style="margin-top:8px">
-      <div class="empty">Waiting for the first fresh CLOB quote</div>
-    </div>
-    <div class="subtle" style="margin-top:8px">100 full windows · independent $10,000 paper accounts · TP credited at $0.99/share · no live orders or impact on the active ledger</div>
+    <div class="head"><h2>Current candle signals</h2><span id="signalCount" class="badge">0</span></div>
+    <div id="signals" class="list"><div class="empty">Waiting for a newly closed 1-minute candle pattern</div></div>
   </section>
-
   <section class="card">
-    <div class="head"><h2>Open lots</h2><span id="openLabel" class="badge">0</span></div>
-    <div id="positions" class="list"><div class="empty">No open lots</div></div>
+    <div class="head"><h2>Open positions</h2><span id="openLabel" class="badge">0</span></div>
+    <div id="positions" class="list"><div class="empty">No open positions</div></div>
   </section>
-
   <section class="card">
-    <div class="head"><h2>Recent closed lots</h2><span id="tradeCount" class="badge">0</span></div>
-    <div id="history" class="list"><div class="empty">No closed lots yet</div></div>
+    <div class="head"><h2>Recent resolved positions</h2><span id="tradeCount" class="badge">0</span></div>
+    <div id="history" class="list"><div class="empty">No resolved positions yet</div></div>
   </section>
-
   <section class="card">
     <div class="head"><h2>Paper equity</h2><span id="equityLabel" class="badge">—</span></div>
     <svg id="chart" class="chart" viewBox="0 0 900 180" role="img" aria-label="Paper account equity">
-      <path id="area" fill="#63b8a0" fill-opacity=".13"></path>
-      <path id="line" fill="none" stroke="#63b8a0" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
+      <path id="area" fill="#61dfad" fill-opacity=".13"></path>
+      <path id="line" fill="none" stroke="#61dfad" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
     </svg>
   </section>
-
   <section class="card">
-    <details><summary>Strategy rules</summary><div class="list" style="margin-top:9px">
-      <div class="row"><div class="rowMain"><b>Entry</b><small id="entryRule">—</small></div></div>
-      <div class="row"><div class="rowMain"><b>Paper fills</b><small id="executionRule">—</small></div></div>
-      <div class="row"><div class="rowMain"><b>Exits</b><small id="exitRule">—</small></div></div>
-    </div></details>
+    <details><summary>Strategy details</summary>
+      <div class="list" style="margin-top:8px">
+        <div class="row"><div class="rowMain"><b>UP signals</b><small>RED → GREEN or RED → RED → GREEN in closed Coinbase BTC-USD 1-minute candles.</small></div></div>
+        <div class="row"><div class="rowMain"><b>DOWN signals</b><small>GREEN → RED or GREEN → GREEN → RED in closed Coinbase BTC-USD 1-minute candles.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Buy rule</b><small>One paper fill per new pattern, only while that pattern is current and the matching Polymarket best ask is below $0.30. No entries after the market window ends.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Execution</b><small>Fill-or-kill sweep of visible asks below $0.30; at least $199.99 of the $200 budget must be executable, including modeled fees. No live order submission.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Exit</b><small>No stop loss or take profit. Positions settle at $1 per share for the resolved side, otherwise $0, less entry fees.</small></div></div>
+      </div>
+      <div class="notice" style="margin-top:8px">PAPER ONLY. Coinbase BTC-USD is not the venue’s Chainlink settlement feed. Simulated fills and results are not guaranteed live outcomes.</div>
+    </details>
   </section>
-  <div class="foot">PAPER ONLY · Polymarket CLOB books · no live orders</div>
+  <div class="foot">PAPER ONLY · No signing or live order submission</div>
   <section class="card">
-    <div class="head"><h2>This window audit</h2><a class="badge" href="/api/audit">All windows</a></div>
-    <div id="audit" class="list"><div class="empty">No triggers yet</div></div>
+    <div class="head"><h2>Current window audit</h2><a class="badge" href="/api/audit">All windows</a></div>
+    <div id="audit" class="list"><div class="empty">No signals or fills yet</div></div>
   </section>
 </main>
 <script>
   const $=id=>document.getElementById(id);
-  const num=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
-  const money=v=>num(v)==null?'—':'$'+num(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-  const price=v=>num(v)==null?'—':'$'+num(v).toFixed(3);
-  const signed=v=>num(v)==null?'—':(num(v)>0?'+':'')+num(v).toFixed(2);
-  const when=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
-  const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const n=v=>v==null||v===''||!Number.isFinite(Number(v))?null:Number(v);
+  const money=v=>n(v)==null?'—':'$'+n(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+  const price=v=>n(v)==null?'—':'$'+n(v).toFixed(3);
+  const time=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
+  const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function draw(points){
-    const valid=(points||[]).filter(p=>num(p?.at)!=null&&num(p?.equity)!=null).sort((a,b)=>a.at-b.at);
-    if(valid.length<2){$('line').setAttribute('d','');$('area').setAttribute('d','');return}
-    const values=valid.map(p=>Number(p.equity)),min=Math.min(...values),max=Math.max(...values),pad=Math.max((max-min)*.12,1),lo=min-pad,hi=max+pad;
-    const x0=24,x1=876,y0=14,y1=160,span=Math.max(1,valid.at(-1).at-valid[0].at);
-    const xy=valid.map(p=>({x:x0+(p.at-valid[0].at)/span*(x1-x0),y:y1-(p.equity-lo)/(hi-lo)*(y1-y0)}));
-    const d=xy.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-    $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${xy.at(-1).x} ${y1} L ${xy[0].x} ${y1} Z`);
+    const rows=(points||[]).filter(p=>n(p?.at)!=null&&n(p?.equity)!=null).sort((a,b)=>a.at-b.at);
+    if(rows.length<2){$('line').setAttribute('d','');$('area').setAttribute('d','');return}
+    const vals=rows.map(p=>Number(p.equity)),lo=Math.min(...vals),hi=Math.max(...vals),pad=Math.max((hi-lo)*.12,1);
+    const x0=22,x1=878,y0=14,y1=160,span=Math.max(1,rows.at(-1).at-rows[0].at);
+    const pts=rows.map(p=>({x:x0+(p.at-rows[0].at)/span*(x1-x0),y:y1-(p.equity-(lo-pad))/(hi-lo+2*pad)*(y1-y0)}));
+    const d=pts.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+    $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${pts.at(-1).x} ${y1} L ${pts[0].x} ${y1} Z`);
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},hold=s.resetHold;
-    $('status').textContent=hold?'PAUSED':s.status||'UNKNOWN';$('status').className='badge '+(!hold&&s.status==='RUNNING'?'good':'warn');
+    $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
+    $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
     $('hold').hidden=!hold;
-    $('hold').textContent=hold?`${hold.reason} Previous ledger at startup: ${hold.previousClosed??'?'} closed, ${hold.previousOpen??'?'} open.`:'';
+    $('hold').textContent=hold?`${hold.reason} Saved paper ledger remains unchanged.`:'';
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
-    $('realized').className=(num(a.realizedPnl)||0)>=0?'green':'red';
+    $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';
     $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    $('phase').textContent=!w.start?'WAITING'
-      :num(w.cooldownRemainingMs)>0?`STOP COOLDOWN ${Math.ceil(w.cooldownRemainingMs/1000)}s`
-        :num(w.entryDelayRemainingMs)>0?`WAIT ${Math.ceil(w.entryDelayRemainingMs/1000)}s`
-          :w.entriesOpen?'ENTRIES OPEN':'EXITS ONLY';
-    for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} entries this window`;
-    const shadow=s.shadowComparison||{};
-    const completed=Number(shadow.completedWindows)||0,observed=Number(shadow.observedWindows)||0;
-    $('shadowMeta').textContent=`${shadow.status||'WAITING'} · ${completed}/${shadow.targetWindows||100} windows fully resolved${observed>completed?` · ${observed} observed`:''}${shadow.error?` · ${shadow.error}`:''}`;
-    $('shadowMeta').className='notice '+(shadow.status==='COMPLETE'?'good':shadow.status==='ERROR'?'warn':'');
-    const variants=Object.values(shadow.variants||{});
-    $('shadowVariants').innerHTML=variants.length?variants.map(v=>{
-      const pnl=num(v.realizedPnl),open=num(v.openUnrealizedPnl);
-      const outcomes=`${v.closedTrades||0} closed · ${v.wins||0}W/${v.losses||0}L · ${v.openLots||0} open`;
-      const openPnl=open==null||!v.openLots?'':' · open P&amp;L '+money(open);
-      return `<div class="row"><div class="rowMain"><b>${esc(v.label)}</b><small>${outcomes}${openPnl}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${money(pnl)}</span></div>`;
-    }).join(''):'<div class="empty">Waiting for the first fresh CLOB quote</div>';
-    $('entryRule').textContent=s.strategy?.entryRule||'—';
-    $('executionRule').textContent=s.strategy?.execution||'—';
-    $('exitRule').textContent=s.strategy?.exitRule||'—';
-    $('positions').innerHTML=(a.positions||[]).length?(a.positions||[]).map(p=>{
-      const pnl=num(p.unrealizedPnl);
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} of ${Number(p.initialShares)} shares · entry ${price(p.entryPrice)}</b><small>${when(p.openedAt)} · shared TP ${price(0.99)} (paper credit $1/share) · hard stop ${price(0.40)} · ${esc(p.status)}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
-    }).join(''):'<div class="empty">No open lots</div>';
-    $('audit').innerHTML=(w.audit||[]).length?(w.audit||[]).slice(-30).reverse().map(e=>{
-      const credit=e.paperCreditPrice!=null?` · credited ${price(e.paperCreditPrice)}/share`:'';
-      const detail=e.type==='EXIT'
-        ?`${e.shares==null?'':Number(e.shares).toFixed(2)+' shares '}at ${price(e.price)}${credit} · ${e.reason}`
-        :`ask ${price(e.previousAsk)} → ${price(e.ask)} · ${e.type==='ENTRY'?`${e.shares} shares filled at ${price(e.price)}`:e.reason}`;
-      return `<div class="row"><div class="rowMain"><small>${when(e.at)} · ${esc(e.side)} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
-    }).join(''):'<div class="empty">No triggers yet</div>';
-    $('tradeCount').textContent=`${a.totalClosed||0} closed`;
-    $('history').innerHTML=(a.history||[]).length?(a.history||[]).slice(0,12).map(p=>
-      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.exitReason||p.status)}</b><small>${when(p.closedAt)} · ${Number(p.initialShares)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)}</small></div><span class="${(num(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
-    ).join(''):'<div class="empty">No closed lots yet</div>';
+    $('phase').textContent=!w.start?'WAITING':w.entriesOpen?'SIGNALS ACTIVE':'WINDOW CLOSED';
+    $('phase').className='badge '+(w.entriesOpen?'good':'warn');
+    for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} fills this window`;
+    const feed=s.coinbaseFeed||{};
+    $('coinbaseStatus').textContent=`${feed.status||'WAITING'} · ${(feed.candleCount||0)} closed`;
+    $('coinbaseStatus').className=feed.dataFresh?'green':feed.error?'red':'amber';
+    $('feedNote').textContent=feed.error?`Coinbase feed: ${feed.error} · Coinbase BTC-USD may differ from Polymarket’s settlement source.`:`Last Coinbase update ${time(feed.lastSuccessAt)} · signal uses closed candles only; Coinbase may differ from Polymarket’s Chainlink settlement source.`;
+    const candles=w.latestCandles||feed.latestCandles||[];
+    $('candles').innerHTML=candles.length?candles.slice(-3).map(c=>{
+      const tone=String(c.color).toUpperCase()==='GREEN'?'greenC':String(c.color).toUpperCase()==='RED'?'redC':'';
+      return `<div class="candle ${tone}"><span class="time">${time(c.startAt)}</span><strong>${esc(c.color||'—')}</strong><small>O ${Number(c.open).toLocaleString()} · C ${Number(c.close).toLocaleString()}</small></div>`;
+    }).join(''):'<div class="empty">Waiting for closed Coinbase candles</div>';
+    const signals=w.signals||[];
+    $('signalCount').textContent=String(signals.filter(x=>x.status==='WAITING_FOR_PRICE').length)+' waiting';
+    $('signals').innerHTML=signals.length?signals.slice(0,10).map(x=>{
+      const state=String(x.status||'').replaceAll('_',' ');
+      const tone=x.status==='FILLED'?'green':x.status==='WAITING_FOR_PRICE'?'amber':'muted';
+      const rem=x.status==='WAITING_FOR_PRICE'?` · until ${time(x.expiresAt)}`:'';
+      return `<div class="row"><div class="rowMain"><b>${esc(x.side)} · ${esc(x.pattern)}</b><small>Closed ${time(x.candleEndAt)} · ${esc(x.waitReason||state)}${rem}</small></div><span class="${tone}">${esc(state)}</span></div>`;
+    }).join(''):'<div class="empty">Waiting for a newly closed 1-minute candle pattern</div>';
+    $('positions').innerHTML=(a.positions||[]).length?a.positions.map(p=>{
+      const pnl=n(p.unrealizedPnl),sig=p.signal||{};
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(sig.pattern||'candle pattern')} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · holds to resolution</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+    }).join(''):'<div class="empty">No open positions</div>';
+    $('tradeCount').textContent=`${a.totalClosed||0} resolved`;
+    $('history').innerHTML=(a.history||[]).length?a.history.slice(0,10).map(p=>
+      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.exitReason||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.signal?.pattern||'')}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
+    ).join(''):'<div class="empty">No resolved positions yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     const r=s.ledgerReset;
-    $('reset').textContent=!r?'':r.mode==='clear'?'Previous paper history permanently cleared.'
-      :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
+    $('reset').textContent=!r?'':r.mode==='clear'?`Paper history permanently cleared · ${r.clearedClosed||0} closed trades and ${r.clearedOpen||0} open positions removed · fresh $${Number(r.initialCapital).toLocaleString()}.`:`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
+    $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-24).reverse().map(e=>{
+      const detail=e.type==='ENTRY'?`${Number(e.shares).toFixed(2)} shares at ${price(e.price)} · $${Number(e.totalSpend).toFixed(2)} all-in`
+        :e.type==='CANDLE_SIGNAL'?`${esc(e.pattern)} · candle closed ${time(e.candleEndAt)}`
+          :e.reason||'';
+      return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||'BTC')} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
+    }).join(''):'<div class="empty">No signals or fills yet</div>';
   }
   async function refresh(){
     try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
     catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }
-  let liveQuoteRequestInFlight=false;
-  function renderLiveQuotes(s){
-    const status=String(s.websocket?.status||'WAITING');
-    for(const side of ['UP','DOWN']){
-      const prefix=side.toLowerCase(),quote=s.quotes?.[side];
-      if(!quote||num(quote.bestAsk)==null){
-        $(prefix+'Ask').textContent='—';
-        $(prefix+'QuoteMeta').textContent=`CLOB WS ${status} · waiting for a fresh book`;
-        continue;
-      }
-      const age=Math.max(0,Number(s.now)-Number(quote.exchangeAt));
-      const ageText=age<1000?`${Math.round(age)}ms`:`${(age/1000).toFixed(1)}s`;
-      $(prefix+'Ask').textContent=price(quote.bestAsk);
-      $(prefix+'QuoteMeta').textContent=`CLOB WS ${status} · book ${ageText} old`;
-    }
-  }
-  async function refreshLiveQuotes(){
-    if(liveQuoteRequestInFlight)return;
-    liveQuoteRequestInFlight=true;
+  let quoteBusy=false;
+  async function refreshQuotes(){
+    if(quoteBusy)return;quoteBusy=true;
     try{
-      const r=await fetch('/api/live-quotes',{cache:'no-store'});
-      if(!r.ok)throw new Error('Live quote endpoint unavailable');
-      renderLiveQuotes(await r.json());
-    }catch(e){
-      $('upQuoteMeta').textContent='CLOB WS/API reconnecting';
-      $('downQuoteMeta').textContent='CLOB WS/API reconnecting';
-    }finally{liveQuoteRequestInFlight=false}
+      const r=await fetch('/api/live-quotes',{cache:'no-store'});if(!r.ok)throw new Error('quotes unavailable');
+      const s=await r.json();
+      for(const side of ['UP','DOWN']){
+        const p=side.toLowerCase(),q=s.quotes?.[side];
+        if(!q||n(q.bestAsk)==null){$(p+'Ask').textContent='—';$(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'WAITING'} · waiting for fresh book`;continue}
+        $(p+'Ask').textContent=price(q.bestAsk);
+        $(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'—'} · ${Math.max(0,Number(s.now)-Number(q.exchangeAt))}ms old · trigger < $0.30`;
+      }
+    }catch(e){$('upQuoteMeta').textContent='CLOB reconnecting';$('downQuoteMeta').textContent='CLOB reconnecting'}
+    finally{quoteBusy=false}
   }
-  refresh();setInterval(refresh,2500);
-  refreshLiveQuotes();setInterval(refreshLiveQuotes,250);
+  refresh();setInterval(refresh,2500);refreshQuotes();setInterval(refreshQuotes,500);
 </script>
 </body>
 </html>

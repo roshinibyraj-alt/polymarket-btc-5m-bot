@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-ask-drop-paper",
+  "name": "polymarket-btc-coinbase-pattern-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute ask-drop strategy: 50-share lots, $0.40 hard stop, shared $0.99 take-profit trigger.",
+  "description": "Paper-only BTC 5-minute strategy using Coinbase 1-minute candle patterns and $200 all-in entries below $0.30.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

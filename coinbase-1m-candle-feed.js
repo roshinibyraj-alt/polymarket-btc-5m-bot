@@ -1,7 +1,8 @@
 'use strict';
 
-const API_URL = 'https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=300';
-const CANDLE_MS = 5 * 60_000;
+const API_URL = 'https://api.exchange.coinbase.com/products/BTC-USD/candles?granularity=60';
+const CANDLE_MS = 60_000;
+const MAX_CANDLES = 300;
 
 function parseCandle(row) {
   if (!Array.isArray(row) || row.length < 6) return null;
@@ -25,25 +26,25 @@ function parseCandle(row) {
     close,
     volume,
     color: close > open ? 'GREEN' : close < open ? 'RED' : 'DOJI',
-    source: 'COINBASE_BTC_USD_5M_CLOSED_CANDLE',
+    source: 'COINBASE_BTC_USD_1M_CLOSED_CANDLE',
   };
 }
 
-class CoinbaseFiveMinuteCandleFeed {
+class CoinbaseOneMinuteCandleFeed {
   constructor({
     fetchImpl = globalThis.fetch,
     now = Date.now,
     url = API_URL,
-    pollIntervalMs = 15_000,
-    closeDelayMs = 1_000,
-    alignmentToleranceMs = 15_000,
+    pollIntervalMs = 5000,
+    closeDelayMs = 1500,
+    maxDataAgeMs = 20_000,
   } = {}) {
     this.fetchImpl = fetchImpl;
     this.now = now;
     this.url = url;
     this.pollIntervalMs = pollIntervalMs;
     this.closeDelayMs = closeDelayMs;
-    this.alignmentToleranceMs = alignmentToleranceMs;
+    this.maxDataAgeMs = maxDataAgeMs;
     this.candles = [];
     this.running = false;
     this.timer = null;
@@ -58,9 +59,7 @@ class CoinbaseFiveMinuteCandleFeed {
     if (this.running) return;
     this.running = true;
     this.refresh().catch(() => {});
-    this.timer = setInterval(() => {
-      this.refresh().catch(() => {});
-    }, this.pollIntervalMs);
+    this.timer = setInterval(() => this.refresh().catch(() => {}), this.pollIntervalMs);
     this.timer.unref?.();
   }
 
@@ -74,7 +73,7 @@ class CoinbaseFiveMinuteCandleFeed {
     this.status = this.candles.length ? this.status : 'CONNECTING';
     this.refreshPromise = (async () => {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 5_000);
+      const timeout = setTimeout(() => controller.abort(), 4000);
       timeout.unref?.();
       try {
         const response = await this.fetchImpl(this.url, {
@@ -82,16 +81,16 @@ class CoinbaseFiveMinuteCandleFeed {
           signal: controller.signal,
         });
         if (!response?.ok) {
-          throw new Error(`Coinbase candle endpoint returned HTTP ${response?.status ?? 'error'}.`);
+          throw new Error(`Coinbase 1-minute candle endpoint returned HTTP ${response?.status ?? 'error'}.`);
         }
         const rows = await response.json();
         if (!Array.isArray(rows)) throw new Error('Coinbase candle response was not an array.');
         const closedBefore = this.now() - this.closeDelayMs;
-        const candles = rows.map(parseCandle).filter((candle) =>
-          candle && candle.endAt <= closedBefore)
-          .sort((a, b) => a.startAt - b.startAt);
-        this.candles = candles.slice(-100);
-        this.status = this.candles.length ? 'READY' : 'WAITING_FOR_CLOSED_CANDLE';
+        this.candles = rows.map(parseCandle)
+          .filter((candle) => candle && candle.endAt <= closedBefore)
+          .sort((a, b) => a.startAt - b.startAt)
+          .slice(-MAX_CANDLES);
+        this.status = this.candles.length >= 2 ? 'READY' : 'WAITING_FOR_CLOSED_CANDLES';
         this.error = null;
         this.updatedAt = this.now();
         this.lastSuccessAt = this.updatedAt;
@@ -108,24 +107,28 @@ class CoinbaseFiveMinuteCandleFeed {
     return this.refreshPromise;
   }
 
-  previousClosedCandleBefore(windowStart) {
-    const target = Number(windowStart);
-    if (!Number.isFinite(target) || target <= 0) return null;
-    const candle = [...this.candles].reverse().find((item) => item.endAt <= target);
-    if (!candle || target - candle.endAt > this.alignmentToleranceMs) return null;
-    return { ...candle };
+  isFresh(now = this.now()) {
+    return this.status === 'READY'
+      && Number.isFinite(this.lastSuccessAt)
+      && this.lastSuccessAt <= now
+      && now - this.lastSuccessAt <= this.maxDataAgeMs
+      && this.candles.length >= 2;
   }
 
   snapshot() {
-    const latest = this.candles.at(-1) || null;
+    const fresh = this.isFresh();
+    const latestClosed = this.candles.at(-1) || null;
     return {
-      status: this.status,
-      source: 'Coinbase BTC-USD 5-minute REST candles',
-      granularitySeconds: 300,
+      status: fresh ? 'READY' : this.candles.length ? 'STALE' : this.status,
+      source: 'Coinbase BTC-USD 1-minute REST candles',
+      product: 'BTC-USD',
+      granularitySeconds: 60,
       candleCount: this.candles.length,
-      latestClosedCandle: latest ? { ...latest } : null,
+      latestClosedCandle: latestClosed ? { ...latestClosed } : null,
+      latestCandles: this.candles.slice(-3).map((candle) => ({ ...candle })),
       updatedAt: this.updatedAt,
       lastSuccessAt: this.lastSuccessAt,
+      dataFresh: fresh,
       error: this.error,
     };
   }
@@ -137,7 +140,7 @@ class CoinbaseFiveMinuteCandleFeed {
   }
 }
 
-CoinbaseFiveMinuteCandleFeed.constants = { API_URL, CANDLE_MS };
-CoinbaseFiveMinuteCandleFeed.parseCandle = parseCandle;
+CoinbaseOneMinuteCandleFeed.constants = { API_URL, CANDLE_MS, MAX_CANDLES };
+CoinbaseOneMinuteCandleFeed.parseCandle = parseCandle;
 
-module.exports = CoinbaseFiveMinuteCandleFeed;
+module.exports = CoinbaseOneMinuteCandleFeed;

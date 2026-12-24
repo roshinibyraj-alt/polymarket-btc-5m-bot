@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
+const CoinbaseOneMinuteCandleFeed = require('./coinbase-1m-candle-feed');
 const startServer = require('./server');
 
 const STRATEGY = ClobDipStrategyBot.STRATEGY;
@@ -133,7 +134,7 @@ async function clearAndStartFresh(bot, store, details) {
 // The only existing ledger this reset may overwrite.
 function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
-  return saved?.strategyId === STRATEGY.id
+  return saved?.strategyId === ClobDipStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID
     && Array.isArray(account?.positions) && Array.isArray(account?.history);
 }
@@ -199,10 +200,11 @@ async function startApplication({
   store = null,
   bot = null,
   marketData = null,
+  candleFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC ask-drop strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the BTC Coinbase candle-pattern strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -217,9 +219,11 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
+  const resolvedCandleFeed = candleFeed || (listen ? new CoinbaseOneMinuteCandleFeed() : null);
   const resolvedBot = bot || new ClobDipStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
+    candleFeed: resolvedCandleFeed,
   });
   const approval = String(env.PAPER_RESET_APPROVAL || '').trim();
   await initializeLedger(resolvedBot, resolvedStore, stateDir, approval);
@@ -229,7 +233,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using BTC ask-drop ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using BTC candle-pattern ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {
@@ -261,5 +265,7 @@ module.exports = {
   STRATEGY,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
+  PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_STRATEGY_ID: ClobDipStrategyBot.PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,
 };

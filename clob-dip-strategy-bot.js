@@ -1,46 +1,44 @@
 'use strict';
 
-// Paper-only BTC 5-minute ask-drop strategy. There is no order signing or
-// submission code here: every "fill" is booked against the visible CLOB book.
+// Paper-only BTC 5-minute candle-pattern strategy. It never signs or submits
+// orders; entries are simulated against visible Polymarket CLOB depth.
 const { CalibratedBot, quote } = require('./calibrated-bot');
-const AskDropShadowComparison = require('./ask-drop-shadow-comparison');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
-// The marker carried by the one ledger this reset is allowed to clear.
-const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-band10-50-reset-20261223-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-ask-drop-50sh-paper-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
+const CANDLE_MS = 60_000;
 const EPS = 1e-7;
 const PRICE_EPS = 1e-9;
 const MAX_QUOTE_AGE_MS = 3000;
-// Retention limit for the audit log only; it never limits trading.
 const MAX_AUDIT_WINDOWS = 288;
+const MAX_WINDOW_SIGNALS = 100;
+const MIN_BUDGET_REMAINDER = 0.01;
+
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-ask-drop-50sh-paper-v1',
-  version: 3,
-  name: 'BTC 5m · 5¢ ask-drop scalp · 50 shares',
+  id: 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1',
+  version: 4,
+  name: 'BTC 5m · Coinbase 1m reversal patterns · $200 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: 300_000,
-  entryShares: 50,
-  entryAskDrop: 0.05,
-  entryLookbackMs: 1000,
-  entryReferenceMaxAgeMs: 3000,
-  minimumEntryAsk: 0.60,
-  entryDelayMs: 30_000,
-  entryCutoffMs: 240_000,
-  stopLossBid: 0.40,
-  entryCooldownMs: 10_000,
-  takeProfitBid: 0.99,
-  takeProfitCreditPerShare: 1.00,
+  entryBudgetAllIn: 200,
+  entryPriceStrictlyBelow: 0.30,
+  candleSource: 'Coinbase BTC-USD 1-minute closed candles',
+  patterns: Object.freeze({
+    UP: Object.freeze(['RED→GREEN', 'RED→RED→GREEN']),
+    DOWN: Object.freeze(['GREEN→RED', 'GREEN→GREEN→RED']),
+  }),
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'UP and DOWN are independent. Wait until 30 seconds after the window opens, then buy exactly 50 shares of a side when its best ask is at least $0.60 and at least $0.05 below its one-second-old reference (the side’s latest quote at least 1 second and at most 3 seconds older by exchange time; with none in that range there is no trigger). The window’s first quote, a reconnect and every handled trigger start a new baseline. A hard stop starts a global 10-second entry cooldown for both sides; exits continue during cooldown. No entry-count limit per window. No new entries from 4:00 after the window opens.',
-  execution: 'Paper fill-or-kill sweep of visible CLOB asks for all 50 shares, plus the market taker fee. Skipped if depth or paper cash cannot cover the whole lot. No live orders.',
-  exitRule: 'All lots share one take-profit trigger: best bid at or above $0.99. Paper proceeds are credited as $1.00 per share; taker fees are calculated from actual bid fills. Absolute hard stop when best bid is at or below $0.40. A stop starts a global 10-second entry cooldown for both sides; exits remain active. A lot still open at window end settles at the official market result.',
-  warning: 'Paper simulation. The $1.00 take-profit credit at a $0.99 trigger is an accounting assumption; stops and take-profit prices are triggers, not guaranteed fills.',
+  entryRule: 'After a BTC 5-minute Polymarket window opens, evaluate each newly closed Coinbase BTC-USD 1-minute candle with its preceding one or two closed candles. RED→GREEN or RED→RED→GREEN signals UP; GREEN→RED or GREEN→GREEN→RED signals DOWN. Each distinct closed-candle signal can trigger once while its pattern is current and the matching Polymarket best ask is strictly below $0.30. No entry-count or intrawindow time cutoff is applied.',
+  execution: 'Paper fill-or-kill sweep of visible CLOB asks strictly below $0.30. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
+  exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
+  warning: 'Paper simulation only. Coinbase BTC-USD is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
 });
 
 function emptyAccount() {
@@ -65,6 +63,79 @@ function takerFee(shares, price, fees) {
   return Number((shares * fees.rate * Math.pow(price * (1 - price), fees.exponent)).toFixed(5));
 }
 
+function color(candle) {
+  const value = String(candle?.color || '').toUpperCase();
+  if (value === 'GREEN' || value === 'RED') return value;
+  const open = Number(candle?.open);
+  const close = Number(candle?.close);
+  if (!Number.isFinite(open) || !Number.isFinite(close) || open === close) return 'DOJI';
+  return close > open ? 'GREEN' : 'RED';
+}
+
+function signalFor(candles, index) {
+  const colors = candles.slice(Math.max(0, index - 2), index + 1).map(color);
+  const lastTwo = colors.slice(-2).join(',');
+  const lastThree = colors.slice(-3).join(',');
+  const recent = candles.slice(Math.max(0, index - 2), index + 1);
+  const lastTwoContiguous = recent.length >= 2
+    && Number(recent.at(-1).endAt) - Number(recent.at(-2).endAt) === CANDLE_MS;
+  const lastThreeContiguous = recent.length >= 3
+    && Number(recent.at(-2).endAt) - Number(recent.at(-3).endAt) === CANDLE_MS
+    && lastTwoContiguous;
+  if (lastThreeContiguous && lastThree === 'RED,RED,GREEN') {
+    return { side: 'UP', pattern: 'RED→RED→GREEN', colors };
+  }
+  if (lastTwoContiguous && lastTwo === 'RED,GREEN') return { side: 'UP', pattern: 'RED→GREEN', colors };
+  if (lastThreeContiguous && lastThree === 'GREEN,GREEN,RED') {
+    return { side: 'DOWN', pattern: 'GREEN→GREEN→RED', colors };
+  }
+  if (lastTwoContiguous && lastTwo === 'GREEN,RED') return { side: 'DOWN', pattern: 'GREEN→RED', colors };
+  return { side: null, pattern: null, colors };
+}
+
+function planAllInBuy({ quote: q, availableDepth, budget, fees }) {
+  if (!q || q.bestAsk == null || q.bestAsk >= STRATEGY.entryPriceStrictlyBelow
+    || !Number.isFinite(budget) || budget <= 0) return null;
+  let spend = 0;
+  let cost = 0;
+  let entryFees = 0;
+  let shares = 0;
+  const fills = [];
+  for (const level of q.asks || []) {
+    if (level.price >= STRATEGY.entryPriceStrictlyBelow) break;
+    const available = Number(availableDepth?.[level.price]?.available) || 0;
+    if (available <= EPS) continue;
+    const unitFee = fees.rate * Math.pow(level.price * (1 - level.price), fees.exponent);
+    const maxAffordable = Math.floor(Math.max(0, budget - spend - 0.00002)
+      / (level.price + unitFee) * 1_000_000) / 1_000_000;
+    let quantity = Math.min(available, maxAffordable);
+    if (quantity <= EPS) continue;
+    let fee = takerFee(quantity, level.price, fees);
+    while (quantity > EPS && spend + quantity * level.price + fee > budget + PRICE_EPS) {
+      quantity = Math.max(0, quantity - 0.000001);
+      fee = takerFee(quantity, level.price, fees);
+    }
+    if (quantity <= EPS) continue;
+    const levelCost = quantity * level.price;
+    fills.push({ price: level.price, shares: quantity, fee });
+    cost += levelCost;
+    entryFees += fee;
+    shares += quantity;
+    spend = cost + entryFees;
+    if (budget - spend <= MIN_BUDGET_REMAINDER) break;
+  }
+  if (shares <= EPS || budget - spend > MIN_BUDGET_REMAINDER) return null;
+  return {
+    shares,
+    cost: Number(cost.toFixed(8)),
+    fees: Number(entryFees.toFixed(5)),
+    totalSpend: Number(spend.toFixed(5)),
+    budget,
+    fills,
+    entryPrice: cost / shares,
+  };
+}
+
 class ClobDipStrategyBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
@@ -74,36 +145,33 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.ledgerReset = null;
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.resetHold = null;
-    this.entryCooldownUntil = 0;
-    this.shadowComparison = new AskDropShadowComparison({
-      now: this.now,
-      feeSchedule,
-      takerFee,
-      onChange: () => { this.dirty = true; },
-    });
+    this.candleFeed = options.candleFeed || null;
     this.resetTickState(null);
   }
 
-  // While held, nothing trades, settles or writes: the previous ledger stays as it is.
   holdForReset(details) {
     this.resetHold = { ...details };
     this.status = 'RUNNING_WITH_WARNINGS';
   }
 
   start() {
-    if (!this.resetHold) super.start();
+    if (this.resetHold) return;
+    this.candleFeed?.start?.();
+    super.start();
+  }
+
+  stop() {
+    this.candleFeed?.stop?.();
+    super.stop();
   }
 
   resetTickState(windowStart) {
-    // history: per side, the distinct ticks that are, or can become, a reference.
-    this.tickState = { windowStart, lastKey: {}, history: {}, depth: {}, disconnectedAt: -Infinity };
+    this.tickState = { windowStart, depth: {}, disconnectedAt: -Infinity };
   }
 
-  // A reconnect leaves a gap, so the next quote received is a new baseline. The
-  // cached pre-gap quote may still look fresh and must not seed it.
   onStreamStatus(update) {
     if (update?.status !== 'DISCONNECTED') return;
-    this.tickState.history = {};
+    this.tickState.depth = {};
     this.tickState.disconnectedAt = this.now();
   }
 
@@ -113,17 +181,40 @@ class ClobDipStrategyBot extends CalibratedBot {
       this.windowSchedules[key] = {
         windowStart: Number(windowStart),
         entryCountsBySide: { UP: 0, DOWN: 0 },
+        lastProcessedCandleEndAt: Number(windowStart) - CANDLE_MS,
+        candleChecks: [],
+        signals: [],
         audit: [],
       };
       const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
       for (const old of keys.slice(MAX_AUDIT_WINDOWS)) delete this.windowSchedules[old];
     }
-    return this.windowSchedules[key];
+    const schedule = this.windowSchedules[key];
+    schedule.entryCountsBySide ||= { UP: 0, DOWN: 0 };
+    schedule.candleChecks ||= [];
+    schedule.signals ||= [];
+    schedule.audit ||= [];
+    if (!Number.isFinite(Number(schedule.lastProcessedCandleEndAt))) {
+      schedule.lastProcessedCandleEndAt = Number(windowStart) - CANDLE_MS;
+    }
+    return schedule;
   }
 
   audit(windowStart, entry) {
-    this.scheduleFor(windowStart).audit.push(entry);
+    const schedule = this.scheduleFor(windowStart);
+    schedule.audit.push(entry);
+    schedule.audit = schedule.audit.slice(-500);
+    this.events.unshift({ at: Number(entry.at) || this.now(), type: entry.type, message: this.auditMessage(entry) });
+    this.events = this.events.slice(0, 100);
     this.dirty = true;
+  }
+
+  auditMessage(entry) {
+    if (entry.type === 'ENTRY') {
+      return `${entry.side} filled ${Number(entry.shares).toFixed(4)} paper shares for $${Number(entry.totalSpend).toFixed(2)} all-in.`;
+    }
+    if (entry.type === 'CANDLE_SIGNAL') return `${entry.pattern} signaled ${entry.side}.`;
+    return `${entry.side || 'BTC'} ${entry.type}${entry.reason ? `: ${entry.reason}` : ''}.`;
   }
 
   isFresh(q, market, side, now) {
@@ -132,8 +223,6 @@ class ClobDipStrategyBot extends CalibratedBot {
       && q.exchangeAt <= now + 1000 && now - q.exchangeAt <= MAX_QUOTE_AGE_MS;
   }
 
-  // Visible size already taken by a paper fill is not offered again until the
-  // book replenishes it, so lots cannot share the same liquidity.
   syncDepth(side, q) {
     const depth = this.tickState.depth[side] || { asks: {}, bids: {} };
     for (const book of ['asks', 'bids']) {
@@ -152,6 +241,88 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.tickState.depth[side] = depth;
   }
 
+  candleFeedFresh(now) {
+    if (!this.candleFeed) return false;
+    if (typeof this.candleFeed.isFresh === 'function') return this.candleFeed.isFresh(now);
+    const updatedAt = Number(this.candleFeed.lastSuccessAt || this.candleFeed.updatedAt);
+    return Number.isFinite(updatedAt) && now - updatedAt <= 20_000
+      && Array.isArray(this.candleFeed.candles) && this.candleFeed.candles.length > 0;
+  }
+
+  processClosedCandles(market, now, schedule) {
+    const allClosedCandles = (this.candleFeed?.candles || [])
+      .filter((candle) => Number(candle.endAt) <= now)
+      .sort((a, b) => Number(a.endAt) - Number(b.endAt));
+    if (!this.candleFeedFresh(now)) return;
+    const candles = allClosedCandles.filter((candle) => Number(candle.endAt) >= Number(market.start)
+      && Number(candle.endAt) <= Number(market.end));
+    let changed = false;
+    for (let index = 0; index < candles.length; index += 1) {
+      const candle = candles[index];
+      const endAt = Number(candle.endAt);
+      if (endAt <= Number(schedule.lastProcessedCandleEndAt)) continue;
+      schedule.lastProcessedCandleEndAt = endAt;
+      const candleIndex = allClosedCandles.findIndex((item) => Number(item.endAt) === endAt);
+      const result = signalFor(allClosedCandles, candleIndex);
+      const check = {
+        candleStartAt: Number(candle.startAt),
+        candleEndAt: endAt,
+        color: color(candle),
+        colors: result.colors,
+        checkedAt: now,
+        side: result.side,
+        pattern: result.pattern,
+      };
+      schedule.candleChecks.push(check);
+      schedule.candleChecks = schedule.candleChecks.slice(-30);
+      changed = true;
+      if (!result.side) continue;
+      const signal = {
+        id: `${market.start}-${endAt}-${result.side}`,
+        side: result.side,
+        pattern: result.pattern,
+        candleEndAt: endAt,
+        createdAt: now,
+        expiresAt: Math.min(Number(market.end), endAt + CANDLE_MS),
+        status: 'WAITING_FOR_PRICE',
+        waitReason: 'BEST_ASK_NOT_BELOW_0.30',
+      };
+      schedule.signals.push(signal);
+      this.audit(market.start, {
+        type: 'CANDLE_SIGNAL',
+        at: now,
+        side: signal.side,
+        pattern: signal.pattern,
+        candleEndAt: signal.candleEndAt,
+        signalId: signal.id,
+      });
+    }
+    if (changed) {
+      schedule.signals = schedule.signals
+        .filter((signal) => signal.status === 'WAITING_FOR_PRICE' || now - signal.createdAt < 30 * CANDLE_MS)
+        .slice(-MAX_WINDOW_SIGNALS);
+      this.dirty = true;
+    }
+  }
+
+  expireSignals(market, now, schedule) {
+    for (const signal of schedule.signals) {
+      if (signal.status !== 'WAITING_FOR_PRICE') continue;
+      if (now >= Number(signal.expiresAt) || now >= Number(market.end)) {
+        signal.status = 'EXPIRED';
+        signal.closedAt = now;
+        this.audit(market.start, {
+          type: 'SIGNAL_EXPIRED',
+          at: now,
+          side: signal.side,
+          pattern: signal.pattern,
+          signalId: signal.id,
+          reason: 'PATTERN_WINDOW_ENDED',
+        });
+      }
+    }
+  }
+
   consider(timeframe, now) {
     if (this.resetHold || timeframe !== '5m') return;
     const record = this.records['5m'];
@@ -162,196 +333,153 @@ class ClobDipStrategyBot extends CalibratedBot {
       return;
     }
     if (this.tickState.windowStart !== Number(market.start)) this.resetTickState(Number(market.start));
-    const elapsed = now - Number(market.start);
-    record.status = elapsed < STRATEGY.entryDelayMs
-      ? `Waiting ${Math.ceil((STRATEGY.entryDelayMs - elapsed) / 1000)}s before entries`
-      : now < this.entryCooldownUntil
-        ? `Global stop cooldown ${Math.ceil((this.entryCooldownUntil - now) / 1000)}s`
-        : elapsed < STRATEGY.entryCutoffMs
-          ? 'Watching for a 5¢ ask drop on either side'
-          : 'Entry cutoff passed; managing open lots only';
+    const schedule = this.scheduleFor(market.start);
+    this.processClosedCandles(market, now, schedule);
+    this.expireSignals(market, now, schedule);
+    const feedSnapshot = this.candleFeed?.snapshot?.() || {};
+    record.status = !this.candleFeedFresh(now)
+      ? `Waiting for fresh Coinbase 1-minute candles (${feedSnapshot.status || 'unavailable'})`
+      : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_PRICE')
+        ? 'Waiting for a matching side ask below $0.30'
+        : 'Watching each newly closed Coinbase candle pattern';
 
     for (const side of SIDES) {
       const q = record.quotes[side];
       if (!this.isFresh(q, market, side, now)) continue;
-      this.shadowComparison.observeWindow(market, now);
       this.syncDepth(side, q);
-      this.manageExits(market, side, q, now);
-      this.shadowComparison.manageQuote(market, side, q, now);
-
-      this.checkAskDrop(market, side, q, now);
+      this.trySignals(market, side, q, now, schedule);
     }
   }
 
-  checkAskDrop(market, side, q, now) {
-    const state = this.tickState;
-    const key = `${q.exchangeAt}|${q.bestBid}|${q.bestAsk}`;
-    if (q.updatedAt <= state.disconnectedAt || state.lastKey[side] === key) return;
-    state.lastKey[side] = key;
-    if (q.bestAsk == null) {
-      delete state.history[side];
-      return;
-    }
-    const tick = { ask: q.bestAsk, exchangeAt: q.exchangeAt };
-    const history = state.history[side] || (state.history[side] = []);
-    history.push(tick);
-    // The reference is the latest tick 1–3 seconds older than this one, by exchange
-    // time. Older ticks can never qualify again, so they are dropped.
-    while (q.exchangeAt - history[0].exchangeAt > STRATEGY.entryReferenceMaxAgeMs) history.shift();
-    const cutoff = q.exchangeAt - STRATEGY.entryLookbackMs;
-    while (history.length > 1 && history[1].exchangeAt <= cutoff) history.shift();
-    const reference = history[0];
-    if (reference.exchangeAt > cutoff) return;
-    if (reference.ask - q.bestAsk < STRATEGY.entryAskDrop - PRICE_EPS) return;
-    this.handleTrigger(market, side, q, reference, now);
-    // Entered or skipped, this dip is used up.
-    state.history[side] = [tick];
-  }
-
-  handleTrigger(market, side, q, previous, now) {
-    const tick = {
-      at: now,
-      side,
-      exchangeAt: q.exchangeAt,
-      previousExchangeAt: previous.exchangeAt,
-      previousAsk: previous.ask,
-      ask: q.bestAsk,
-      bid: q.bestBid,
-      drop: Number((previous.ask - q.bestAsk).toFixed(6)),
-    };
-    this.shadowComparison.onTrigger(market, side, q, tick, now);
-    const skip = (reason) => this.audit(Number(market.start), { type: 'TRIGGER_SKIPPED', ...tick, reason });
-    if (now - Number(market.start) < STRATEGY.entryDelayMs) return skip('BEFORE_ENTRY_DELAY');
-    if (q.bestAsk < STRATEGY.minimumEntryAsk - PRICE_EPS) return skip('ASK_BELOW_ENTRY_FLOOR');
-    if (now - Number(market.start) >= STRATEGY.entryCutoffMs) return skip('AFTER_ENTRY_CUTOFF');
-    if (now < this.entryCooldownUntil) return skip('STOP_COOLDOWN_ACTIVE');
-    const fees = feeSchedule(market);
-    if (!fees) return skip('FEE_SCHEDULE_UNAVAILABLE');
-
-    const depth = this.tickState.depth[side].asks;
-    const fills = [];
-    let remaining = STRATEGY.entryShares;
-    for (const level of q.asks) {
-      const shares = Math.min(remaining, depth[level.price]?.available || 0);
-      if (shares <= EPS) continue;
-      fills.push({ price: level.price, shares, fee: takerFee(shares, level.price, fees) });
-      remaining -= shares;
-      if (remaining <= EPS) break;
-    }
-    if (remaining > EPS) return skip('INSUFFICIENT_ASK_DEPTH');
-    const cost = fills.reduce((sum, fill) => sum + fill.shares * fill.price, 0);
-    const entryFees = Number(fills.reduce((sum, fill) => sum + fill.fee, 0).toFixed(5));
-    const account = this.accounts['5m'];
-    if (cost + entryFees > account.cash + PRICE_EPS) return skip('INSUFFICIENT_PAPER_CASH');
-
-    for (const fill of fills) depth[fill.price].available -= fill.shares;
-    const shares = STRATEGY.entryShares;
-    const position = {
-      id: `ask-drop-${market.start}-${side}-${++this.tradeSequence}`,
-      strategyId: STRATEGY.id,
-      timeframe: '5m',
-      marketId: market.id,
-      marketSlug: market.slug,
-      title: market.title,
-      tokenId: market.tokens[side],
-      side,
-      windowStart: Number(market.start),
-      windowEnd: Number(market.end),
-      status: 'OPEN',
-      shares,
-      initialShares: shares,
-      cost,
-      initialCost: cost,
-      entryPrice: cost / shares,
-      feeRate: fees.rate,
-      feeExponent: fees.exponent,
-      entryFees,
-      exitFees: 0,
-      fees: entryFees,
-      proceeds: 0,
-      payout: 0,
-      fills,
-      sales: [],
-      entryTick: tick,
-      openedAt: now,
-      mark: null,
-    };
-    account.cash = Math.max(0, account.cash - cost - entryFees);
-    position.mark = this.mark(position, q, now);
-    account.positions.unshift(position);
-    this.scheduleFor(position.windowStart).entryCountsBySide[side] += 1;
-    this.audit(position.windowStart, {
-      type: 'ENTRY', ...tick, lotId: position.id, shares, price: position.entryPrice, fee: entryFees, fills,
-    });
-    this.log(`${side}: bought ${shares} paper shares at $${position.entryPrice.toFixed(4)} (ask $${previous.ask} → $${q.bestAsk}).`);
-  }
-
-  manageExits(market, side, q, now) {
-    if (q.bestBid == null) return;
-    const account = this.accounts['5m'];
-    const lots = account.positions
-      .filter((lot) => lot.marketId === market.id && lot.side === side && lot.tokenId === q.tokenId)
-      .reverse(); // oldest lot gets the visible bid first
-    for (const lot of lots) {
-      if (!lot.stopTriggeredAt && q.bestBid <= STRATEGY.stopLossBid + PRICE_EPS) {
-        // Latched: the stop keeps selling the remainder even if the bid rebounds.
-        lot.stopTriggeredAt = now;
-        this.entryCooldownUntil = Math.max(this.entryCooldownUntil, now + STRATEGY.entryCooldownMs);
-        this.dirty = true;
+  trySignals(market, side, q, now, schedule) {
+    if (!this.candleFeedFresh(now)) return;
+    const pending = schedule.signals.filter((signal) =>
+      signal.side === side && signal.status === 'WAITING_FOR_PRICE');
+    for (const signal of pending) {
+      if (now >= Number(signal.expiresAt) || now >= Number(market.end)) continue;
+      if (q.bestAsk == null || q.bestAsk >= STRATEGY.entryPriceStrictlyBelow) {
+        signal.waitReason = 'BEST_ASK_NOT_BELOW_0.30';
+        continue;
       }
-      const stopping = Boolean(lot.stopTriggeredAt);
-      if (!stopping && q.bestBid < STRATEGY.takeProfitBid - PRICE_EPS) continue;
-      const reason = stopping ? 'STOP_LOSS' : 'TAKE_PROFIT';
-      const depth = this.tickState.depth[side].bids;
-      for (const level of q.bids) {
-        if (lot.shares <= EPS || (!stopping && level.price < STRATEGY.takeProfitBid - PRICE_EPS)) break;
-        const shares = Math.min(lot.shares, depth[level.price]?.available || 0);
-        if (shares <= EPS) continue;
-        const fee = takerFee(shares, level.price, { rate: lot.feeRate, exponent: lot.feeExponent });
-        const paperCreditPrice = stopping ? level.price : STRATEGY.takeProfitCreditPerShare;
-        const sale = {
-          at: now, price: level.price, paperCreditPrice, shares, fee, reason, bid: q.bestBid, exchangeAt: q.exchangeAt,
-        };
-        depth[level.price].available -= shares;
-        lot.shares -= shares;
-        lot.exitFees += fee;
-        lot.fees += fee;
-        lot.proceeds += shares * paperCreditPrice - fee;
-        account.cash += shares * paperCreditPrice - fee;
-        lot.sales.push(sale);
-        this.audit(lot.windowStart, { type: 'EXIT', side, lotId: lot.id, ...sale });
+      const account = this.accounts['5m'];
+      if (account.cash + PRICE_EPS < STRATEGY.entryBudgetAllIn) {
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'INSUFFICIENT_PAPER_CASH';
+        this.audit(market.start, {
+          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+          ask: q.bestAsk, reason: 'INSUFFICIENT_PAPER_CASH',
+        });
+        continue;
       }
-      lot.mark = this.mark(lot, q, now);
-      if (lot.shares <= EPS) this.closeLot(lot, reason, now);
+      const fees = feeSchedule(market);
+      if (!fees) {
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'FEE_SCHEDULE_UNAVAILABLE';
+        this.audit(market.start, {
+          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+          ask: q.bestAsk, reason: 'FEE_SCHEDULE_UNAVAILABLE',
+        });
+        continue;
+      }
+      const plan = planAllInBuy({
+        quote: q,
+        availableDepth: this.tickState.depth[side].asks,
+        budget: STRATEGY.entryBudgetAllIn,
+        fees,
+      });
+      if (!plan) {
+        signal.waitReason = 'INSUFFICIENT_ASK_DEPTH_BELOW_0.30_FOR_FULL_BUDGET';
+        continue;
+      }
+      if (plan.totalSpend > account.cash + PRICE_EPS) {
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'INSUFFICIENT_PAPER_CASH';
+        this.audit(market.start, {
+          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+          ask: q.bestAsk, reason: 'INSUFFICIENT_PAPER_CASH',
+        });
+        continue;
+      }
+      for (const fill of plan.fills) this.tickState.depth[side].asks[fill.price].available -= fill.shares;
+      const position = {
+        id: `coinbase-pattern-${market.start}-${side}-${++this.tradeSequence}`,
+        strategyId: STRATEGY.id,
+        timeframe: '5m',
+        marketId: market.id,
+        marketSlug: market.slug,
+        title: market.title,
+        tokenId: market.tokens[side],
+        side,
+        windowStart: Number(market.start),
+        windowEnd: Number(market.end),
+        status: 'OPEN',
+        shares: plan.shares,
+        initialShares: plan.shares,
+        cost: plan.cost,
+        initialCost: plan.cost,
+        entryPrice: plan.entryPrice,
+        orderBudget: plan.budget,
+        totalSpend: plan.totalSpend,
+        feeRate: fees.rate,
+        feeExponent: fees.exponent,
+        entryFees: plan.fees,
+        exitFees: 0,
+        fees: plan.fees,
+        proceeds: 0,
+        payout: 0,
+        fills: plan.fills,
+        sales: [],
+        signal: { id: signal.id, pattern: signal.pattern, candleEndAt: signal.candleEndAt },
+        entryTick: { at: now, side, bestAsk: q.bestAsk, bestBid: q.bestBid, exchangeAt: q.exchangeAt },
+        openedAt: now,
+        mark: null,
+      };
+      account.cash = Math.max(0, account.cash - plan.totalSpend);
+      position.mark = this.mark(position, q, now);
+      account.positions.unshift(position);
+      schedule.entryCountsBySide[side] += 1;
+      signal.status = 'FILLED';
+      signal.closedAt = now;
+      signal.waitReason = null;
+      this.audit(market.start, {
+        type: 'ENTRY',
+        at: now,
+        side,
+        pattern: signal.pattern,
+        signalId: signal.id,
+        candleEndAt: signal.candleEndAt,
+        ask: q.bestAsk,
+        shares: plan.shares,
+        price: plan.entryPrice,
+        cost: plan.cost,
+        fee: plan.fees,
+        totalSpend: plan.totalSpend,
+        budget: plan.budget,
+        fills: plan.fills,
+        lotId: position.id,
+      });
+      this.log(`${side}: paper-filled ${plan.shares.toFixed(4)} shares at $${plan.entryPrice.toFixed(4)} for $${plan.totalSpend.toFixed(2)} all-in (${signal.pattern}).`);
     }
-  }
-
-  closeLot(lot, reason, now) {
-    const account = this.accounts['5m'];
-    lot.status = 'CLOSED';
-    lot.exitReason = reason;
-    lot.closedAt = now;
-    lot.payout = lot.proceeds;
-    lot.pnl = lot.proceeds - lot.cost - lot.entryFees;
-    lot.exitPrice = (lot.proceeds + lot.exitFees) / lot.initialShares;
-    lot.shares = lot.initialShares;
-    lot.mark = null;
-    account.positions = account.positions.filter((item) => item.id !== lot.id);
-    account.history.unshift(lot);
-    this.dirty = true;
-    this.log(`${lot.side} ${reason}: ${lot.pnl >= 0 ? '+' : ''}$${lot.pnl.toFixed(2)} net.`);
   }
 
   async settle(now) {
     if (this.resetHold) return;
     await super.settle(now);
-    await this.shadowComparison.settle(now, this.data);
     for (const lot of this.accounts['5m'].history) {
       if (lot.status !== 'RESOLVED' || lot.exitReason) continue;
       lot.exitReason = 'MARKET_RESOLUTION';
       this.audit(lot.windowStart, {
-        type: 'EXIT', side: lot.side, lotId: lot.id, at: lot.closedAt,
-        price: lot.settlementPrice, reason: lot.exitReason,
+        type: 'RESOLUTION',
+        at: lot.closedAt,
+        side: lot.side,
+        lotId: lot.id,
+        winner: lot.winner,
+        payout: lot.payout,
+        pnl: lot.pnl,
+        reason: lot.exitReason,
       });
     }
   }
@@ -364,13 +492,13 @@ class ClobDipStrategyBot extends CalibratedBot {
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
       || !Array.isArray(account.equityCurve)) {
-      throw new Error('Invalid ask-drop paper ledger; it was left untouched.');
+      throw new Error('Invalid Coinbase candle-pattern paper ledger; it was left untouched.');
     }
     for (const trade of [...account.positions, ...account.history]) {
       if (trade?.strategyId !== STRATEGY.id || !SIDES.includes(trade.side)
         || !(Number(trade.initialShares) > 0) || !Number.isFinite(Number(trade.cost))
         || !Number.isFinite(Number(trade.entryFees))) {
-        throw new Error('Invalid trade record in the ask-drop paper ledger.');
+        throw new Error('Invalid trade record in the Coinbase candle-pattern paper ledger.');
       }
     }
     this.accounts = saved.accounts;
@@ -378,9 +506,6 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.tradeSequence = Number(saved.tradeSequence) || 0;
     this.ledgerReset = saved.ledgerReset || null;
     this.windowSchedules = saved.windowSchedules || {};
-    this.entryCooldownUntil = Number.isFinite(Number(saved.entryCooldownUntil))
-      ? Math.max(0, Number(saved.entryCooldownUntil)) : 0;
-    if (saved.shadowComparison) this.shadowComparison.restore(saved.shadowComparison);
     this.resetTickState(null);
   }
 
@@ -389,13 +514,6 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.events = [];
     this.windowSchedules = {};
     this.tradeSequence = 0;
-    this.entryCooldownUntil = 0;
-    this.shadowComparison = new AskDropShadowComparison({
-      now: this.now,
-      feeSchedule,
-      takerFee,
-      onChange: () => { this.dirty = true; },
-    });
     this.resetTickState(null);
     this.ledgerReset = {
       requestId: RESET_REQUEST_ID,
@@ -418,8 +536,6 @@ class ClobDipStrategyBot extends CalibratedBot {
       events: this.events,
       tradeSequence: this.tradeSequence,
       windowSchedules: this.windowSchedules,
-      entryCooldownUntil: this.entryCooldownUntil,
-      shadowComparison: this.shadowComparison.exportState(),
       ledgerReset: this.ledgerReset,
       savedAt: this.now(),
     }));
@@ -442,10 +558,6 @@ class ClobDipStrategyBot extends CalibratedBot {
     };
   }
 
-  shadowAuditSnapshot() {
-    return this.shadowComparison.exportState();
-  }
-
   snapshot() {
     const base = super.snapshot();
     const now = this.now();
@@ -453,18 +565,29 @@ class ClobDipStrategyBot extends CalibratedBot {
     const market = record.market;
     const schedule = market ? this.windowSchedules[String(market.start)] : null;
     const elapsed = market ? Math.max(0, now - Number(market.start)) : 0;
+    const feed = {
+      status: 'UNAVAILABLE',
+      source: 'Coinbase BTC-USD 1-minute REST candles',
+      granularitySeconds: 60,
+      candleCount: 0,
+      latestClosedCandles: [],
+      lastSuccessAt: null,
+      error: 'Coinbase candle feed is not configured.',
+      ...(this.candleFeed?.snapshot?.() || {}),
+    };
+    const latest = this.candleFeed?.candles || [];
     const currentWindow = market ? {
       title: market.title,
       start: Number(market.start),
       end: Number(market.end),
       secondsElapsed: Math.floor(elapsed / 1000),
       secondsRemaining: Math.max(0, Math.ceil((Number(market.end) - now) / 1000)),
-      entryDelayRemainingMs: Math.max(0, STRATEGY.entryDelayMs - elapsed),
-      cooldownRemainingMs: Math.max(0, this.entryCooldownUntil - now),
-      entriesOpen: !this.resetHold && elapsed >= STRATEGY.entryDelayMs
-        && elapsed < STRATEGY.entryCutoffMs && now >= this.entryCooldownUntil && now < Number(market.end),
+      entriesOpen: !this.resetHold && elapsed >= 0 && now < Number(market.end),
       status: record.status,
       entriesBySide: schedule?.entryCountsBySide || { UP: 0, DOWN: 0 },
+      latestCandles: latest.filter((candle) => Number(candle.endAt) <= now).slice(-3),
+      candleChecks: schedule?.candleChecks.slice(-6) || [],
+      signals: schedule?.signals.slice(-12).reverse() || [],
       audit: schedule?.audit.slice(-200) || [],
     } : null;
     return {
@@ -473,11 +596,11 @@ class ClobDipStrategyBot extends CalibratedBot {
       mode: 'PAPER',
       strategy: STRATEGY,
       feed: { source: 'Polymarket CLOB market WebSocket books' },
+      coinbaseFeed: feed,
       currentWindow,
       resetHold: this.resetHold,
       ledgerReset: this.ledgerReset,
       historyResetRequestId: this.historyResetRequestId,
-      shadowComparison: this.shadowComparison.snapshot(),
       risk: { availableCash: this.accounts['5m'].cash },
     };
   }
@@ -487,9 +610,13 @@ ClobDipStrategyBot.STRATEGY = STRATEGY;
 ClobDipStrategyBot.STARTING_CAPITAL = STARTING_CAPITAL;
 ClobDipStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 ClobDipStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
+ClobDipStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 ClobDipStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
+ClobDipStrategyBot.CANDLE_MS = CANDLE_MS;
 ClobDipStrategyBot.quote = quote;
 ClobDipStrategyBot.feeSchedule = feeSchedule;
 ClobDipStrategyBot.takerFee = takerFee;
+ClobDipStrategyBot.signalFor = signalFor;
+ClobDipStrategyBot.planAllInBuy = planAllInBuy;
 
 module.exports = ClobDipStrategyBot;
