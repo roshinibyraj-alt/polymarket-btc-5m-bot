@@ -37,6 +37,10 @@ function startServer(bot, port, { listen = true } = {}) {
       sendJson(response, 200, bot.auditSnapshot?.() || { windows: [] });
       return;
     }
+    if (pathname === '/api/shadow-audit') {
+      sendJson(response, 200, bot.shadowAuditSnapshot?.() || { status: 'UNAVAILABLE' });
+      return;
+    }
     if (pathname === '/api/live-quotes') {
       const quotes = typeof bot.liveQuotesSnapshot === 'function'
         ? bot.liveQuotesSnapshot()

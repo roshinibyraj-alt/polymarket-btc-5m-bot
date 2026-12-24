@@ -3,6 +3,7 @@
 // Paper-only BTC 5-minute ask-drop strategy. There is no order signing or
 // submission code here: every "fill" is booked against the visible CLOB book.
 const { CalibratedBot, quote } = require('./calibrated-bot');
+const AskDropShadowComparison = require('./ask-drop-shadow-comparison');
 
 const STARTING_CAPITAL = 10_000;
 const RESET_REQUEST_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
@@ -74,6 +75,12 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.resetHold = null;
     this.entryCooldownUntil = 0;
+    this.shadowComparison = new AskDropShadowComparison({
+      now: this.now,
+      feeSchedule,
+      takerFee,
+      onChange: () => { this.dirty = true; },
+    });
     this.resetTickState(null);
   }
 
@@ -167,8 +174,10 @@ class ClobDipStrategyBot extends CalibratedBot {
     for (const side of SIDES) {
       const q = record.quotes[side];
       if (!this.isFresh(q, market, side, now)) continue;
+      this.shadowComparison.observeWindow(market, now);
       this.syncDepth(side, q);
       this.manageExits(market, side, q, now);
+      this.shadowComparison.manageQuote(market, side, q, now);
 
       this.checkAskDrop(market, side, q, now);
     }
@@ -210,6 +219,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       bid: q.bestBid,
       drop: Number((previous.ask - q.bestAsk).toFixed(6)),
     };
+    this.shadowComparison.onTrigger(market, side, q, tick, now);
     const skip = (reason) => this.audit(Number(market.start), { type: 'TRIGGER_SKIPPED', ...tick, reason });
     if (now - Number(market.start) < STRATEGY.entryDelayMs) return skip('BEFORE_ENTRY_DELAY');
     if (q.bestAsk < STRATEGY.minimumEntryAsk - PRICE_EPS) return skip('ASK_BELOW_ENTRY_FLOOR');
@@ -335,6 +345,7 @@ class ClobDipStrategyBot extends CalibratedBot {
   async settle(now) {
     if (this.resetHold) return;
     await super.settle(now);
+    await this.shadowComparison.settle(now, this.data);
     for (const lot of this.accounts['5m'].history) {
       if (lot.status !== 'RESOLVED' || lot.exitReason) continue;
       lot.exitReason = 'MARKET_RESOLUTION';
@@ -369,6 +380,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.windowSchedules = saved.windowSchedules || {};
     this.entryCooldownUntil = Number.isFinite(Number(saved.entryCooldownUntil))
       ? Math.max(0, Number(saved.entryCooldownUntil)) : 0;
+    if (saved.shadowComparison) this.shadowComparison.restore(saved.shadowComparison);
     this.resetTickState(null);
   }
 
@@ -378,6 +390,12 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.windowSchedules = {};
     this.tradeSequence = 0;
     this.entryCooldownUntil = 0;
+    this.shadowComparison = new AskDropShadowComparison({
+      now: this.now,
+      feeSchedule,
+      takerFee,
+      onChange: () => { this.dirty = true; },
+    });
     this.resetTickState(null);
     this.ledgerReset = {
       requestId: RESET_REQUEST_ID,
@@ -401,6 +419,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       tradeSequence: this.tradeSequence,
       windowSchedules: this.windowSchedules,
       entryCooldownUntil: this.entryCooldownUntil,
+      shadowComparison: this.shadowComparison.exportState(),
       ledgerReset: this.ledgerReset,
       savedAt: this.now(),
     }));
@@ -421,6 +440,10 @@ class ClobDipStrategyBot extends CalibratedBot {
       strategyId: STRATEGY.id,
       windows: Object.values(this.windowSchedules).sort((a, b) => b.windowStart - a.windowStart),
     };
+  }
+
+  shadowAuditSnapshot() {
+    return this.shadowComparison.exportState();
   }
 
   snapshot() {
@@ -454,6 +477,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       resetHold: this.resetHold,
       ledgerReset: this.ledgerReset,
       historyResetRequestId: this.historyResetRequestId,
+      shadowComparison: this.shadowComparison.snapshot(),
       risk: { availableCash: this.accounts['5m'].cash },
     };
   }
@@ -465,5 +489,7 @@ ClobDipStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 ClobDipStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 ClobDipStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 ClobDipStrategyBot.quote = quote;
+ClobDipStrategyBot.feeSchedule = feeSchedule;
+ClobDipStrategyBot.takerFee = takerFee;
 
 module.exports = ClobDipStrategyBot;

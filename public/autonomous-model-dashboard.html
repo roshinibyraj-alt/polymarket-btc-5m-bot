@@ -62,6 +62,15 @@
   </section>
 
   <section class="card">
+    <div class="head"><h2>Forward shadow comparison</h2><a class="badge" href="/api/shadow-audit">Shadow log</a></div>
+    <div id="shadowMeta" class="notice">Starting separate paper simulations…</div>
+    <div id="shadowVariants" class="list" style="margin-top:8px">
+      <div class="empty">Waiting for the first fresh CLOB quote</div>
+    </div>
+    <div class="subtle" style="margin-top:8px">100 full windows · independent $10,000 paper accounts · TP credited at $0.99/share · no live orders or impact on the active ledger</div>
+  </section>
+
+  <section class="card">
     <div class="head"><h2>Open lots</h2><span id="openLabel" class="badge">0</span></div>
     <div id="positions" class="list"><div class="empty">No open lots</div></div>
   </section>
@@ -125,6 +134,17 @@
         :num(w.entryDelayRemainingMs)>0?`WAIT ${Math.ceil(w.entryDelayRemainingMs/1000)}s`
           :w.entriesOpen?'ENTRIES OPEN':'EXITS ONLY';
     for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} entries this window`;
+    const shadow=s.shadowComparison||{};
+    const completed=Number(shadow.completedWindows)||0,observed=Number(shadow.observedWindows)||0;
+    $('shadowMeta').textContent=`${shadow.status||'WAITING'} · ${completed}/${shadow.targetWindows||100} windows fully resolved${observed>completed?` · ${observed} observed`:''}${shadow.error?` · ${shadow.error}`:''}`;
+    $('shadowMeta').className='notice '+(shadow.status==='COMPLETE'?'good':shadow.status==='ERROR'?'warn':'');
+    const variants=Object.values(shadow.variants||{});
+    $('shadowVariants').innerHTML=variants.length?variants.map(v=>{
+      const pnl=num(v.realizedPnl),open=num(v.openUnrealizedPnl);
+      const outcomes=`${v.closedTrades||0} closed · ${v.wins||0}W/${v.losses||0}L · ${v.openLots||0} open`;
+      const openPnl=open==null||!v.openLots?'':' · open P&amp;L '+money(open);
+      return `<div class="row"><div class="rowMain"><b>${esc(v.label)}</b><small>${outcomes}${openPnl}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${money(pnl)}</span></div>`;
+    }).join(''):'<div class="empty">Waiting for the first fresh CLOB quote</div>';
     $('entryRule').textContent=s.strategy?.entryRule||'—';
     $('executionRule').textContent=s.strategy?.execution||'—';
     $('exitRule').textContent=s.strategy?.exitRule||'—';

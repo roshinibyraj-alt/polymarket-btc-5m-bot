@@ -22,6 +22,20 @@ test('state endpoint returns the current paper strategy without caching', async 
   assert.deepEqual(await dashboardResponse.json(), expected);
 });
 
+test('shadow audit endpoint exposes the isolated paper comparison without caching', async (t) => {
+  const expected = { testId: 'btc-ask-drop-shadow-100w-v1', status: 'COLLECTING', windows: [] };
+  const server = startServer({
+    snapshot: () => ({}),
+    shadowAuditSnapshot: () => expected,
+  }, 0);
+  await new Promise((resolve) => server.once('listening', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/shadow-audit`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), expected);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
 test('live quote endpoint returns the compact websocket-backed state without caching', async (t) => {
   const expected = {
     now: 123,
@@ -78,6 +92,8 @@ test('dashboard explains the ask-drop rules without old indicator labels', async
     /First 30 seconds blocked/, /Bid ≥ \$0\.99 · paper credit \$1\/share/, /Bid ≤ \$0\.40 · then 10s global entry cooldown/,
     /4:00 after open/, /PAPER ONLY/, /api\/audit/,
     /api\/dashboard-state/, /api\/live-quotes/]) assert.match(html, text);
+  for (const text of [/Forward shadow comparison/, /100 full windows/, /TP credited at \$0\.99\/share/,
+    /api\/shadow-audit/, /no live orders or impact on the active ledger/]) assert.match(html, text);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</section>'), 'a card is the last dashboard content');
   assert.match(main.slice(main.lastIndexOf('<section')), /This window audit[\s\S]*id="audit"/);
