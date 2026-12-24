@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-coinbase-pattern-paper",
+  "name": "polymarket-btc-binance-countercolor-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy using Coinbase 1-minute candle patterns and $200 all-in entries below $0.30.",
+  "description": "Paper-only BTC 5-minute strategy using Binance 1-minute counter-color candles and $200 all-in entries.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

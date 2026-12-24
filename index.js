@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
-const CoinbaseOneMinuteCandleFeed = require('./coinbase-1m-candle-feed');
+const BinanceOneMinuteCandleFeed = require('./binance-1m-candle-feed');
 const startServer = require('./server');
 
 const STRATEGY = ClobDipStrategyBot.STRATEGY;
@@ -115,18 +115,39 @@ async function clearLedgerSideFiles(ledgerPath) {
   return removed;
 }
 
+async function archiveActiveLedger(store, requestId) {
+  const directory = path.dirname(store.filePath);
+  const archiveName = `paper-ledger-archive-${requestId}.json`;
+  const archivePath = path.join(directory, archiveName);
+  try {
+    await fs.promises.copyFile(store.filePath, archivePath, fs.constants.COPYFILE_EXCL);
+  } catch (error) {
+    if (error.code !== 'EEXIST') {
+      throw new Error(`Could not preserve the previous paper ledger: ${error.message || String(error)}`);
+    }
+  }
+  return archiveName;
+}
+
 // Deletes the old files, then durably records that the reset is done. A crash in
 // between leaves clearPending set, so the next start finishes before any scan.
 async function completeClear(bot, store) {
   const removed = await clearLedgerSideFiles(store.filePath);
   bot.ledgerReset = { ...bot.ledgerReset, clearPending: false, clearCompletedAt: bot.now() };
   await bot.flushLedger();
-  console.log(`[paper-state] Permanently cleared the previous paper history (${removed} extra file(s) removed).`);
+  console.log(`[paper-state] Archived the previous ledger and cleared its side files (${removed} extra file(s) removed).`);
 }
 
-// The marker is written first: if that fails, nothing has been deleted.
-async function clearAndStartFresh(bot, store, details) {
-  bot.startFreshLedger({ mode: 'clear', permanentClear: true, clearPending: true, ...details });
+// Preserve a recoverable copy before writing the fresh ledger and reset marker.
+async function archiveAndStartFresh(bot, store, details) {
+  const archiveName = await archiveActiveLedger(store, RESET_REQUEST_ID);
+  bot.startFreshLedger({
+    mode: 'archive_reset',
+    permanentClear: false,
+    archiveName,
+    clearPending: true,
+    ...details,
+  });
   await bot.flushLedger();
   await completeClear(bot, store);
 }
@@ -139,11 +160,11 @@ function isClearableLedger(saved) {
     && Array.isArray(account?.positions) && Array.isArray(account?.history);
 }
 
-// Runs to completion before the bot starts. Existing history is cleared only with
+// Runs to completion before the bot starts. Existing history is reset only with
 // the exact PAPER_RESET_APPROVAL value; otherwise the bot holds and writes nothing.
 async function initializeLedger(bot, store, stateDir, approval) {
   const approved = approval === CLEAR_APPROVAL;
-  const paused = `Paused until the permanent clear is approved (PAPER_RESET_APPROVAL=${CLEAR_APPROVAL}). The previous ledger is untouched and its open positions are not being managed.`;
+  const paused = `Paused until the archive-and-reset is approved (PAPER_RESET_APPROVAL=${CLEAR_APPROVAL}). The previous ledger is untouched and its open positions are not being managed.`;
   const unrecognized = 'Paused: the saved ledger is not the expected one, so nothing was deleted or changed.';
 
   let saved;
@@ -177,10 +198,10 @@ async function initializeLedger(bot, store, stateDir, approval) {
       bot.holdForReset({ ...counts, reason: recognized ? paused : unrecognized });
       return;
     }
-    await clearAndStartFresh(bot, store, {
+    await archiveAndStartFresh(bot, store, {
       previousRequestId: PREVIOUS_RESET_REQUEST_ID,
-      clearedClosed: counts.previousClosed,
-      clearedOpen: counts.previousOpen,
+      archivedClosed: counts.previousClosed,
+      archivedOpen: counts.previousOpen,
     });
     return;
   }
@@ -204,7 +225,7 @@ async function startApplication({
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC Coinbase candle-pattern strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the BTC Binance candle strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -219,7 +240,7 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedCandleFeed = candleFeed || (listen ? new CoinbaseOneMinuteCandleFeed() : null);
+  const resolvedCandleFeed = candleFeed || (listen ? new BinanceOneMinuteCandleFeed() : null);
   const resolvedBot = bot || new ClobDipStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,

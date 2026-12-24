@@ -66,11 +66,11 @@ async function withDirectory(run) {
 const read = async (directory) => JSON.parse(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'));
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
-test('strategy and reset marker target only the old ask-drop ledger', () => {
-  assert.equal(STRATEGY.id, 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1');
-  assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-ask-drop-50sh-paper-v1');
-  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1');
+test('strategy and reset marker target only the deployed Coinbase ledger', () => {
+  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-countercolor-200-allin-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-binance-1m-countercolor-200-allin-reset-20261224-v1');
+  assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1');
+  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1');
 });
 
 test('old strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {
@@ -86,8 +86,9 @@ test('old strategy ledger is held and untouched without the exact reset approval
   }
 }));
 
-test('approved permanent reset clears old positions, trade history and side files before scanning', () => withDirectory(async (directory, boot) => {
-  await write(directory, oldLedger());
+test('approved reset archives old positions and history before starting a fresh ledger', () => withDirectory(async (directory, boot) => {
+  const priorLedger = oldLedger();
+  await write(directory, priorLedger);
   const sideFiles = [
     `${PAPER_LEDGER_FILENAME}.archive-old`,
     `${PAPER_LEDGER_FILENAME}.123.tmp`,
@@ -112,12 +113,14 @@ test('approved permanent reset clears old positions, trade history and side file
   });
   assert.equal(ledgerAtScan.shadowComparison, undefined);
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
-    ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen],
-  ['clear', true, 3, 2]);
+    ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
+  ['archive_reset', false, 3, 2]);
   assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
   assert.ok(ledgerAtScan.ledgerReset.clearCompletedAt);
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ledgerAtScan.ledgerReset.archiveName), 'utf8')),
+    priorLedger);
   assert.deepEqual((await fs.readdir(directory)).sort(),
-    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME].sort());
+    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME, ledgerAtScan.ledgerReset.archiveName].sort());
 }));
 
 test('the reset approval is idempotent on restart and preserves new strategy trades', () => withDirectory(async (directory, boot) => {
@@ -145,7 +148,7 @@ test('the reset approval is idempotent on restart and preserves new strategy tra
     assert.equal(bot.resetHold, null);
     assert.equal(bot.accounts['5m'].cash, 9300);
     assert.equal(bot.accounts['5m'].history.length, 1);
-    assert.equal(bot.ledgerReset.clearedClosed, 3);
+    assert.equal(bot.ledgerReset.archivedClosed, 3);
   }
 }));
 

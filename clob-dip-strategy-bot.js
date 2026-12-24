@@ -5,9 +5,9 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1';
-const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-fixed40-tp99-reset-20261224-v1';
-const PREVIOUS_STRATEGY_ID = 'invented-btc5m-ask-drop-50sh-paper-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-binance-1m-countercolor-200-allin-reset-20261224-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const CANDLE_MS = 60_000;
@@ -20,27 +20,24 @@ const MAX_WINDOW_SIGNALS = 100;
 const MIN_BUDGET_REMAINDER = 0.01;
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1',
-  version: 6,
-  name: 'BTC 5m · Coinbase 1m reversal patterns · $200 all-in',
+  id: 'invented-btc5m-binance-1m-countercolor-200-allin-v1',
+  version: 7,
+  name: 'BTC 5m · Binance 1m counter-color · $200 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: 300_000,
   entryBudgetAllIn: 200,
-  entryPriceStrictlyBelow: 0.30,
   maxSignalCandleAgeMs: MAX_SIGNAL_CANDLE_AGE_MS,
-  candleSource: 'Coinbase BTC-USD 1-minute closed candles',
-  patterns: Object.freeze({
-    UP: Object.freeze(['RED→GREEN', 'RED→RED→GREEN']),
-    DOWN: Object.freeze(['GREEN→RED', 'GREEN→GREEN→RED']),
-  }),
+  candleSource: 'Binance BTCUSDT 1-minute kline WebSocket',
+  triggerCandles: Object.freeze([2, 3]),
+  sideByCandleColor: Object.freeze({ GREEN: 'DOWN', RED: 'UP' }),
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'After a BTC 5-minute Polymarket window opens, evaluate each newly closed Coinbase BTC-USD 1-minute candle with its preceding one or two closed candles. Block any trigger when its candle is more than 90 seconds old. RED→GREEN and RED→RED→GREEN independently signal UP; GREEN→RED and GREEN→GREEN→RED independently signal DOWN. If both the two-candle and three-candle patterns match the same close, create both independent triggers. Each distinct closed-candle pattern can trigger once while current and the matching Polymarket best ask is strictly below $0.30. No entry-count or intrawindow time cutoff is applied.',
-  execution: 'Paper fill-or-kill sweep of visible CLOB asks strictly below $0.30. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
+  entryRule: 'In each BTC 5-minute Polymarket window, evaluate only the second and third closed Binance BTCUSDT 1-minute candles. A GREEN candle triggers DOWN and a RED candle triggers UP; a doji does not trigger. There is no Polymarket entry-price filter. Block any trigger when its source candle is more than 90 seconds old. Each eligible close can create one independent trigger.',
+  execution: 'Paper fill-or-kill sweep of visible CLOB asks at any price. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
   exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
-  warning: 'Paper simulation only. Coinbase BTC-USD is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
+  warning: 'Paper simulation only. Binance BTCUSDT is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
 });
 
 function emptyAccount() {
@@ -74,42 +71,30 @@ function color(candle) {
   return close > open ? 'GREEN' : 'RED';
 }
 
-function signalsFor(candles, index) {
-  const colors = candles.slice(Math.max(0, index - 2), index + 1).map(color);
-  const lastTwo = colors.slice(-2).join(',');
-  const lastThree = colors.slice(-3).join(',');
-  const recent = candles.slice(Math.max(0, index - 2), index + 1);
-  const lastTwoContiguous = recent.length >= 2
-    && Number(recent.at(-1).endAt) - Number(recent.at(-2).endAt) === CANDLE_MS;
-  const lastThreeContiguous = recent.length >= 3
-    && Number(recent.at(-2).endAt) - Number(recent.at(-3).endAt) === CANDLE_MS
-    && lastTwoContiguous;
-  const signals = [];
-  if (lastTwoContiguous && lastTwo === 'RED,GREEN') {
-    signals.push({ side: 'UP', pattern: 'RED→GREEN', colors });
-  }
-  if (lastThreeContiguous && lastThree === 'RED,RED,GREEN') {
-    signals.push({ side: 'UP', pattern: 'RED→RED→GREEN', colors });
-  }
-  if (lastTwoContiguous && lastTwo === 'GREEN,RED') {
-    signals.push({ side: 'DOWN', pattern: 'GREEN→RED', colors });
-  }
-  if (lastThreeContiguous && lastThree === 'GREEN,GREEN,RED') {
-    signals.push({ side: 'DOWN', pattern: 'GREEN→GREEN→RED', colors });
-  }
-  return signals;
+function signalsFor(candles, index, windowStart) {
+  const candle = candles[index];
+  if (!candle) return [];
+  const candleNumber = Math.round((Number(candle.endAt) - Number(windowStart)) / CANDLE_MS);
+  if (!STRATEGY.triggerCandles.includes(candleNumber)) return [];
+  const candleColor = color(candle);
+  const side = STRATEGY.sideByCandleColor[candleColor];
+  if (!side) return [];
+  return [{
+    side,
+    candleNumber,
+    candleColor,
+    pattern: `WINDOW_CANDLE_${candleNumber}_${candleColor}`,
+  }];
 }
 
 function planAllInBuy({ quote: q, availableDepth, budget, fees }) {
-  if (!q || q.bestAsk == null || q.bestAsk >= STRATEGY.entryPriceStrictlyBelow
-    || !Number.isFinite(budget) || budget <= 0) return null;
+  if (!q || q.bestAsk == null || !Number.isFinite(budget) || budget <= 0) return null;
   let spend = 0;
   let cost = 0;
   let entryFees = 0;
   let shares = 0;
   const fills = [];
   for (const level of q.asks || []) {
-    if (level.price >= STRATEGY.entryPriceStrictlyBelow) break;
     const available = Number(availableDepth?.[level.price]?.available) || 0;
     if (available <= EPS) continue;
     const unitFee = fees.rate * Math.pow(level.price * (1 - level.price), fees.exponent);
@@ -270,22 +255,24 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (endAt <= Number(schedule.lastProcessedCandleEndAt)) continue;
       schedule.lastProcessedCandleEndAt = endAt;
       const candleIndex = allClosedCandles.findIndex((item) => Number(item.endAt) === endAt);
-      const matchedSignals = signalsFor(allClosedCandles, candleIndex);
+      const matchedSignals = signalsFor(allClosedCandles, candleIndex, Number(market.start));
       const candleAgeMs = Math.max(0, now - endAt);
       const delayed = candleAgeMs > MAX_SIGNAL_CANDLE_AGE_MS;
+      const candleNumber = Math.round((endAt - Number(market.start)) / CANDLE_MS);
       const check = {
         candleStartAt: Number(candle.startAt),
         candleEndAt: endAt,
+        candleNumber,
         candleAgeMs,
         status: delayed ? 'BLOCKED_STALE_CANDLE' : matchedSignals.length ? 'CHECKED_MATCH' : 'CHECKED_NO_MATCH',
-        reason: delayed ? 'CANDLE_OLDER_THAN_90_SECONDS' : null,
+        reason: delayed ? 'CANDLE_OLDER_THAN_90_SECONDS'
+          : candleNumber === 1 || candleNumber === 4 ? 'OUTSIDE_TRIGGER_CANDLES'
+            : color(candle) === 'DOJI' ? 'DOJI' : null,
         color: color(candle),
-        colors: matchedSignals[0]?.colors || allClosedCandles
-          .slice(Math.max(0, candleIndex - 2), candleIndex + 1).map(color),
         checkedAt: now,
         side: matchedSignals[0]?.side || null,
         pattern: matchedSignals.map((signal) => signal.pattern).join(' + ') || null,
-        matchedSignals: matchedSignals.map(({ side, pattern }) => ({ side, pattern })),
+        matchedSignals: matchedSignals.map(({ side, pattern, candleNumber: number }) => ({ side, pattern, candleNumber: number })),
       };
       schedule.candleChecks.push(check);
       schedule.candleChecks = schedule.candleChecks.slice(-30);
@@ -303,15 +290,30 @@ class ClobDipStrategyBot extends CalibratedBot {
         continue;
       }
       for (const matched of matchedSignals) {
+        const sourceCandle = {
+          startAt: Number(candle.startAt),
+          endAt,
+          open: Number(candle.open),
+          high: Number(candle.high),
+          low: Number(candle.low),
+          close: Number(candle.close),
+          color: color(candle),
+          source: candle.source || 'BINANCE_BTCUSDT_1M',
+        };
+        const feedMessageAt = Number(this.candleFeed.lastSuccessAt || this.candleFeed.updatedAt) || null;
         const signal = {
           id: `${market.start}-${endAt}-${matched.side}-${matched.pattern.replaceAll('→', '-')}`,
           side: matched.side,
           pattern: matched.pattern,
+          candleNumber: matched.candleNumber,
+          candleColor: matched.candleColor,
+          sourceCandle,
+          feedMessageAt,
           candleEndAt: endAt,
           createdAt: now,
           expiresAt: Math.min(Number(market.end), endAt + CANDLE_MS),
-          status: 'WAITING_FOR_PRICE',
-          waitReason: 'BEST_ASK_NOT_BELOW_0.30',
+          status: 'WAITING_FOR_BOOK',
+          waitReason: 'WAITING_FOR_FRESH_ASK_BOOK',
         };
         schedule.signals.push(signal);
         this.audit(market.start, {
@@ -320,13 +322,16 @@ class ClobDipStrategyBot extends CalibratedBot {
           side: signal.side,
           pattern: signal.pattern,
           candleEndAt: signal.candleEndAt,
+          sourceCandle: signal.sourceCandle,
+          candleAgeMs,
+          feedMessageAt: signal.feedMessageAt,
           signalId: signal.id,
         });
       }
     }
     if (changed) {
       schedule.signals = schedule.signals
-        .filter((signal) => signal.status === 'WAITING_FOR_PRICE' || now - signal.createdAt < 30 * CANDLE_MS)
+        .filter((signal) => signal.status === 'WAITING_FOR_BOOK' || now - signal.createdAt < 30 * CANDLE_MS)
         .slice(-MAX_WINDOW_SIGNALS);
       this.dirty = true;
     }
@@ -334,7 +339,7 @@ class ClobDipStrategyBot extends CalibratedBot {
 
   expireSignals(market, now, schedule) {
     for (const signal of schedule.signals) {
-      if (signal.status !== 'WAITING_FOR_PRICE') continue;
+      if (signal.status !== 'WAITING_FOR_BOOK') continue;
       if (now >= Number(signal.expiresAt) || now >= Number(market.end)) {
         signal.status = 'EXPIRED';
         signal.closedAt = now;
@@ -344,7 +349,7 @@ class ClobDipStrategyBot extends CalibratedBot {
           side: signal.side,
           pattern: signal.pattern,
           signalId: signal.id,
-          reason: 'PATTERN_WINDOW_ENDED',
+          reason: 'CANDLE_TRIGGER_EXPIRED',
         });
       }
     }
@@ -365,10 +370,12 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.expireSignals(market, now, schedule);
     const feedSnapshot = this.candleFeed?.snapshot?.() || {};
     record.status = !this.candleFeedFresh(now)
-      ? `Waiting for fresh Coinbase 1-minute candles (${feedSnapshot.status || 'unavailable'})`
-      : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_PRICE')
-        ? 'Waiting for a matching side ask below $0.30'
-        : 'Watching each newly closed Coinbase candle pattern';
+      ? `Waiting for fresh Binance 1-minute candles (${feedSnapshot.status || 'unavailable'})`
+      : feedSnapshot.triggerCandleFresh === false
+        ? 'Waiting for a Binance candle within the 90-second trigger limit'
+        : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_BOOK')
+          ? 'Waiting for a fresh ask book to fill a candle trigger'
+          : 'Watching Binance window candles 2 and 3';
 
     for (const side of SIDES) {
       const q = record.quotes[side];
@@ -381,7 +388,7 @@ class ClobDipStrategyBot extends CalibratedBot {
   trySignals(market, side, q, now, schedule) {
     if (!this.candleFeedFresh(now)) return;
     const pending = schedule.signals.filter((signal) =>
-      signal.side === side && signal.status === 'WAITING_FOR_PRICE');
+      signal.side === side && signal.status === 'WAITING_FOR_BOOK');
     for (const signal of pending) {
       if (now >= Number(signal.expiresAt) || now >= Number(market.end)) continue;
       if (now - Number(signal.candleEndAt) > MAX_SIGNAL_CANDLE_AGE_MS) {
@@ -401,8 +408,8 @@ class ClobDipStrategyBot extends CalibratedBot {
         });
         continue;
       }
-      if (q.bestAsk == null || q.bestAsk >= STRATEGY.entryPriceStrictlyBelow) {
-        signal.waitReason = 'BEST_ASK_NOT_BELOW_0.30';
+      if (q.bestAsk == null) {
+        signal.waitReason = 'NO_EXECUTABLE_ASK';
         continue;
       }
       const account = this.accounts['5m'];
@@ -434,7 +441,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         fees,
       });
       if (!plan) {
-        signal.waitReason = 'INSUFFICIENT_ASK_DEPTH_BELOW_0.30_FOR_FULL_BUDGET';
+        signal.waitReason = 'INSUFFICIENT_ASK_DEPTH_FOR_FULL_BUDGET';
         continue;
       }
       if (plan.totalSpend > account.cash + PRICE_EPS) {
@@ -449,7 +456,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       }
       for (const fill of plan.fills) this.tickState.depth[side].asks[fill.price].available -= fill.shares;
       const position = {
-        id: `coinbase-pattern-${market.start}-${side}-${++this.tradeSequence}`,
+        id: `binance-countercolor-${market.start}-${side}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
         timeframe: '5m',
         marketId: market.id,
@@ -476,7 +483,15 @@ class ClobDipStrategyBot extends CalibratedBot {
         payout: 0,
         fills: plan.fills,
         sales: [],
-        signal: { id: signal.id, pattern: signal.pattern, candleEndAt: signal.candleEndAt },
+        signal: {
+          id: signal.id,
+          pattern: signal.pattern,
+          candleNumber: signal.candleNumber,
+          candleColor: signal.candleColor,
+          sourceCandle: signal.sourceCandle,
+          feedMessageAt: signal.feedMessageAt,
+          candleEndAt: signal.candleEndAt,
+        },
         entryTick: { at: now, side, bestAsk: q.bestAsk, bestBid: q.bestBid, exchangeAt: q.exchangeAt },
         openedAt: now,
         mark: null,
@@ -495,6 +510,10 @@ class ClobDipStrategyBot extends CalibratedBot {
         pattern: signal.pattern,
         signalId: signal.id,
         candleEndAt: signal.candleEndAt,
+        sourceCandle: signal.sourceCandle,
+        feedMessageAt: signal.feedMessageAt,
+        candleAgeMs: now - signal.candleEndAt,
+        feedMessageAt: Number(this.candleFeed.lastSuccessAt || this.candleFeed.updatedAt) || null,
         ask: q.bestAsk,
         shares: plan.shares,
         price: plan.entryPrice,
@@ -536,13 +555,13 @@ class ClobDipStrategyBot extends CalibratedBot {
       || !Number.isFinite(Number(account.cash)) || Number(account.cash) < -EPS
       || !Array.isArray(account.positions) || !Array.isArray(account.history)
       || !Array.isArray(account.equityCurve)) {
-      throw new Error('Invalid Coinbase candle-pattern paper ledger; it was left untouched.');
+      throw new Error('Invalid Binance candle-pattern paper ledger; it was left untouched.');
     }
     for (const trade of [...account.positions, ...account.history]) {
       if (trade?.strategyId !== STRATEGY.id || !SIDES.includes(trade.side)
         || !(Number(trade.initialShares) > 0) || !Number.isFinite(Number(trade.cost))
         || !Number.isFinite(Number(trade.entryFees))) {
-        throw new Error('Invalid trade record in the Coinbase candle-pattern paper ledger.');
+        throw new Error('Invalid trade record in the Binance candle-pattern paper ledger.');
       }
     }
     this.accounts = saved.accounts;
@@ -611,12 +630,12 @@ class ClobDipStrategyBot extends CalibratedBot {
     const elapsed = market ? Math.max(0, now - Number(market.start)) : 0;
     const feed = {
       status: 'UNAVAILABLE',
-      source: 'Coinbase BTC-USD 1-minute REST candles',
+      source: 'Binance BTCUSDT 1-minute kline WebSocket',
       granularitySeconds: 60,
       candleCount: 0,
-      latestClosedCandles: [],
+      latestCandles: [],
       lastSuccessAt: null,
-      error: 'Coinbase candle feed is not configured.',
+      error: 'Binance candle feed is not configured.',
       ...(this.candleFeed?.snapshot?.() || {}),
     };
     const latest = this.candleFeed?.candles || [];
@@ -626,7 +645,8 @@ class ClobDipStrategyBot extends CalibratedBot {
       : null;
     feed.latestClosedCandleAgeMs = latestClosedCandleAgeMs;
     feed.maxSignalCandleAgeMs = MAX_SIGNAL_CANDLE_AGE_MS;
-    feed.triggerCandleFresh = latestClosedCandleAgeMs != null
+    feed.triggerCandleFresh = feed.dataFresh === true
+      && latestClosedCandleAgeMs != null
       && latestClosedCandleAgeMs <= MAX_SIGNAL_CANDLE_AGE_MS;
     const currentWindow = market ? {
       title: market.title,
@@ -648,7 +668,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       mode: 'PAPER',
       strategy: STRATEGY,
       feed: { source: 'Polymarket CLOB market WebSocket books' },
-      coinbaseFeed: feed,
+      btcCandleFeed: feed,
       currentWindow,
       resetHold: this.resetHold,
       ledgerReset: this.ledgerReset,
