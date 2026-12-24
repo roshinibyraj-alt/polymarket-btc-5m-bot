@@ -17,7 +17,7 @@ const {
 
 const oldLedger = () => ({
   strategyId: PREVIOUS_STRATEGY_ID,
-  strategyVersion: 3,
+  strategyVersion: 7,
   historyResetRequestId: PREVIOUS_RESET_REQUEST_ID,
   accounts: { '5m': {
     initialCapital: 10_000,
@@ -66,11 +66,11 @@ async function withDirectory(run) {
 const read = async (directory) => JSON.parse(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'));
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
-test('strategy and reset marker target only the deployed Coinbase ledger', () => {
-  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-countercolor-200-allin-v1');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-binance-1m-countercolor-200-allin-reset-20261224-v1');
-  assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1');
-  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1');
+test('strategy and reset marker target only the deployed Binance v7 ledger', () => {
+  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-countercolor-first-second-200-allin-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-binance-1m-countercolor-first-second-200-allin-reset-20261224-v1');
+  assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-binance-1m-countercolor-200-allin-v1');
+  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-binance-1m-countercolor-200-allin-reset-20261224-v1');
 });
 
 test('old strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {

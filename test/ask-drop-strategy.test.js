@@ -24,7 +24,7 @@ function candle(endAt, tone) {
 }
 
 function fixture({
-  candles = [candle(START + 60_000, 'GREEN'), candle(START + 120_000, 'RED')],
+  candles = [candle(START + 60_000, 'DOJI'), candle(START + 120_000, 'RED')],
   feesEnabled = false,
 } = {}) {
   let now = START + 122_000;
@@ -78,12 +78,12 @@ function fixture({
 }
 
 test('strategy is paper-only and publishes the two candle, counter-color, no-price-filter rules', () => {
-  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-countercolor-200-allin-v1');
-  assert.equal(STRATEGY.version, 7);
+  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-countercolor-first-second-200-allin-v1');
+  assert.equal(STRATEGY.version, 8);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.entryBudgetAllIn, 200);
-  assert.deepEqual(STRATEGY.triggerCandles, [2, 3]);
+  assert.deepEqual(STRATEGY.triggerCandles, [1, 2]);
   assert.deepEqual(STRATEGY.sideByCandleColor, { GREEN: 'DOWN', RED: 'UP' });
   assert.equal(STRATEGY.maxSignalCandleAgeMs, 90_000);
   assert.match(STRATEGY.candleSource, /Binance BTCUSDT.*WebSocket/);
@@ -91,23 +91,24 @@ test('strategy is paper-only and publishes the two candle, counter-color, no-pri
   assert.match(STRATEGY.exitRule, /No intrawindow stop or take-profit/);
 });
 
-test('only window candles two and three trigger, opposite the closed candle color', () => {
+test('only window candles one and two trigger, opposite the closed candle color', () => {
   const candles = [
-    candle(START + 60_000, 'RED'),
-    candle(START + 120_000, 'GREEN'),
-    candle(START + 180_000, 'RED'),
-    candle(START + 240_000, 'GREEN'),
+    candle(START + 60_000, 'GREEN'),
+    candle(START + 120_000, 'RED'),
+    candle(START + 180_000, 'GREEN'),
+    candle(START + 240_000, 'RED'),
   ];
-  assert.deepEqual(signalsFor(candles, 0, START), []);
+  assert.deepEqual(signalsFor(candles, 0, START).map(({ side, candleNumber, candleColor }) =>
+    [side, candleNumber, candleColor]), [['DOWN', 1, 'GREEN']]);
   assert.deepEqual(signalsFor(candles, 1, START).map(({ side, candleNumber, candleColor }) =>
-    [side, candleNumber, candleColor]), [['DOWN', 2, 'GREEN']]);
+    [side, candleNumber, candleColor]), [['UP', 2, 'RED']]);
   assert.deepEqual(signalsFor(candles, 2, START).map(({ side, candleNumber, candleColor }) =>
-    [side, candleNumber, candleColor]), [['UP', 3, 'RED']]);
+    [side, candleNumber, candleColor]), []);
   assert.deepEqual(signalsFor(candles, 3, START), []);
 });
 
-test('a doji at candle two or three never creates a signal', () => {
-  for (const candleNumber of [2, 3]) {
+test('a doji at candle one or two never creates a signal', () => {
+  for (const candleNumber of [1, 2]) {
     const candles = [candle(START + candleNumber * 60_000, 'DOJI')];
     assert.deepEqual(signalsFor(candles, 0, START), []);
   }
@@ -129,7 +130,7 @@ test('a red second candle buys UP with a $200 all-in fill', () => {
 
 test('a green second candle buys DOWN and fee-inclusive spend stays under $200', () => {
   const f = fixture({ feesEnabled: true, candles: [
-    candle(START + 60_000, 'RED'),
+    candle(START + 60_000, 'DOJI'),
     candle(START + 120_000, 'GREEN'),
   ] });
   f.tick('DOWN', 0.20);
@@ -164,25 +165,32 @@ test('fill-or-kill waits for enough visible depth at any ask price', () => {
   assert.ok(f.positions()[0].totalSpend <= 200);
 });
 
-test('candle two and candle three are independent; each can trigger once', () => {
-  const f = fixture();
-  f.tick('UP', 0.20);
-  f.tick('UP', 0.20, { now: START + 123_000, asks: [[0.20, 20_000]] });
-  assert.equal(f.positions().length, 1);
-  const nextCandles = [
-    candle(START + 60_000, 'GREEN'),
-    candle(START + 120_000, 'RED'),
-    candle(START + 180_000, 'GREEN'),
-  ];
+test('candle one and candle two are independent; each can trigger once', () => {
+  const f = fixture({ candles: [candle(START + 60_000, 'GREEN')] });
   f.tick('DOWN', 0.20, {
-    now: START + 180_000,
-    feedCandles: nextCandles,
-    feedLastSuccessAt: START + 180_000,
+    now: START + 62_000,
+    feedLastSuccessAt: START + 62_000,
+  });
+  assert.equal(f.positions().length, 1);
+  assert.equal(f.positions()[0].signal.candleNumber, 1);
+  assert.equal(f.positions()[0].side, 'DOWN');
+  const secondCandle = [candle(START + 60_000, 'GREEN'), candle(START + 120_000, 'RED')];
+  f.tick('UP', 0.20, {
+    now: START + 122_000,
+    feedCandles: secondCandle,
+    feedLastSuccessAt: START + 122_000,
   });
   assert.equal(f.positions().length, 2);
   assert.deepEqual(f.positions().map((position) => position.side).sort(), ['DOWN', 'UP']);
-  assert.deepEqual(f.positions().map((position) => position.signal.candleNumber).sort(), [2, 3]);
+  assert.deepEqual(f.positions().map((position) => position.signal.candleNumber).sort(), [1, 2]);
   assert.deepEqual(f.schedule().entriesBySide, { UP: 1, DOWN: 1 });
+});
+
+test('two green closes independently create two DOWN signals', () => {
+  const candles = [candle(START + 60_000, 'GREEN'), candle(START + 120_000, 'GREEN')];
+  assert.deepEqual(candles.flatMap((_, index) =>
+    signalsFor(candles, index, START).map(({ side, candleNumber }) => [side, candleNumber])),
+  [['DOWN', 1], ['DOWN', 2]]);
 });
 
 test('stale Binance WebSocket input blocks a waiting candle trigger', () => {

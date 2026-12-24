@@ -49,7 +49,7 @@
       <div class="stat"><span>Binance WebSocket feed</span><b id="btcFeedStatus">—</b></div>
       <div class="stat"><span>Entry price</span><b>No price filter</b></div>
       <div class="stat"><span>Trigger size</span><b>Up to $200 all-in, fees included</b></div>
-      <div class="stat"><span>Trigger candles</span><b>Only candle #2 and #3 in each window</b></div>
+      <div class="stat"><span>Trigger candles</span><b>Only candle #1 and #2 in each window</b></div>
       <div class="stat"><span>Candle delay limit</span><b>Block triggers over 90 seconds old</b></div>
       <div class="stat"><span>Direction</span><b>Green → DOWN · Red → UP</b></div>
       <div class="stat"><span>Position exit</span><b>Hold until official resolution</b></div>
@@ -82,8 +82,8 @@
   <section class="card">
     <details><summary>Strategy details</summary>
       <div class="list" style="margin-top:8px">
-        <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the second or third one-minute close in the five-minute window, a RED candle triggers UP.</small></div></div>
-        <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the second or third one-minute close in the five-minute window, a GREEN candle triggers DOWN. A doji creates no trigger.</small></div></div>
+        <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the first or second one-minute close in the five-minute window, a RED candle triggers UP.</small></div></div>
+        <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the first or second one-minute close in the five-minute window, a GREEN candle triggers DOWN. A doji creates no trigger.</small></div></div>
         <div class="row"><div class="rowMain"><b>Freshness</b><small>Block a trigger if its source candle is more than 90 seconds old. Each eligible candle can trigger once; no Polymarket price filter applies.</small></div></div>
         <div class="row"><div class="rowMain"><b>Execution</b><small>Paper fill-or-kill sweep of visible asks at any price. At least $199.99 of the $200 all-in budget must be executable, including modeled fees. No live order submission.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit</b><small>No stop loss or take profit. Positions settle at $1 per share for the resolved side, otherwise $0, less entry fees.</small></div></div>

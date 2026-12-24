@@ -5,9 +5,9 @@
 const { CalibratedBot, quote } = require('./calibrated-bot');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-binance-1m-countercolor-200-allin-reset-20261224-v1';
-const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-coinbase-1m-pattern-under30-200-allin-reset-20261224-v1';
-const PREVIOUS_STRATEGY_ID = 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-binance-1m-countercolor-first-second-200-allin-reset-20261224-v1';
+const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-binance-1m-countercolor-200-allin-reset-20261224-v1';
+const PREVIOUS_STRATEGY_ID = 'invented-btc5m-binance-1m-countercolor-200-allin-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const CANDLE_MS = 60_000;
@@ -20,9 +20,9 @@ const MAX_WINDOW_SIGNALS = 100;
 const MIN_BUDGET_REMAINDER = 0.01;
 
 const STRATEGY = Object.freeze({
-  id: 'invented-btc5m-binance-1m-countercolor-200-allin-v1',
-  version: 7,
-  name: 'BTC 5m · Binance 1m counter-color · $200 all-in',
+  id: 'invented-btc5m-binance-1m-countercolor-first-second-200-allin-v1',
+  version: 8,
+  name: 'BTC 5m · Binance 1m counter-color · candles 1&2 · $200 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
@@ -31,10 +31,10 @@ const STRATEGY = Object.freeze({
   entryBudgetAllIn: 200,
   maxSignalCandleAgeMs: MAX_SIGNAL_CANDLE_AGE_MS,
   candleSource: 'Binance BTCUSDT 1-minute kline WebSocket',
-  triggerCandles: Object.freeze([2, 3]),
+  triggerCandles: Object.freeze([1, 2]),
   sideByCandleColor: Object.freeze({ GREEN: 'DOWN', RED: 'UP' }),
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'In each BTC 5-minute Polymarket window, evaluate only the second and third closed Binance BTCUSDT 1-minute candles. A GREEN candle triggers DOWN and a RED candle triggers UP; a doji does not trigger. There is no Polymarket entry-price filter. Block any trigger when its source candle is more than 90 seconds old. Each eligible close can create one independent trigger.',
+  entryRule: 'In each BTC 5-minute Polymarket window, evaluate only the first and second closed Binance BTCUSDT 1-minute candles. Each close independently triggers the opposite side: GREEN triggers DOWN and RED triggers UP; a doji does not trigger. There is no Polymarket entry-price filter. Block any trigger when its source candle is more than 90 seconds old. Each eligible close can create one independent trigger.',
   execution: 'Paper fill-or-kill sweep of visible CLOB asks at any price. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
   exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
   warning: 'Paper simulation only. Binance BTCUSDT is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
@@ -266,7 +266,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         candleAgeMs,
         status: delayed ? 'BLOCKED_STALE_CANDLE' : matchedSignals.length ? 'CHECKED_MATCH' : 'CHECKED_NO_MATCH',
         reason: delayed ? 'CANDLE_OLDER_THAN_90_SECONDS'
-          : candleNumber === 1 || candleNumber === 4 ? 'OUTSIDE_TRIGGER_CANDLES'
+          : !STRATEGY.triggerCandles.includes(candleNumber) ? 'OUTSIDE_TRIGGER_CANDLES'
             : color(candle) === 'DOJI' ? 'DOJI' : null,
         color: color(candle),
         checkedAt: now,
