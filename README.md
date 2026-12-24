@@ -20,6 +20,15 @@ Paper only. It does not sign transactions or send live orders, and refuses to st
 - Displayed size used by a paper fill is not reused by another lot.
 - A tick is distinct when the exchange timestamp, best bid or best ask changes. Quotes older than 3 seconds are ignored. After a reconnect or a new window, the first quote received is only a baseline.
 
+## Forward shadow comparison
+
+- The bot also tracks three independent paper simulations for 100 full five-minute windows. A window counts only when its market start is at or after the test start; an already-running partial window is skipped.
+- `baseline99` uses the current entry rules and $0.40 stop with take-profit credited at $0.99/share.
+- `entryBand8090` uses the same rules and stop, but only enters when the triggering best ask is between $0.80 and $0.90 inclusive.
+- `stopDisabled` uses the current entry rules and $0.99 take-profit but has no hard stop or stop-triggered cooldown; any open lots settle at the official market result.
+- Each variant has separate $10,000 paper cash, positions, depth, fees, and history. The variants cannot change active positions, active cash, active history, or submit orders. Shadow TP is credited at $0.99/share rather than the active ledger's $1.00 paper assumption.
+- After the 100th window, new shadow entries stop while open lots drain to TP or official resolution. The dashboard shows progress and summary results; `/api/shadow-audit` exposes the persisted shadow records.
+
 ## Paper history
 
 Starting capital is `$10,000`. The ledger is `/data/btc-5m-ask-drop-50sh-paper-v1.json`.

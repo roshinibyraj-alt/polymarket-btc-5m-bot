@@ -372,6 +372,41 @@ test('audit records tick, trigger, fill and exit reason, and survives restore', 
   assert.equal(restored.auditSnapshot().windows[0].audit.length, 2);
 });
 
+test('shadow variants persist separately without entering or clearing the active ledger', async () => {
+  let saved;
+  const f = fixture();
+  f.bot.shadowComparison.state.startedAt = f.market.start;
+  f.bot.shadowComparison.state.eligibleWindowStart = f.market.start;
+  f.bot.historyResetRequestId = ClobDipStrategyBot.RESET_REQUEST_ID;
+  f.bot.ledgerReset = { requestId: ClobDipStrategyBot.RESET_REQUEST_ID, at: START, initialCapital: 10_000 };
+  f.bot.ledgerStore = { save: async (value) => { saved = value; } };
+  f.tick(1, 'UP', 0.80);
+  f.tick(2, 'UP', 0.75);
+  f.tick(3, 'UP', 0.75, 0.40);
+
+  const active = f.bot.accounts['5m'];
+  assert.equal(active.history.length, 1);
+  assert.equal(active.history[0].exitReason, 'STOP_LOSS');
+  assert.equal(active.positions.length, 0);
+  assert.equal(f.bot.shadowComparison.state.variants.baseline99.history.length, 1);
+  assert.equal(f.bot.shadowComparison.state.variants.stopDisabled.positions.length, 1);
+  assert.equal(f.bot.shadowComparison.state.variants.entryBand8090.history.length, 0);
+
+  await f.bot.flushLedger();
+  assert.equal(saved.ledgerReset.requestId, ClobDipStrategyBot.RESET_REQUEST_ID);
+  assert.equal(saved.accounts['5m'].history.length, 1);
+  assert.equal(saved.accounts['5m'].positions.length, 0);
+  assert.equal(saved.shadowComparison.targetWindows, 100);
+  assert.equal(saved.shadowComparison.variants.stopDisabled.positions.length, 1);
+
+  const restored = new ClobDipStrategyBot({ marketData: {} });
+  restored.restoreLedger(saved);
+  assert.equal(restored.accounts['5m'].history.length, 1);
+  assert.equal(restored.accounts['5m'].positions.length, 0);
+  assert.equal(restored.shadowComparison.summary().variants.stopDisabled.openLots, 1);
+  assert.equal(restored.shadowComparison.summary().variants.baseline99.closedTrades, 1);
+});
+
 test('paper-only metadata carries no old indicator gates or caps', () => {
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
