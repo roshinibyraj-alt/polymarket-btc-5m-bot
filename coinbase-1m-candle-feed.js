@@ -125,7 +125,7 @@ class CoinbaseOneMinuteCandleFeed {
       granularitySeconds: 60,
       candleCount: this.candles.length,
       latestClosedCandle: latestClosed ? { ...latestClosed } : null,
-      latestCandles: this.candles.slice(-3).map((candle) => ({ ...candle })),
+      latestCandles: this.candles.slice(-6).map((candle) => ({ ...candle })),
       updatedAt: this.updatedAt,
       lastSuccessAt: this.lastSuccessAt,
       dataFresh: fresh,

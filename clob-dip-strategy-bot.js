@@ -20,7 +20,7 @@ const MIN_BUDGET_REMAINDER = 0.01;
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1',
-  version: 4,
+  version: 5,
   name: 'BTC 5m · Coinbase 1m reversal patterns · $200 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -35,7 +35,7 @@ const STRATEGY = Object.freeze({
     DOWN: Object.freeze(['GREEN→RED', 'GREEN→GREEN→RED']),
   }),
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'After a BTC 5-minute Polymarket window opens, evaluate each newly closed Coinbase BTC-USD 1-minute candle with its preceding one or two closed candles. RED→GREEN or RED→RED→GREEN signals UP; GREEN→RED or GREEN→GREEN→RED signals DOWN. Each distinct closed-candle signal can trigger once while its pattern is current and the matching Polymarket best ask is strictly below $0.30. No entry-count or intrawindow time cutoff is applied.',
+  entryRule: 'After a BTC 5-minute Polymarket window opens, evaluate each newly closed Coinbase BTC-USD 1-minute candle with its preceding one or two closed candles. RED→GREEN and RED→RED→GREEN independently signal UP; GREEN→RED and GREEN→GREEN→RED independently signal DOWN. If both the two-candle and three-candle patterns match the same close, create both independent triggers. Each distinct closed-candle pattern can trigger once while current and the matching Polymarket best ask is strictly below $0.30. No entry-count or intrawindow time cutoff is applied.',
   execution: 'Paper fill-or-kill sweep of visible CLOB asks strictly below $0.30. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
   exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
   warning: 'Paper simulation only. Coinbase BTC-USD is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
@@ -72,7 +72,7 @@ function color(candle) {
   return close > open ? 'GREEN' : 'RED';
 }
 
-function signalFor(candles, index) {
+function signalsFor(candles, index) {
   const colors = candles.slice(Math.max(0, index - 2), index + 1).map(color);
   const lastTwo = colors.slice(-2).join(',');
   const lastThree = colors.slice(-3).join(',');
@@ -82,15 +82,20 @@ function signalFor(candles, index) {
   const lastThreeContiguous = recent.length >= 3
     && Number(recent.at(-2).endAt) - Number(recent.at(-3).endAt) === CANDLE_MS
     && lastTwoContiguous;
+  const signals = [];
+  if (lastTwoContiguous && lastTwo === 'RED,GREEN') {
+    signals.push({ side: 'UP', pattern: 'RED→GREEN', colors });
+  }
   if (lastThreeContiguous && lastThree === 'RED,RED,GREEN') {
-    return { side: 'UP', pattern: 'RED→RED→GREEN', colors };
+    signals.push({ side: 'UP', pattern: 'RED→RED→GREEN', colors });
   }
-  if (lastTwoContiguous && lastTwo === 'RED,GREEN') return { side: 'UP', pattern: 'RED→GREEN', colors };
+  if (lastTwoContiguous && lastTwo === 'GREEN,RED') {
+    signals.push({ side: 'DOWN', pattern: 'GREEN→RED', colors });
+  }
   if (lastThreeContiguous && lastThree === 'GREEN,GREEN,RED') {
-    return { side: 'DOWN', pattern: 'GREEN→GREEN→RED', colors };
+    signals.push({ side: 'DOWN', pattern: 'GREEN→GREEN→RED', colors });
   }
-  if (lastTwoContiguous && lastTwo === 'GREEN,RED') return { side: 'DOWN', pattern: 'GREEN→RED', colors };
-  return { side: null, pattern: null, colors };
+  return signals;
 }
 
 function planAllInBuy({ quote: q, availableDepth, budget, fees }) {
@@ -263,39 +268,42 @@ class ClobDipStrategyBot extends CalibratedBot {
       if (endAt <= Number(schedule.lastProcessedCandleEndAt)) continue;
       schedule.lastProcessedCandleEndAt = endAt;
       const candleIndex = allClosedCandles.findIndex((item) => Number(item.endAt) === endAt);
-      const result = signalFor(allClosedCandles, candleIndex);
+      const matchedSignals = signalsFor(allClosedCandles, candleIndex);
       const check = {
         candleStartAt: Number(candle.startAt),
         candleEndAt: endAt,
         color: color(candle),
-        colors: result.colors,
+        colors: matchedSignals[0]?.colors || allClosedCandles
+          .slice(Math.max(0, candleIndex - 2), candleIndex + 1).map(color),
         checkedAt: now,
-        side: result.side,
-        pattern: result.pattern,
+        side: matchedSignals[0]?.side || null,
+        pattern: matchedSignals.map((signal) => signal.pattern).join(' + ') || null,
+        matchedSignals: matchedSignals.map(({ side, pattern }) => ({ side, pattern })),
       };
       schedule.candleChecks.push(check);
       schedule.candleChecks = schedule.candleChecks.slice(-30);
       changed = true;
-      if (!result.side) continue;
-      const signal = {
-        id: `${market.start}-${endAt}-${result.side}`,
-        side: result.side,
-        pattern: result.pattern,
-        candleEndAt: endAt,
-        createdAt: now,
-        expiresAt: Math.min(Number(market.end), endAt + CANDLE_MS),
-        status: 'WAITING_FOR_PRICE',
-        waitReason: 'BEST_ASK_NOT_BELOW_0.30',
-      };
-      schedule.signals.push(signal);
-      this.audit(market.start, {
-        type: 'CANDLE_SIGNAL',
-        at: now,
-        side: signal.side,
-        pattern: signal.pattern,
-        candleEndAt: signal.candleEndAt,
-        signalId: signal.id,
-      });
+      for (const matched of matchedSignals) {
+        const signal = {
+          id: `${market.start}-${endAt}-${matched.side}-${matched.pattern.replaceAll('→', '-')}`,
+          side: matched.side,
+          pattern: matched.pattern,
+          candleEndAt: endAt,
+          createdAt: now,
+          expiresAt: Math.min(Number(market.end), endAt + CANDLE_MS),
+          status: 'WAITING_FOR_PRICE',
+          waitReason: 'BEST_ASK_NOT_BELOW_0.30',
+        };
+        schedule.signals.push(signal);
+        this.audit(market.start, {
+          type: 'CANDLE_SIGNAL',
+          at: now,
+          side: signal.side,
+          pattern: signal.pattern,
+          candleEndAt: signal.candleEndAt,
+          signalId: signal.id,
+        });
+      }
     }
     if (changed) {
       schedule.signals = schedule.signals
@@ -585,7 +593,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       entriesOpen: !this.resetHold && elapsed >= 0 && now < Number(market.end),
       status: record.status,
       entriesBySide: schedule?.entryCountsBySide || { UP: 0, DOWN: 0 },
-      latestCandles: latest.filter((candle) => Number(candle.endAt) <= now).slice(-3),
+      latestCandles: latest.filter((candle) => Number(candle.endAt) <= now).slice(-6),
       candleChecks: schedule?.candleChecks.slice(-6) || [],
       signals: schedule?.signals.slice(-12).reverse() || [],
       audit: schedule?.audit.slice(-200) || [],
@@ -616,7 +624,7 @@ ClobDipStrategyBot.CANDLE_MS = CANDLE_MS;
 ClobDipStrategyBot.quote = quote;
 ClobDipStrategyBot.feeSchedule = feeSchedule;
 ClobDipStrategyBot.takerFee = takerFee;
-ClobDipStrategyBot.signalFor = signalFor;
+ClobDipStrategyBot.signalsFor = signalsFor;
 ClobDipStrategyBot.planAllInBuy = planAllInBuy;
 
 module.exports = ClobDipStrategyBot;

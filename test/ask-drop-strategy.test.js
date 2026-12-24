@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const ClobDipStrategyBot = require('../clob-dip-strategy-bot');
 
-const { STRATEGY, quote, signalFor } = ClobDipStrategyBot;
+const { STRATEGY, quote, signalsFor } = ClobDipStrategyBot;
 const START = Math.floor(1_750_000_000_000 / 300_000) * 300_000;
 
 function candle(endAt, tone) {
@@ -75,6 +75,7 @@ function fixture({ candles = [candle(START - 60_000, 'RED'), candle(START, 'GREE
 
 test('strategy publishes the new paper-only candle rules and removes old exits', () => {
   assert.equal(STRATEGY.id, 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1');
+  assert.equal(STRATEGY.version, 5);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.entryBudgetAllIn, 200);
@@ -85,23 +86,21 @@ test('strategy publishes the new paper-only candle rules and removes old exits',
 
 test('recognizes both two-candle and three-candle UP and DOWN sequences', () => {
   const cases = [
-    [['RED', 'GREEN'], 'UP', 'RED→GREEN'],
-    [['RED', 'RED', 'GREEN'], 'UP', 'RED→RED→GREEN'],
-    [['GREEN', 'RED'], 'DOWN', 'GREEN→RED'],
-    [['GREEN', 'GREEN', 'RED'], 'DOWN', 'GREEN→GREEN→RED'],
+    [['RED', 'GREEN'], [['UP', 'RED→GREEN']]],
+    [['RED', 'RED', 'GREEN'], [['UP', 'RED→GREEN'], ['UP', 'RED→RED→GREEN']]],
+    [['GREEN', 'RED'], [['DOWN', 'GREEN→RED']]],
+    [['GREEN', 'GREEN', 'RED'], [['DOWN', 'GREEN→RED'], ['DOWN', 'GREEN→GREEN→RED']]],
   ];
-  for (const [colors, side, pattern] of cases) {
+  for (const [colors, expected] of cases) {
     const candles = colors.map((tone, i) => candle(START - (colors.length - i - 1) * 60_000, tone));
-    assert.deepEqual(signalFor(candles, candles.length - 1), {
-      side, pattern, colors,
-    });
+    assert.deepEqual(signalsFor(candles, candles.length - 1).map(({ side, pattern }) => [side, pattern]), expected);
   }
 });
 
 test('dojis and unrelated candle sequences do not signal', () => {
   for (const colors of [['DOJI', 'GREEN'], ['GREEN', 'GREEN'], ['RED', 'RED', 'RED']]) {
     const candles = colors.map((tone, i) => candle(START - (colors.length - i - 1) * 60_000, tone));
-    assert.equal(signalFor(candles, candles.length - 1).side, null);
+    assert.deepEqual(signalsFor(candles, candles.length - 1), []);
   }
 });
 
@@ -183,6 +182,24 @@ test('same candle cannot duplicate a fill, but each new closed pattern may creat
   assert.deepEqual(f.positions().map((position) => position.side).sort(), ['DOWN', 'UP']);
   assert.equal(f.schedule().entriesBySide.UP, 1);
   assert.equal(f.schedule().entriesBySide.DOWN, 1);
+});
+
+test('one close matching two- and three-candle patterns creates two independent triggers and fills', () => {
+  const f = fixture({
+    candles: [
+      candle(START - 120_000, 'RED'),
+      candle(START - 60_000, 'RED'),
+      candle(START, 'GREEN'),
+    ],
+  });
+  f.tick('UP', 0.20);
+  assert.equal(f.positions().length, 2);
+  assert.deepEqual(f.positions().map((position) => position.signal.pattern).sort(), [
+    'RED→GREEN',
+    'RED→RED→GREEN',
+  ]);
+  assert.equal(new Set(f.schedule().signals.map((signal) => signal.id)).size, 2);
+  assert.equal(f.schedule().entriesBySide.UP, 2);
 });
 
 test('a signal expires at the next one-minute close and cannot buy later in the window', () => {
