@@ -10,6 +10,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
   - `RED → GREEN` or `RED → RED → GREEN` signals UP.
   - `GREEN → RED` or `GREEN → GREEN → RED` signals DOWN.
 - The two-candle and three-candle patterns are independent. When both match the same candle close, both create their own trigger and can each fill if the corresponding ask and depth conditions are met.
+- Block signal creation and entry when the source candle is more than 90 seconds past its close. The dashboard reports the latest closed candle's age, and the audit records blocked stale-candle matches.
 - Each pattern signal may fill once while current (until the next 1-minute candle closes or the 5-minute market ends), and only when the matching Polymarket best ask is strictly below `$0.30`.
 - Each signal requests up to `$200` total spend, including modeled taker fees. The paper bot fill-or-kill sweeps only visible asks below `$0.30`. It fills only when the full budget is available; otherwise the signal waits for visible depth until it expires. It does not sweep asks at `$0.30` or higher.
 - No entry-count or intrawindow time cutoff applies. Distinct closed-candle patterns can trigger separate positions; UP and DOWN signals are independent.

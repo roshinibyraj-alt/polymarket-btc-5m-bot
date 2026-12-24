@@ -50,12 +50,13 @@
       <div class="stat"><span>Entry price</span><b>Best ask strictly below $0.30</b></div>
       <div class="stat"><span>Trigger size</span><b>Up to $200 all-in, fees included</b></div>
       <div class="stat"><span>Entry frequency</span><b>Each matching 2-candle and 3-candle pattern can trigger</b></div>
+      <div class="stat"><span>Candle delay limit</span><b>Block triggers over 90 seconds old</b></div>
       <div class="stat"><span>Window cutoff</span><b>Entries allowed while window is open</b></div>
       <div class="stat"><span>Position exit</span><b>Hold until official resolution</b></div>
     </div>
     <div class="sub" style="margin-top:10px"><b>Closed 1-minute candles</b> · green ↑ · red ↓</div>
     <div id="candles" class="candles" aria-live="polite"><div class="empty">Waiting for Coinbase candles</div></div>
-    <div class="sub" id="feedNote">Coinbase BTC-USD is a reference feed; it may differ from Polymarket’s settlement source.</div>
+    <div class="sub" id="feedNote">Coinbase BTC-USD is a reference feed; triggers are blocked when the latest candle is over 90 seconds old.</div>
     <div id="reset" class="reset"></div>
   </section>
 
@@ -83,7 +84,7 @@
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>UP signals</b><small>RED → GREEN or RED → RED → GREEN in closed Coinbase BTC-USD 1-minute candles.</small></div></div>
         <div class="row"><div class="rowMain"><b>DOWN signals</b><small>GREEN → RED or GREEN → GREEN → RED in closed Coinbase BTC-USD 1-minute candles.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Buy rule</b><small>Each matching two-candle and three-candle pattern creates its own paper trigger, including when both match the same candle close. Each can fill once while current and only when the matching Polymarket best ask is below $0.30. No entries after the market window ends.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Buy rule</b><small>Each matching two-candle and three-candle pattern creates its own paper trigger, including when both match the same candle close. Block triggers more than 90 seconds after candle close. Each can fill once while current and only when the matching Polymarket best ask is below $0.30. No entries after the market window ends.</small></div></div>
         <div class="row"><div class="rowMain"><b>Execution</b><small>Fill-or-kill sweep of visible asks below $0.30; at least $199.99 of the $200 budget must be executable, including modeled fees. No live order submission.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit</b><small>No stop loss or take profit. Positions settle at $1 per share for the resolved side, otherwise $0, less entry fees.</small></div></div>
       </div>
@@ -128,9 +129,16 @@
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} fills this window`;
     const feed=s.coinbaseFeed||{};
-    $('coinbaseStatus').textContent=`${feed.status||'WAITING'} · ${(feed.candleCount||0)} closed`;
-    $('coinbaseStatus').className=feed.dataFresh?'green':feed.error?'red':'amber';
-    $('feedNote').textContent=feed.error?`Coinbase feed: ${feed.error} · Coinbase BTC-USD may differ from Polymarket’s settlement source.`:`Last Coinbase update ${time(feed.lastSuccessAt)} · signal uses closed candles only; Coinbase may differ from Polymarket’s Chainlink settlement source.`;
+    const candleAgeMs=n(feed.latestClosedCandleAgeMs);
+    const ageLabel=candleAgeMs==null?'no closed candle':`${(candleAgeMs/1000).toFixed(1)}s old`;
+    const triggerFresh=feed.triggerCandleFresh===true;
+    $('coinbaseStatus').textContent=feed.latestClosedCandle
+      ? `${triggerFresh?(feed.status||'READY'):'DELAYED'} · latest ${ageLabel}`
+      : `${feed.status||'WAITING'} · no closed candle`;
+    $('coinbaseStatus').className=triggerFresh?'green':feed.error?'red':'amber';
+    $('feedNote').textContent=feed.error
+      ? `Coinbase feed: ${feed.error} · triggers require a candle no more than 90 seconds old; Coinbase may differ from Polymarket’s settlement source.`
+      : `Last Coinbase update ${time(feed.lastSuccessAt)} · latest candle ${ageLabel}; triggers are blocked beyond 90 seconds · Coinbase may differ from Polymarket’s Chainlink settlement source.`;
     const candles=w.latestCandles||feed.latestCandles||[];
     $('candles').innerHTML=candles.length?candles.slice(-6).map(c=>{
       const color=String(c.color||'').toUpperCase();

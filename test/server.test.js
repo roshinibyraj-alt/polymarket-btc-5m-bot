@@ -78,7 +78,8 @@ test('dashboard explains the Coinbase candle-pattern strategy and excludes old s
     /RED → GREEN or RED → RED → GREEN/, /GREEN → RED or GREEN → GREEN → RED/,
     /Best ask strictly below \$0\.30/, /\$200 all-in, fees included/, /Hold until official resolution/,
     /No stop loss or take profit/, /Each matching two-candle and three-candle pattern/,
-    /Closed 1-minute candles/, /candleMark/, /aria-live="polite"/, /PAPER ONLY/, /api\/audit/,
+    /Closed 1-minute candles/, /Block triggers over 90 seconds old/,
+    /triggers are blocked beyond 90 seconds/, /candleMark/, /aria-live="polite"/, /PAPER ONLY/, /api\/audit/,
     /api\/dashboard-state/, /api\/live-quotes/]) assert.match(html, text);
   for (const text of [/Forward shadow comparison/, /100 full windows/, /api\/shadow-audit/,
     /ask-drop scalp/, /hard stop/]) assert.doesNotMatch(html, text);

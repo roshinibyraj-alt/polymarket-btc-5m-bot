@@ -75,12 +75,14 @@ function fixture({ candles = [candle(START - 60_000, 'RED'), candle(START, 'GREE
 
 test('strategy publishes the new paper-only candle rules and removes old exits', () => {
   assert.equal(STRATEGY.id, 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1');
-  assert.equal(STRATEGY.version, 5);
+  assert.equal(STRATEGY.version, 6);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.entryBudgetAllIn, 200);
   assert.equal(STRATEGY.entryPriceStrictlyBelow, 0.30);
+  assert.equal(STRATEGY.maxSignalCandleAgeMs, 90_000);
   assert.match(STRATEGY.entryRule, /Coinbase BTC-USD 1-minute/);
+  assert.match(STRATEGY.entryRule, /more than 90 seconds old/);
   assert.match(STRATEGY.exitRule, /No intrawindow stop or take-profit/);
 });
 
@@ -219,6 +221,35 @@ test('stale Coinbase data blocks a pending signal from filling', () => {
     feedLastSuccessAt: START - 30_000,
   });
   assert.equal(f.positions().length, 0);
+});
+
+test('a matching candle older than 90 seconds is audited and cannot create triggers', () => {
+  const f = fixture();
+  const now = START + 90_001;
+  f.tick('UP', 0.20, {
+    now,
+    feedLastSuccessAt: now,
+  });
+  assert.equal(f.positions().length, 0);
+  assert.equal(f.schedule().signals.length, 0);
+  assert.equal(f.schedule().candleChecks[0].status, 'BLOCKED_STALE_CANDLE');
+  assert.equal(f.schedule().candleChecks[0].reason, 'CANDLE_OLDER_THAN_90_SECONDS');
+  assert.equal(f.schedule().audit[0].type, 'CANDLE_BLOCKED_STALE');
+  assert.equal(f.bot.snapshot().coinbaseFeed.triggerCandleFresh, false);
+  assert.equal(f.bot.snapshot().coinbaseFeed.latestClosedCandleAgeMs, 90_001);
+});
+
+test('the 90-second freshness ceiling does not extend the existing one-minute signal lifetime', () => {
+  const f = fixture();
+  const now = START + 90_000;
+  f.tick('UP', 0.20, {
+    now,
+    feedLastSuccessAt: now,
+  });
+  assert.equal(f.positions().length, 0);
+  assert.equal(f.schedule().candleChecks[0].status, 'CHECKED_MATCH');
+  assert.equal(f.schedule().signals[0].status, 'EXPIRED');
+  assert.equal(f.bot.snapshot().coinbaseFeed.triggerCandleFresh, true);
 });
 
 test('positions ignore old stop and take-profit rules and settle at official window resolution', async () => {

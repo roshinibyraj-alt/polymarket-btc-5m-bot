@@ -11,6 +11,7 @@ const PREVIOUS_STRATEGY_ID = 'invented-btc5m-ask-drop-50sh-paper-v1';
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const CANDLE_MS = 60_000;
+const MAX_SIGNAL_CANDLE_AGE_MS = 90_000;
 const EPS = 1e-7;
 const PRICE_EPS = 1e-9;
 const MAX_QUOTE_AGE_MS = 3000;
@@ -20,7 +21,7 @@ const MIN_BUDGET_REMAINDER = 0.01;
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-coinbase-1m-pattern-under30-200-allin-v1',
-  version: 5,
+  version: 6,
   name: 'BTC 5m · Coinbase 1m reversal patterns · $200 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -29,13 +30,14 @@ const STRATEGY = Object.freeze({
   windowDurationMs: 300_000,
   entryBudgetAllIn: 200,
   entryPriceStrictlyBelow: 0.30,
+  maxSignalCandleAgeMs: MAX_SIGNAL_CANDLE_AGE_MS,
   candleSource: 'Coinbase BTC-USD 1-minute closed candles',
   patterns: Object.freeze({
     UP: Object.freeze(['RED→GREEN', 'RED→RED→GREEN']),
     DOWN: Object.freeze(['GREEN→RED', 'GREEN→GREEN→RED']),
   }),
   executionOrderType: 'PAPER_MARKET_FOK',
-  entryRule: 'After a BTC 5-minute Polymarket window opens, evaluate each newly closed Coinbase BTC-USD 1-minute candle with its preceding one or two closed candles. RED→GREEN and RED→RED→GREEN independently signal UP; GREEN→RED and GREEN→GREEN→RED independently signal DOWN. If both the two-candle and three-candle patterns match the same close, create both independent triggers. Each distinct closed-candle pattern can trigger once while current and the matching Polymarket best ask is strictly below $0.30. No entry-count or intrawindow time cutoff is applied.',
+  entryRule: 'After a BTC 5-minute Polymarket window opens, evaluate each newly closed Coinbase BTC-USD 1-minute candle with its preceding one or two closed candles. Block any trigger when its candle is more than 90 seconds old. RED→GREEN and RED→RED→GREEN independently signal UP; GREEN→RED and GREEN→GREEN→RED independently signal DOWN. If both the two-candle and three-candle patterns match the same close, create both independent triggers. Each distinct closed-candle pattern can trigger once while current and the matching Polymarket best ask is strictly below $0.30. No entry-count or intrawindow time cutoff is applied.',
   execution: 'Paper fill-or-kill sweep of visible CLOB asks strictly below $0.30. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
   exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
   warning: 'Paper simulation only. Coinbase BTC-USD is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
@@ -269,9 +271,14 @@ class ClobDipStrategyBot extends CalibratedBot {
       schedule.lastProcessedCandleEndAt = endAt;
       const candleIndex = allClosedCandles.findIndex((item) => Number(item.endAt) === endAt);
       const matchedSignals = signalsFor(allClosedCandles, candleIndex);
+      const candleAgeMs = Math.max(0, now - endAt);
+      const delayed = candleAgeMs > MAX_SIGNAL_CANDLE_AGE_MS;
       const check = {
         candleStartAt: Number(candle.startAt),
         candleEndAt: endAt,
+        candleAgeMs,
+        status: delayed ? 'BLOCKED_STALE_CANDLE' : matchedSignals.length ? 'CHECKED_MATCH' : 'CHECKED_NO_MATCH',
+        reason: delayed ? 'CANDLE_OLDER_THAN_90_SECONDS' : null,
         color: color(candle),
         colors: matchedSignals[0]?.colors || allClosedCandles
           .slice(Math.max(0, candleIndex - 2), candleIndex + 1).map(color),
@@ -283,6 +290,18 @@ class ClobDipStrategyBot extends CalibratedBot {
       schedule.candleChecks.push(check);
       schedule.candleChecks = schedule.candleChecks.slice(-30);
       changed = true;
+      if (delayed) {
+        this.audit(market.start, {
+          type: 'CANDLE_BLOCKED_STALE',
+          at: now,
+          candleEndAt: endAt,
+          candleAgeMs,
+          maxAgeMs: MAX_SIGNAL_CANDLE_AGE_MS,
+          matchedPatterns: matchedSignals.map(({ side, pattern }) => ({ side, pattern })),
+          reason: 'CANDLE_OLDER_THAN_90_SECONDS',
+        });
+        continue;
+      }
       for (const matched of matchedSignals) {
         const signal = {
           id: `${market.start}-${endAt}-${matched.side}-${matched.pattern.replaceAll('→', '-')}`,
@@ -365,6 +384,23 @@ class ClobDipStrategyBot extends CalibratedBot {
       signal.side === side && signal.status === 'WAITING_FOR_PRICE');
     for (const signal of pending) {
       if (now >= Number(signal.expiresAt) || now >= Number(market.end)) continue;
+      if (now - Number(signal.candleEndAt) > MAX_SIGNAL_CANDLE_AGE_MS) {
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'CANDLE_OLDER_THAN_90_SECONDS';
+        this.audit(market.start, {
+          type: 'CANDLE_BLOCKED_STALE',
+          at: now,
+          side,
+          pattern: signal.pattern,
+          signalId: signal.id,
+          candleEndAt: signal.candleEndAt,
+          candleAgeMs: now - Number(signal.candleEndAt),
+          maxAgeMs: MAX_SIGNAL_CANDLE_AGE_MS,
+          reason: 'CANDLE_OLDER_THAN_90_SECONDS',
+        });
+        continue;
+      }
       if (q.bestAsk == null || q.bestAsk >= STRATEGY.entryPriceStrictlyBelow) {
         signal.waitReason = 'BEST_ASK_NOT_BELOW_0.30';
         continue;
@@ -584,6 +620,14 @@ class ClobDipStrategyBot extends CalibratedBot {
       ...(this.candleFeed?.snapshot?.() || {}),
     };
     const latest = this.candleFeed?.candles || [];
+    const latestClosedCandle = latest.filter((candle) => Number(candle.endAt) <= now).at(-1) || null;
+    const latestClosedCandleAgeMs = latestClosedCandle
+      ? Math.max(0, now - Number(latestClosedCandle.endAt))
+      : null;
+    feed.latestClosedCandleAgeMs = latestClosedCandleAgeMs;
+    feed.maxSignalCandleAgeMs = MAX_SIGNAL_CANDLE_AGE_MS;
+    feed.triggerCandleFresh = latestClosedCandleAgeMs != null
+      && latestClosedCandleAgeMs <= MAX_SIGNAL_CANDLE_AGE_MS;
     const currentWindow = market ? {
       title: market.title,
       start: Number(market.start),
@@ -621,6 +665,7 @@ ClobDipStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 ClobDipStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 ClobDipStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 ClobDipStrategyBot.CANDLE_MS = CANDLE_MS;
+ClobDipStrategyBot.MAX_SIGNAL_CANDLE_AGE_MS = MAX_SIGNAL_CANDLE_AGE_MS;
 ClobDipStrategyBot.quote = quote;
 ClobDipStrategyBot.feeSchedule = feeSchedule;
 ClobDipStrategyBot.takerFee = takerFee;
