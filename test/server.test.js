@@ -67,16 +67,16 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains Binance counter-color strategy and excludes obsolete price rules', async (t) => {
+test('dashboard explains Binance side-reversed strategy and excludes obsolete price rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC counter-color bot/, /Binance BTCUSDT 1-minute WebSocket/,
+  for (const text of [/BTC side-reversed bot/, /Binance BTCUSDT 1-minute WebSocket/,
     /Only candle #1 and #2 in each window/, /No price filter/, /\$200 all-in, fees included/,
-    /Green → DOWN · Red → UP/, /Hold until official resolution/,
+    /Green → UP · Red → DOWN/, /Hold until official resolution/,
     /No stop loss or take profit/, /At the first or second one-minute close/,
     /Closed Binance 1-minute candles/, /Block triggers over 90 seconds old/,
     /triggers are blocked beyond 90 seconds/, /candleMark/, /aria-live="polite"/, /PAPER ONLY/, /api\/audit/,

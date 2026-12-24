@@ -11,6 +11,7 @@ const STRATEGY = ClobDipStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = ClobDipStrategyBot.RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = ClobDipStrategyBot.PREVIOUS_RESET_REQUEST_ID;
 const PAPER_LEDGER_FILENAME = ClobDipStrategyBot.PAPER_LEDGER_FILENAME;
+const CONFIRMED_RESET_COUNTS = ClobDipStrategyBot.CONFIRMED_RESET_COUNTS;
 // The older strategy's ledger (with its own archives and temp files).
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
@@ -191,11 +192,19 @@ async function initializeLedger(bot, store, stateDir, approval) {
     const account = saved?.accounts?.['5m'];
     const counts = {
       previousClosed: Array.isArray(account?.history) ? account.history.length : null,
-      previousOpen: Array.isArray(account?.positions) ? account.positions.length : null,
+      previousOpen: Array.isArray(account?.positions) ? countArchivedOpenPositions(saved) : null,
     };
     const recognized = isClearableLedger(saved);
     if (!approved || !recognized) {
       bot.holdForReset({ ...counts, reason: recognized ? paused : unrecognized });
+      return;
+    }
+    if (counts.previousClosed !== CONFIRMED_RESET_COUNTS.closed
+      || counts.previousOpen !== CONFIRMED_RESET_COUNTS.open) {
+      bot.holdForReset({
+        ...counts,
+        reason: `Paused because reset approval covered ${CONFIRMED_RESET_COUNTS.closed} closed trades and ${CONFIRMED_RESET_COUNTS.open} open positions, but the active ledger now has ${counts.previousClosed} closed trades and ${counts.previousOpen} open positions. Nothing was archived or reset.`,
+      });
       return;
     }
     await archiveAndStartFresh(bot, store, {
@@ -287,6 +296,7 @@ module.exports = {
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
+  CONFIRMED_RESET_COUNTS,
   PREVIOUS_STRATEGY_ID: ClobDipStrategyBot.PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,
 };

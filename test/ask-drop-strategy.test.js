@@ -77,21 +77,21 @@ function fixture({
   return { bot, market, feed, tick, positions, schedule, now: () => now };
 }
 
-test('strategy is paper-only and publishes the two candle, counter-color, no-price-filter rules', () => {
-  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-countercolor-first-second-200-allin-v1');
-  assert.equal(STRATEGY.version, 8);
+test('strategy is paper-only and publishes the two candle, same-color, no-price-filter rules', () => {
+  assert.equal(STRATEGY.id, 'invented-btc5m-binance-1m-samecolor-first-second-200-allin-v2');
+  assert.equal(STRATEGY.version, 9);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.entryBudgetAllIn, 200);
   assert.deepEqual(STRATEGY.triggerCandles, [1, 2]);
-  assert.deepEqual(STRATEGY.sideByCandleColor, { GREEN: 'DOWN', RED: 'UP' });
+  assert.deepEqual(STRATEGY.sideByCandleColor, { GREEN: 'UP', RED: 'DOWN' });
   assert.equal(STRATEGY.maxSignalCandleAgeMs, 90_000);
   assert.match(STRATEGY.candleSource, /Binance BTCUSDT.*WebSocket/);
   assert.match(STRATEGY.entryRule, /no Polymarket entry-price filter/i);
   assert.match(STRATEGY.exitRule, /No intrawindow stop or take-profit/);
 });
 
-test('only window candles one and two trigger, opposite the closed candle color', () => {
+test('only window candles one and two trigger, following the closed candle color', () => {
   const candles = [
     candle(START + 60_000, 'GREEN'),
     candle(START + 120_000, 'RED'),
@@ -99,9 +99,9 @@ test('only window candles one and two trigger, opposite the closed candle color'
     candle(START + 240_000, 'RED'),
   ];
   assert.deepEqual(signalsFor(candles, 0, START).map(({ side, candleNumber, candleColor }) =>
-    [side, candleNumber, candleColor]), [['DOWN', 1, 'GREEN']]);
+    [side, candleNumber, candleColor]), [['UP', 1, 'GREEN']]);
   assert.deepEqual(signalsFor(candles, 1, START).map(({ side, candleNumber, candleColor }) =>
-    [side, candleNumber, candleColor]), [['UP', 2, 'RED']]);
+    [side, candleNumber, candleColor]), [['DOWN', 2, 'RED']]);
   assert.deepEqual(signalsFor(candles, 2, START).map(({ side, candleNumber, candleColor }) =>
     [side, candleNumber, candleColor]), []);
   assert.deepEqual(signalsFor(candles, 3, START), []);
@@ -114,12 +114,12 @@ test('a doji at candle one or two never creates a signal', () => {
   }
 });
 
-test('a red second candle buys UP with a $200 all-in fill', () => {
+test('a red second candle buys DOWN with a $200 all-in fill', () => {
   const f = fixture();
-  f.tick('UP', 0.20);
+  f.tick('DOWN', 0.20);
   assert.equal(f.positions().length, 1);
   const [position] = f.positions();
-  assert.equal(position.side, 'UP');
+  assert.equal(position.side, 'DOWN');
   assert.ok(Math.abs(position.shares - 1000) < 0.001);
   assert.ok(position.totalSpend <= 200);
   assert.ok(position.totalSpend > 199.99);
@@ -128,14 +128,14 @@ test('a red second candle buys UP with a $200 all-in fill', () => {
   assert.equal(position.signal.candleColor, 'RED');
 });
 
-test('a green second candle buys DOWN and fee-inclusive spend stays under $200', () => {
+test('a green second candle buys UP and fee-inclusive spend stays under $200', () => {
   const f = fixture({ feesEnabled: true, candles: [
     candle(START + 60_000, 'DOJI'),
     candle(START + 120_000, 'GREEN'),
   ] });
-  f.tick('DOWN', 0.20);
+  f.tick('UP', 0.20);
   const [position] = f.positions();
-  assert.equal(position.side, 'DOWN');
+  assert.equal(position.side, 'UP');
   assert.ok(position.totalSpend <= 200);
   assert.ok(position.totalSpend > 199.98);
   assert.ok(position.entryFees > 0);
@@ -144,7 +144,7 @@ test('a green second candle buys DOWN and fee-inclusive spend stays under $200',
 
 test('no price filter applies; the full $200 can fill above the former $0.30 ceiling', () => {
   const f = fixture();
-  f.tick('UP', 0.85);
+  f.tick('DOWN', 0.85);
   assert.equal(f.positions().length, 1);
   assert.ok(f.positions()[0].entryPrice > 0.30);
   assert.ok(f.positions()[0].totalSpend <= 200);
@@ -153,11 +153,11 @@ test('no price filter applies; the full $200 can fill above the former $0.30 cei
 
 test('fill-or-kill waits for enough visible depth at any ask price', () => {
   const f = fixture();
-  f.tick('UP', 0.95, { asks: [[0.95, 10]] });
+  f.tick('DOWN', 0.95, { asks: [[0.95, 10]] });
   assert.equal(f.positions().length, 0);
   assert.equal(f.schedule().signals[0].status, 'WAITING_FOR_BOOK');
   assert.equal(f.schedule().signals[0].waitReason, 'INSUFFICIENT_ASK_DEPTH_FOR_FULL_BUDGET');
-  f.tick('UP', 0.95, {
+  f.tick('DOWN', 0.95, {
     now: START + 123_000,
     asks: [[0.95, 10_000]],
   });
@@ -167,15 +167,15 @@ test('fill-or-kill waits for enough visible depth at any ask price', () => {
 
 test('candle one and candle two are independent; each can trigger once', () => {
   const f = fixture({ candles: [candle(START + 60_000, 'GREEN')] });
-  f.tick('DOWN', 0.20, {
+  f.tick('UP', 0.20, {
     now: START + 62_000,
     feedLastSuccessAt: START + 62_000,
   });
   assert.equal(f.positions().length, 1);
   assert.equal(f.positions()[0].signal.candleNumber, 1);
-  assert.equal(f.positions()[0].side, 'DOWN');
+  assert.equal(f.positions()[0].side, 'UP');
   const secondCandle = [candle(START + 60_000, 'GREEN'), candle(START + 120_000, 'RED')];
-  f.tick('UP', 0.20, {
+  f.tick('DOWN', 0.20, {
     now: START + 122_000,
     feedCandles: secondCandle,
     feedLastSuccessAt: START + 122_000,
@@ -186,17 +186,17 @@ test('candle one and candle two are independent; each can trigger once', () => {
   assert.deepEqual(f.schedule().entriesBySide, { UP: 1, DOWN: 1 });
 });
 
-test('two green closes independently create two DOWN signals', () => {
+test('two green closes independently create two UP signals', () => {
   const candles = [candle(START + 60_000, 'GREEN'), candle(START + 120_000, 'GREEN')];
   assert.deepEqual(candles.flatMap((_, index) =>
     signalsFor(candles, index, START).map(({ side, candleNumber }) => [side, candleNumber])),
-  [['DOWN', 1], ['DOWN', 2]]);
+  [['UP', 1], ['UP', 2]]);
 });
 
 test('stale Binance WebSocket input blocks a waiting candle trigger', () => {
   const f = fixture();
-  f.tick('UP', 0.95, { asks: [[0.95, 10]] });
-  f.tick('UP', 0.95, {
+  f.tick('DOWN', 0.95, { asks: [[0.95, 10]] });
+  f.tick('DOWN', 0.95, {
     now: START + 123_000,
     feedStatus: 'STALE',
     feedLastSuccessAt: START + 90_000,
@@ -209,7 +209,7 @@ test('stale Binance WebSocket input blocks a waiting candle trigger', () => {
 test('a candle older than 90 seconds is audited and cannot create a trigger', () => {
   const f = fixture();
   const now = START + 210_001;
-  f.tick('UP', 0.20, { now, feedLastSuccessAt: now });
+  f.tick('DOWN', 0.20, { now, feedLastSuccessAt: now });
   assert.equal(f.positions().length, 0);
   assert.equal(f.schedule().signals.length, 0);
   assert.equal(f.schedule().candleChecks[0].status, 'BLOCKED_STALE_CANDLE');
@@ -222,7 +222,7 @@ test('a candle older than 90 seconds is audited and cannot create a trigger', ()
 test('a candle at the 90-second boundary does not extend the existing one-minute signal lifetime', () => {
   const f = fixture();
   const now = START + 210_000;
-  f.tick('UP', 0.20, { now, feedLastSuccessAt: now });
+  f.tick('DOWN', 0.20, { now, feedLastSuccessAt: now });
   assert.equal(f.positions().length, 0);
   assert.equal(f.schedule().candleChecks.at(-1).status, 'CHECKED_MATCH');
   assert.equal(f.schedule().signals[0].status, 'EXPIRED');
@@ -231,8 +231,8 @@ test('a candle at the 90-second boundary does not extend the existing one-minute
 
 test('signals expire at the next one-minute close', () => {
   const f = fixture();
-  f.tick('UP', 0.95, { asks: [[0.95, 1]] });
-  f.tick('UP', 0.95, {
+  f.tick('DOWN', 0.95, { asks: [[0.95, 1]] });
+  f.tick('DOWN', 0.95, {
     now: START + 180_000,
     asks: [[0.95, 1]],
   });
@@ -242,13 +242,13 @@ test('signals expire at the next one-minute close', () => {
 
 test('positions hold through the window and settle at official resolution', async () => {
   const f = fixture();
-  f.tick('UP', 0.20, { bids: [[0.10, 10_000]] });
+  f.tick('DOWN', 0.20, { bids: [[0.10, 10_000]] });
   assert.equal(f.positions().length, 1);
-  f.tick('UP', 0.20, { now: START + 127_000, bids: [[0.01, 10_000]] });
+  f.tick('DOWN', 0.20, { now: START + 127_000, bids: [[0.01, 10_000]] });
   assert.equal(f.positions().length, 1);
   f.bot.data = {
     getMarket: async (id) => ({ id }),
-    resolvedWinner: () => 'UP',
+    resolvedWinner: () => 'DOWN',
   };
   await f.bot.settle(f.market.end + 10_000);
   assert.equal(f.positions().length, 0);
@@ -258,7 +258,7 @@ test('positions hold through the window and settle at official resolution', asyn
 
 test('ledger snapshot exposes Binance feed and exact source candle inputs', () => {
   const f = fixture();
-  f.tick('UP', 0.20);
+  f.tick('DOWN', 0.20);
   const state = f.bot.snapshot();
   assert.equal(state.btcCandleFeed.source, 'Binance BTCUSDT 1-minute kline WebSocket');
   assert.equal(state.currentWindow.signals[0].pattern, 'WINDOW_CANDLE_2_RED');

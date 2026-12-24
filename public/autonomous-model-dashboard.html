@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#091320">
-  <title>BTC Binance counter-color paper bot</title>
+  <title>BTC Binance side-reversed paper bot</title>
   <style>
     :root{color-scheme:dark;--bg:#091320;--panel:#132234;--panel2:#192d43;--line:#29445d;--text:#f4f8fc;--muted:#a4b7c9;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 50%);color:var(--text);font:600 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC counter-color bot</h1><div class="sub">Five-minute markets · Binance BTCUSDT 1-minute WebSocket · paper only</div></div>
+    <div><h1>BTC side-reversed bot</h1><div class="sub">Five-minute markets · Binance BTCUSDT 1-minute WebSocket · paper only</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
@@ -51,7 +51,7 @@
       <div class="stat"><span>Trigger size</span><b>Up to $200 all-in, fees included</b></div>
       <div class="stat"><span>Trigger candles</span><b>Only candle #1 and #2 in each window</b></div>
       <div class="stat"><span>Candle delay limit</span><b>Block triggers over 90 seconds old</b></div>
-      <div class="stat"><span>Direction</span><b>Green → DOWN · Red → UP</b></div>
+      <div class="stat"><span>Direction</span><b>Green → UP · Red → DOWN</b></div>
       <div class="stat"><span>Position exit</span><b>Hold until official resolution</b></div>
     </div>
     <div class="sub" style="margin-top:10px"><b>Closed Binance 1-minute candles</b> · green ↑ · red ↓ · doji •</div>
@@ -82,8 +82,8 @@
   <section class="card">
     <details><summary>Strategy details</summary>
       <div class="list" style="margin-top:8px">
-        <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the first or second one-minute close in the five-minute window, a RED candle triggers UP.</small></div></div>
-        <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the first or second one-minute close in the five-minute window, a GREEN candle triggers DOWN. A doji creates no trigger.</small></div></div>
+        <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the first or second one-minute close in the five-minute window, a GREEN candle triggers UP.</small></div></div>
+        <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the first or second one-minute close in the five-minute window, a RED candle triggers DOWN. A doji creates no trigger.</small></div></div>
         <div class="row"><div class="rowMain"><b>Freshness</b><small>Block a trigger if its source candle is more than 90 seconds old. Each eligible candle can trigger once; no Polymarket price filter applies.</small></div></div>
         <div class="row"><div class="rowMain"><b>Execution</b><small>Paper fill-or-kill sweep of visible asks at any price. At least $199.99 of the $200 all-in budget must be executable, including modeled fees. No live order submission.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit</b><small>No stop loss or take profit. Positions settle at $1 per share for the resolved side, otherwise $0, less entry fees.</small></div></div>

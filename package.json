@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-binance-countercolor-paper",
+  "name": "polymarket-btc-binance-side-reversed-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy using Binance 1-minute counter-color candles and $200 all-in entries.",
+  "description": "Paper-only BTC 5-minute strategy using Binance 1-minute same-color candles and $200 all-in entries.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
