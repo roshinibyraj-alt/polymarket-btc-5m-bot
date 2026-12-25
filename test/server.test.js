@@ -77,8 +77,8 @@ test('dashboard plots Supertrend candles and detailed BUY/SELL markers', async (
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC Supertrend paper bot/, /Binance 1-minute feed aggregated to 3-minute candles/,
-    /3-minute Supertrend chart/, /supertrendChart/, /Printed BUY \/ SELL markers/,
+  for (const text of [/BTC Supertrend paper bot/, /active 1-minute Supertrend/,
+    /3-minute Supertrend shadow/, /SHADOW · NO ORDERS/, /shadowChart/, /supertrendChart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 3-minute candles/, /BUY means UP; SELL means DOWN/,
     /exactly 300/, /next five-minute window/, /three exact 1-minute source bars/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
@@ -125,8 +125,12 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   };
   const now = Date.now();
   const candles = [
-    { startAt: now - 180_000, endAt: now, open: 100, high: 101, low: 99, close: 100.5, atr: 1, supertrend: 98, trend: 'UP', marker: 'BUY', source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M', sourceBars: [{ startAt: now - 180_000, open: 100, high: 100.5, low: 99, close: 100.2 }, { startAt: now - 120_000, open: 100.2, high: 101, low: 100, close: 100.8 }, { startAt: now - 60_000, open: 100.8, high: 101, low: 100.5, close: 100.5 }] },
-    { startAt: now, endAt: now + 180_000, open: 100.5, high: 102, low: 100, close: 101.5, atr: 1.1, supertrend: 98.2, trend: 'UP', marker: null, source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M', sourceBars: [] },
+    { startAt: now - 60_000, endAt: now, open: 100, high: 101, low: 99, close: 100.5, atr: 1, supertrend: 98, trend: 'UP', marker: 'BUY', source: 'BINANCE_BTCUSDT_1M_WEBSOCKET' },
+    { startAt: now, endAt: now + 60_000, open: 100.5, high: 102, low: 100, close: 101.5, atr: 1.1, supertrend: 98.2, trend: 'UP', marker: null, source: 'BINANCE_BTCUSDT_1M_WEBSOCKET' },
+  ];
+  const shadowCandles = [
+    { startAt: now - 360_000, endAt: now - 180_000, open: 101, high: 103, low: 99, close: 100, atr: 1.2, supertrend: 104, trend: 'DOWN', marker: 'SELL', source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M', sourceBars: [{ startAt: now - 360_000, open: 101, high: 102, low: 99, close: 100 }, { startAt: now - 300_000, open: 100, high: 103, low: 99, close: 102 }, { startAt: now - 240_000, open: 102, high: 103, low: 100, close: 100 }] },
+    { startAt: now - 180_000, endAt: now, open: 100, high: 102, low: 98, close: 99, atr: 1.3, supertrend: 103, trend: 'DOWN', marker: null, source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M', sourceBars: [] },
   ];
   const state = {
     status: 'RUNNING',
@@ -153,14 +157,23 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       intraWindowFlip: false,
     },
     supertrend: {
-      direction: 'UP', signal: 'BUY', line: 98.2, atr: 1.1, timeframe: '3m',
+      direction: 'UP', signal: 'BUY', line: 98.2, atr: 1.1, timeframe: '1m',
       atrLength: 10, factor: 3, feedFresh: true,
       latestClosedCandle: candles[1], candles,
       signals: [{
         signal: 'BUY', direction: 'UP', at: now, open: 100, high: 101, low: 99,
         close: 100.5, atr: 1, supertrend: 98, lowerBand: 98, upperBand: 102,
-        source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
-         sourceBars: candles[0].sourceBars,
+        closed: true, decisionAt: now, feedUpdatedAt: now, source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
+      }],
+    },
+    threeMinuteShadow: {
+      mode: 'SHADOW ONLY', affectsTrading: false, direction: 'DOWN', signal: 'SELL',
+      line: 103, atr: 1.3, timeframe: '3m', atrLength: 10, factor: 3, feedFresh: true,
+      latestClosedCandle: shadowCandles[1], candles: shadowCandles, persistedSignalCount: 1,
+      signals: [{
+        signal: 'SELL', direction: 'DOWN', at: now - 180_000, open: 101, high: 103, low: 99,
+        close: 100, atr: 1.2, supertrend: 104, lowerBand: 99, upperBand: 104,
+        source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M', sourceBars: shadowCandles[0].sourceBars,
       }],
     },
     btcCandleFeed: { status: 'READY', currentPrice: 100_000, lastSuccessAt: now, latestClosedCandleAgeMs: 0 },
@@ -193,8 +206,11 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.equal(elements.get('downMid').textContent, '$0.040 / $0.050');
   assert.match(elements.get('upQuoteMeta').textContent, /Live/);
   assert.match(elements.get('supertrendChart').innerHTML, /BUY/);
-  assert.match(elements.get('evaluations').innerHTML, /3m OHLC/);
-  assert.match(elements.get('evaluations').innerHTML, /Source 1m bars/);
+  assert.match(elements.get('evaluations').innerHTML, /1m OHLC/);
+  assert.match(elements.get('evaluations').innerHTML, /Decision/);
+  assert.match(elements.get('shadowChart').innerHTML, /SELL/);
+  assert.match(elements.get('shadowDirection').textContent, /SELL · DOWN/);
+  assert.match(elements.get('shadowMarkers').innerHTML, /source 1m bars/);
   assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
   assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed trades and 0 open positions/);
   quoteState = {

@@ -72,18 +72,18 @@ const read = async (directory) => JSON.parse(await fs.readFile(path.join(directo
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
 test('Supertrend reset is scoped to the confirmed previous ledger', () => {
-  assert.equal(STRATEGY.id, 'btc5m-binance-3m-supertrend-v2');
+  assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v3');
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v1');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
   assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
 });
 
-test('3-minute strategy upgrade preserves the existing paper ledger and reset marker', () => withDirectory(async (directory, boot) => {
+test('1-minute active upgrade preserves the paper ledger and stores separate 3-minute shadow data', () => withDirectory(async (directory, boot) => {
   const oldStrategyId = SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID;
   const saved = {
     strategyId: oldStrategyId,
-    strategyVersion: 1,
+    strategyVersion: 2,
     historyResetRequestId: CLEAR_APPROVAL,
     accounts: { '5m': {
       initialCapital: 10_000,
@@ -99,7 +99,7 @@ test('3-minute strategy upgrade preserves the existing paper ledger and reset ma
       }],
       history: [{
         id: 'closed-before-timeframe-upgrade',
-        strategyId: oldStrategyId,
+        strategyId: SupertrendStrategyBot.LEGACY_ONE_MINUTE_STRATEGY_ID,
         side: 'DOWN',
         initialShares: 5,
         cost: 100,
@@ -127,6 +127,19 @@ test('3-minute strategy upgrade preserves the existing paper ledger and reset ma
   assert.equal(bot.accounts['5m'].cash, 9_700);
   assert.equal(bot.accounts['5m'].positions.length, 1);
   assert.equal(bot.accounts['5m'].history.length, 1);
+  const shadowSignal = {
+    type: 'SUPERTREND_SHADOW_SIGNAL',
+    signal: 'SELL',
+    direction: 'DOWN',
+    candleStartAt: 1_800_000_180_000,
+    candleEndAt: 1_800_000_360_000,
+    closed: true,
+    sourceBars: [{ startAt: 1_800_000_180_000, endAt: 1_800_000_240_000, closed: true }],
+  };
+  bot.threeMinuteShadowSignals = [shadowSignal];
+  bot.lastProcessedShadowCandleEndAt = shadowSignal.candleEndAt;
+  bot.dirty = true;
+  await bot.flushLedger();
   bot.stop();
   while (bot.busy) await delay();
   await bot.saveChain;
@@ -139,7 +152,12 @@ test('3-minute strategy upgrade preserves the existing paper ledger and reset ma
   assert.equal(migrated.accounts['5m'].history[0].id, 'closed-before-timeframe-upgrade');
   assert.equal(migrated.ledgerReset.requestId, CLEAR_APPROVAL);
   assert.equal(migrated.ledgerReset.clearedClosed, 202);
+  assert.equal(migrated.threeMinuteShadowSignals[0].candleEndAt, shadowSignal.candleEndAt);
+  assert.equal(migrated.lastProcessedShadowCandleEndAt, shadowSignal.candleEndAt);
   assert.equal((await fs.readdir(directory)).some((name) => name.includes('.archive-')), false);
+  const restored = await boot();
+  assert.equal(restored.threeMinuteShadowSignals[0].candleEndAt, shadowSignal.candleEndAt);
+  assert.equal(restored.accounts['5m'].positions[0].id, 'open-before-timeframe-upgrade');
 }));
 
 test('previous strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {

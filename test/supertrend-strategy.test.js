@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const SupertrendStrategyBot = require('../supertrend-strategy-bot');
-const { aggregateMinuteCandlesTo3m, calculateSupertrend } = require('../supertrend-indicator');
+const { calculateSupertrend } = require('../supertrend-indicator');
 
 const WINDOW_MS = 300_000;
 const CANDLE_MS = 60_000;
@@ -33,24 +33,20 @@ function buildCandles() {
   return candles;
 }
 
-function appendThreeMinuteDrop(candles) {
-  let open = candles.at(-1).close;
-  let startAt = candles.at(-1).endAt;
-  for (let index = 0; index < 3; index += 1) {
-    const close = index === 2 ? 70 : open - 0.1;
-    candles.push({
-      startAt,
-      endAt: startAt + CANDLE_MS,
-      open,
-      high: Math.max(open, close) + 0.4,
-      low: Math.min(open, close) - 0.4,
-      close,
-      volume: 10,
-      source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
-    });
-    open = close;
-    startAt += CANDLE_MS;
-  }
+function appendOneMinuteDrop(candles) {
+  const open = candles.at(-1).close;
+  const startAt = candles.at(-1).endAt;
+  const close = 70;
+  candles.push({
+    startAt,
+    endAt: startAt + CANDLE_MS,
+    open,
+    high: Math.max(open, close) + 0.4,
+    low: Math.min(open, close) - 0.4,
+    close,
+    volume: 10,
+    source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
+  });
 }
 
 function quoteFor(market, side, now, { bid = 0.44, ask = 0.45, size = 1_000 } = {}) {
@@ -109,12 +105,12 @@ function fixture({ now = WINDOW_START + 1_000, eligible = WINDOW_START } = {}) {
   return { bot, feed, market, tick, setNow: (at) => { now = at; feed.lastSuccessAt = at; } };
 }
 
-test('strategy metadata is paper-only with the 3m ATR 10, factor 3 indicator and 300 shares', () => {
+test('strategy metadata is paper-only with the active 1m ATR 10, factor 3 indicator and 300 shares', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 2);
-  assert.equal(STRATEGY.chartTimeframe, '3m');
+  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.chartTimeframe, '1m');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
   assert.equal(STRATEGY.targetShares, 300);
@@ -149,10 +145,10 @@ test('a SELL marker closes UP at available bids and blocks a same-window DOWN en
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   const position = f.bot.accounts['5m'].positions[0];
-  appendThreeMinuteDrop(f.feed.candles);
-  const printed = calculateSupertrend(aggregateMinuteCandlesTo3m(f.feed.candles)).at(-1);
+  appendOneMinuteDrop(f.feed.candles);
+  const printed = calculateSupertrend(f.feed.candles).at(-1);
   assert.equal(printed.marker, 'SELL');
-  f.tick(WINDOW_START + (3 * CANDLE_MS) + 1_000, {
+  f.tick(WINDOW_START + CANDLE_MS + 1_000, {
     upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
@@ -166,7 +162,7 @@ test('a SELL marker closes UP at available bids and blocks a same-window DOWN en
   assert.equal(f.bot.snapshot().currentWindow.intraWindowFlip, true);
   assert.ok(f.bot.snapshot().currentWindow.audit.some((event) => event.type === 'SUPERTREND_FLIP_EXIT'));
 
-  f.tick(WINDOW_START + (3 * CANDLE_MS) + 2_000, {
+  f.tick(WINDOW_START + CANDLE_MS + 2_000, {
     downQuote: { bid: 0.54, ask: 0.55, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0, 'must wait until the next 5m window');
@@ -175,8 +171,8 @@ test('a SELL marker closes UP at available bids and blocks a same-window DOWN en
 test('a flip exit retries only the unsold remainder when displayed bid depth is partial', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
-  appendThreeMinuteDrop(f.feed.candles);
-  f.tick(WINDOW_START + (3 * CANDLE_MS) + 1_000, {
+  appendOneMinuteDrop(f.feed.candles);
+  f.tick(WINDOW_START + CANDLE_MS + 1_000, {
     upQuote: { bid: 0.42, ask: 0.43, size: 100 },
   });
   const [position] = f.bot.accounts['5m'].positions;
@@ -185,7 +181,7 @@ test('a flip exit retries only the unsold remainder when displayed bid depth is 
   assert.equal(position.exitPending, true);
   assert.ok(f.bot.snapshot().currentWindow.audit.some((event) => event.type === 'SUPERTREND_FLIP_EXIT_PARTIAL'));
 
-  f.tick(WINDOW_START + (3 * CANDLE_MS) + 2_000, {
+  f.tick(WINDOW_START + CANDLE_MS + 2_000, {
     upQuote: { bid: 0.41, ask: 0.42, size: 300 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
@@ -205,8 +201,8 @@ test('a preserved open position remains eligible for flip management after a mid
   f.tick(WINDOW_START + 1_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   f.bot.firstEligibleWindowStart = WINDOW_START + WINDOW_MS;
-  appendThreeMinuteDrop(f.feed.candles);
-  f.tick(WINDOW_START + (3 * CANDLE_MS) + 1_000, {
+  appendOneMinuteDrop(f.feed.candles);
+  f.tick(WINDOW_START + CANDLE_MS + 1_000, {
     upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
@@ -215,15 +211,62 @@ test('a preserved open position remains eligible for flip management after a mid
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].entryCount, 1);
 });
 
-test('dashboard state exposes chart candles and detailed signal marks', () => {
+test('dashboard state exposes active 1m signals and separate 3m shadow markers', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   const snapshot = f.bot.snapshot();
-  assert.equal(snapshot.supertrend.timeframe, '3m');
+  assert.equal(snapshot.supertrend.timeframe, '1m');
   assert.equal(snapshot.supertrend.atrLength, 10);
   assert.equal(snapshot.supertrend.factor, 3);
   assert.ok(snapshot.supertrend.candles.length > 0);
   assert.ok(snapshot.supertrend.signals.some((signal) => signal.signal === 'BUY'));
-  assert.equal(snapshot.supertrend.signals.find((signal) => signal.signal === 'BUY').sourceBars.length, 3);
+  assert.equal(snapshot.supertrend.signals.find((signal) => signal.signal === 'BUY').closed, true);
+  assert.equal(snapshot.threeMinuteShadow.timeframe, '3m');
+  assert.equal(snapshot.threeMinuteShadow.affectsTrading, false);
+  assert.ok(snapshot.threeMinuteShadow.candles.length > 0);
+  assert.ok(snapshot.threeMinuteShadow.signals.some((signal) => signal.signal === 'BUY'));
+  assert.equal(snapshot.threeMinuteShadow.signals.find((signal) => signal.signal === 'BUY').sourceBars.length, 3);
   assert.ok(snapshot.currentWindow.audit.some((event) => event.type === 'SUPERTREND_ENTRY'));
+  assert.equal(snapshot.currentWindow.audit.find((event) => event.type === 'SUPERTREND_ENTRY').signalCandle.closed, true);
+});
+
+test('3m shadow signals are recorded without changing active positions or the window audit', () => {
+  const f = fixture();
+  f.tick(WINDOW_START + 1_000);
+  const positionId = f.bot.accounts['5m'].positions[0].id;
+  const schedule = f.bot.windowSchedules[String(WINDOW_START)];
+  const auditCount = schedule.audit.length;
+  const sourceBars = [0, 1, 2].map((index) => ({
+    startAt: WINDOW_START + index * CANDLE_MS,
+    endAt: WINDOW_START + (index + 1) * CANDLE_MS,
+    open: 100 + index,
+    high: 102 + index,
+    low: 99 + index,
+    close: 101 + index,
+    source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
+    closed: true,
+  }));
+  f.bot.processThreeMinuteShadowSignals([{
+    startAt: WINDOW_START,
+    endAt: WINDOW_START + (3 * CANDLE_MS),
+    open: 100,
+    high: 104,
+    low: 98,
+    close: 99,
+    volume: 30,
+    atr: 1.5,
+    upperBand: 105,
+    lowerBand: 95,
+    supertrend: 105,
+    trend: 'DOWN',
+    marker: 'SELL',
+    source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M',
+    sourceBars,
+  }], WINDOW_START + (3 * CANDLE_MS) + 1);
+  assert.equal(f.bot.threeMinuteShadowSignals.length, 1);
+  assert.equal(f.bot.threeMinuteShadowSignals[0].sourceBars.length, 3);
+  assert.equal(f.bot.accounts['5m'].positions[0].id, positionId);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(schedule.audit.length, auditCount);
+  assert.equal(schedule.intraWindowFlip, false);
 });
