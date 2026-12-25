@@ -95,10 +95,10 @@ function fixture({ now = START + 130_000 } = {}) {
 
 test('strategy is a paper-only, fixed-$100 momentum overtake plan', () => {
   assert.equal(STRATEGY.id, MOMENTUM_PLAN_ID);
-  assert.equal(STRATEGY.version, 1);
+  assert.equal(STRATEGY.version, 2);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.observationMs, 120_000);
+  assert.equal(STRATEGY.observationMs, 30_000);
   assert.equal(STRATEGY.laggingMidPriceMax, 0.40);
   assert.equal(STRATEGY.leadingMidPriceMin, 0.60);
   assert.equal(STRATEGY.momentumHalfLifeMs, 60_000);
@@ -109,15 +109,15 @@ test('strategy is a paper-only, fixed-$100 momentum overtake plan', () => {
   assert.match(STRATEGY.exitRule, /No recovery ladder/);
 });
 
-test('first two minutes are observation only', () => {
+test('the first 30 seconds are observation only', () => {
   const f = fixture({ now: START + OBSERVATION_MS - 1 });
   f.tick('UP', 0.38, { at: START + OBSERVATION_MS - 1, oppositeMid: 0.62 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.snapshot().currentWindow.momentum.status, 'OBSERVING');
-  assert.equal(f.bot.snapshot().currentWindow.momentum.reason, 'FIRST_TWO_MINUTES');
+  assert.equal(f.bot.snapshot().currentWindow.momentum.reason, 'FIRST_30_SECONDS');
 });
 
-test('a persistent lagging-side slope projects an overtake after the observation period', () => {
+test('a persistent lagging-side slope projects an overtake after the 30-second warm-up', () => {
   const samples = momentumSamples();
   const now = START + 130_000;
   const result = evaluateMomentum({
@@ -137,6 +137,32 @@ test('a persistent lagging-side slope projects an overtake after the observation
   assert.ok(result.crossoverSeconds > 0 && result.crossoverSeconds < 170);
   assert.ok(result.projectedLaggingMid > result.projectedLeadingMid);
   assert.ok(result.momentumPersistence > 0 && result.momentumPersistence <= 1);
+});
+
+test('30 seconds of paired samples are enough to evaluate and later samples extend the trend', () => {
+  const samples = momentumSamples().filter((row) => row.at <= START + 30_000);
+  const result = evaluateMomentum({
+    samples,
+    windowStart: START,
+    windowEnd: START + 300_000,
+    now: START + 30_000,
+    upQuote: { bestBid: 0.375, bestAsk: 0.385 },
+    downQuote: { bestBid: 0.615, bestAsk: 0.625 },
+  });
+  assert.equal(result.sampleCount, 31);
+  assert.equal(result.sampleSpanMs, 30_000);
+  assert.equal(result.status, 'QUALIFIED');
+
+  const later = evaluateMomentum({
+    samples: momentumSamples(),
+    windowStart: START,
+    windowEnd: START + 300_000,
+    now: START + 130_000,
+    upQuote: { bestBid: 0.375, bestAsk: 0.385 },
+    downQuote: { bestBid: 0.615, bestAsk: 0.625 },
+  });
+  assert.equal(later.sampleCount, 121);
+  assert.equal(later.sampleSpanMs, 120_000);
 });
 
 test('no entry forecast is emitted unless the current midpoint bands identify a lagger and leader', () => {
@@ -186,8 +212,23 @@ test('a meaningful Binance move against the lagging side blocks the entry', () =
 });
 
 test('the projection must cross before the actual window close', () => {
+  const samples = momentumSamples();
+  samples.push(
+    {
+      ...samples.at(-1),
+      at: START + 269_000,
+      upMid: 0.38,
+      downMid: 0.62,
+    },
+    {
+      ...samples.at(-1),
+      at: START + 299_000,
+      upMid: 0.381,
+      downMid: 0.619,
+    },
+  );
   const result = evaluateMomentum({
-    samples: momentumSamples(),
+    samples,
     windowStart: START,
     windowEnd: START + 300_000,
     now: START + 299_000,
@@ -256,10 +297,10 @@ test('snapshot and audit preserve quote samples and projection evidence', () => 
   assert.equal(state.strategy.id, STRATEGY.id);
   assert.equal(state.currentWindow.momentum.laggingSide, 'UP');
   assert.equal(state.currentWindow.momentum.status, 'ENTERED');
-  assert.ok(state.currentWindow.momentumSampleCount >= 121);
+  assert.ok(state.currentWindow.momentumSampleCount >= 122);
   const audit = f.bot.auditSnapshot();
   assert.equal(audit.strategyId, STRATEGY.id);
-  assert.equal(audit.windows[0].momentumSamples.length, 121);
+  assert.equal(audit.windows[0].momentumSamples.length, 122);
   assert.equal(audit.windows[0].audit.at(-1).type, 'MOMENTUM_ENTRY');
   assert.ok(audit.windows[0].audit.at(-1).momentum.projectedGap > 0);
 });

@@ -4,20 +4,20 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 ## Momentum strategy
 
-- Observe each BTC 5-minute UP/DOWN market for the first 120 seconds. Do not enter during that period.
-- Sample both Polymarket token books and the current Binance BTCUSDT price. Require fresh quotes and a fresh Binance feed.
-- After 120 seconds, classify a token as lagging only when its midpoint is below `$0.40` and the opposite token midpoint is above `$0.60`.
-- Fit the lagging-minus-leading price gap across the first two minutes. Require the full-period slope and the latest 30-second slope to point toward a crossover.
-- Scale the slope by how well the latest 30 seconds persist relative to the full two-minute trend. Project the remaining movement with a 60-second half-life so early momentum decays instead of continuing linearly forever.
-- Use Binance BTCUSDT's first-two-minute return as a direction check. If the BTC move is at least `0.01%` against the candidate side, skip the entry; smaller moves are treated as neutral.
+- Collect paired Polymarket UP/DOWN book quotes and Binance BTCUSDT prices throughout each five-minute window. Require fresh quotes and a fresh Binance feed.
+- Wait for 30 seconds of paired samples before evaluating entries.
+- Classify a token as lagging only when its midpoint is below `$0.40` and the opposite token midpoint is above `$0.60`.
+- Fit the lagging-minus-leading price gap across all in-window samples available at each evaluation. Require the accumulated slope and the latest 30-second slope to point toward a crossover.
+- Scale the slope by how well the latest 30 seconds persist relative to the accumulated in-window trend. Project the remaining movement with a 60-second half-life so momentum decays instead of continuing linearly forever.
+- Use Binance BTCUSDT's return from window open through the current evaluation as a direction check. If the BTC move is at least `0.01%` against the candidate side, skip the entry; smaller moves are treated as neutral.
 - Enter at most once per window, only when the projected lagging-side gap overtakes the current leader before the five-minute close. The lagging side's best ask must still be below `$0.40`.
 - Use a `$100` all-in paper market FOK, including modeled fees. Require visible asks for the full amount; do not partially fill.
 - Do not use a recovery ladder, take-profit, or stop-loss. Hold to official market resolution.
 
 ## Signals and audit
 
-- `/api/state` and `/api/dashboard-state` expose the current lagging/leading sides, current gap, two-minute and recent slopes, persistence factor, decayed projection, estimated crossover time, Binance BTC direction, and skip reason.
-- `/api/audit` includes the paired UP/DOWN quote samples used for each window's first-two-minute forecast, plus evaluation and entry evidence.
+- `/api/state` and `/api/dashboard-state` expose the current lagging/leading sides, current gap, accumulated and recent slopes, persistence factor, decayed projection, estimated crossover time, Binance BTC direction, and skip reason.
+- `/api/audit` includes the paired UP/DOWN quote samples collected throughout each window, plus evaluation and entry evidence.
 - Binance BTCUSDT is a reference signal, not Polymarket's Chainlink settlement source. Paper projections and fills do not guarantee live execution or results.
 
 ## Paper ledger

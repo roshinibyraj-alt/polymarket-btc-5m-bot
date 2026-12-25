@@ -74,7 +74,7 @@ test('dashboard explains the momentum overtake strategy and excludes recovery ru
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC momentum paper bot/, /first two minutes/,
+  for (const text of [/BTC momentum paper bot/, /30-second warm-up/,
     /lagging side/, /midpoint below \$0\.40/, /leader must be above \$0\.60/,
     /60-second half-life/, /\$100 all-in/, /one entry per window/,
     /forecast to overtake/, /Binance BTCUSDT/, /official market resolution/,

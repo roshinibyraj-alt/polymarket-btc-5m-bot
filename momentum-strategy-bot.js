@@ -13,10 +13,10 @@ const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const MOMENTUM_PLAN_ID = 'btc5m-lagging-side-momentum-overtake-v1';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const WINDOW_MS = 300_000;
-const OBSERVATION_MS = 120_000;
+const OBSERVATION_MS = 30_000;
 const SAMPLE_INTERVAL_MS = 1_000;
 const MIN_SAMPLES = 30;
-const MIN_SAMPLE_SPAN_MS = 90_000;
+const MIN_SAMPLE_SPAN_MS = 25_000;
 const LAGGING_MID_MAX = 0.40;
 const LEADING_MID_MIN = 0.60;
 const ENTRY_ASK_MAX = 0.40;
@@ -25,7 +25,7 @@ const BTC_NEUTRAL_MOVE_PCT = 0.01;
 const MAX_QUOTE_AGE_MS = 3_000;
 const MAX_BTC_MESSAGE_AGE_MS = 15_000;
 const MAX_AUDIT_WINDOWS = 288;
-const MAX_MOMENTUM_SAMPLES = 140;
+const MAX_MOMENTUM_SAMPLES = 300;
 const MAX_MOMENTUM_EVALUATIONS = 120;
 const BASE_STAKE_ALL_IN = 100;
 const EPS = 1e-7;
@@ -34,7 +34,7 @@ const LOG2 = Math.log(2);
 
 const STRATEGY = Object.freeze({
   id: MOMENTUM_PLAN_ID,
-  version: 1,
+  version: 2,
   name: 'BTC 5m · lagging-side momentum overtake',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -52,7 +52,7 @@ const STRATEGY = Object.freeze({
   executionOrderType: 'PAPER_MARKET_FOK',
   btcSource: 'Binance BTCUSDT 1-minute kline WebSocket',
   tokenPriceSource: 'Polymarket CLOB UP/DOWN best bid and ask',
-  entryRule: 'Observe only during the first 120 seconds of each BTC 5-minute window. After that, identify a lagging token with midpoint below $0.40 and a leader above $0.60. Fit the first-two-minute lagging-minus-leading midpoint slope, require the recent 30-second slope to remain positive, discount the projected slope with a 60-second half-life, and enter only if the lagging side is forecast to overtake the current leader before window close. A meaningful Binance BTC move must not oppose the lagging side. At most one entry per window.',
+  entryRule: 'Collect fresh paired UP/DOWN quote and Binance BTC samples from the start of each BTC 5-minute window. After 30 seconds of paired samples, identify a lagging token with midpoint below $0.40 and a leader above $0.60. Fit the lagging-minus-leading midpoint slope across all in-window samples available at each evaluation, require the latest 30-second slope to remain positive, discount the projected slope with a 60-second half-life, and enter only if the lagging side is forecast to overtake the current leader before window close. A meaningful Binance BTC move from window open through the current evaluation must not oppose the lagging side. At most one entry per window.',
   execution: 'One $100 all-in paper market FOK per qualifying window. The lagging-side best ask must remain below $0.40 and visible ask depth must support the full budget including modeled fees. No live orders.',
   exitRule: 'No recovery ladder, take-profit, or stop-loss. Hold the paper position through the five-minute window and close it at official market resolution.',
   warning: 'PAPER ONLY. The crossover is a projection from short-window token-price momentum, not a guarantee that the market will reverse or that a live order would fill. Binance BTCUSDT is not Polymarket’s Chainlink settlement source.',
@@ -185,7 +185,7 @@ function evaluateMomentum({
     reason: null,
   };
   if (elapsedMs < OBSERVATION_MS) {
-    return { ...base, status: 'OBSERVING', reason: 'FIRST_TWO_MINUTES' };
+    return { ...base, status: 'OBSERVING', reason: 'FIRST_30_SECONDS' };
   }
   if (remainingMs <= 0) return { ...base, reason: 'WINDOW_CLOSED' };
   if (upMid == null || downMid == null) {
@@ -205,10 +205,9 @@ function evaluateMomentum({
     return { ...base, reason: 'NO_SIDE_BELOW_0_40_WITH_OPPOSITE_ABOVE_0_60' };
   }
 
-  const observationEnd = Number(windowStart) + OBSERVATION_MS;
   const training = samples
     .filter((sample) => Number(sample.at) >= Number(windowStart)
-      && Number(sample.at) <= observationEnd
+      && Number(sample.at) <= Number(now)
       && Number.isFinite(Number(sample.upMid))
       && Number.isFinite(Number(sample.downMid)))
     .sort((a, b) => Number(a.at) - Number(b.at));
@@ -226,7 +225,7 @@ function evaluateMomentum({
     laggingAsk: laggingSide === 'UP' ? Number(upQuote.bestAsk) : Number(downQuote.bestAsk),
   };
   if (training.length < MIN_SAMPLES || sampleSpanMs < MIN_SAMPLE_SPAN_MS) {
-    return { ...shared, status: 'WAITING', reason: 'INSUFFICIENT_FIRST_TWO_MINUTE_SAMPLES' };
+    return { ...shared, status: 'WAITING', reason: 'INSUFFICIENT_30S_MOMENTUM_SAMPLES' };
   }
 
   const sign = laggingSide === 'UP' ? 1 : -1;
@@ -235,7 +234,7 @@ function evaluateMomentum({
     value: sign * (Number(sample.upMid) - Number(sample.downMid)),
   }));
   const fullSlope = regressionSlope(gaps);
-  const recentStart = observationEnd - 30_000;
+  const recentStart = Number(now) - 30_000;
   const recentGaps = gaps.filter((point) => point.at >= recentStart);
   const recentSlope = regressionSlope(recentGaps);
   const currentGap = shared.laggingMid - shared.leadingMid;
@@ -265,7 +264,7 @@ function evaluateMomentum({
     && crossoverSeconds != null
     && crossoverSeconds < remainingMs / 1000;
   let reason = 'PROJECTED_OVERTAKE';
-  if (!(fullSlope > 0)) reason = 'FIRST_TWO_MINUTE_TREND_NOT_CATCHING_UP';
+  if (!(fullSlope > 0)) reason = 'ACCUMULATED_WINDOW_TREND_NOT_CATCHING_UP';
   else if (!(recentSlope > 0)) reason = 'LATEST_30_SECOND_TREND_NOT_PERSISTING';
   else if (!btcSupportsLaggingSide) reason = 'BINANCE_BTC_TREND_OPPOSES_LAGGING_SIDE';
   else if (!(currentGap < 0)) reason = 'SIDE_ALREADY_OVERTAKEN';
@@ -433,7 +432,7 @@ class MomentumStrategyBot extends CalibratedBot {
 
   collectMomentumSample(market, now, schedule) {
     const elapsed = now - Number(market.start);
-    if (elapsed < 0 || elapsed > OBSERVATION_MS) return;
+    if (elapsed < 0 || elapsed >= WINDOW_MS) return;
     const record = this.records['5m'];
     const up = record.quotes.UP;
     const down = record.quotes.DOWN;
@@ -514,7 +513,7 @@ class MomentumStrategyBot extends CalibratedBot {
       const freshDown = this.isFresh(downQuote, market, 'DOWN', now) ? downQuote : null;
       schedule.momentumState = {
         status: 'OBSERVING',
-        reason: 'FIRST_TWO_MINUTES',
+        reason: 'FIRST_30_SECONDS',
         evaluatedAt: now,
         elapsedMs,
         remainingMs: Number(market.end) - now,
@@ -524,7 +523,7 @@ class MomentumStrategyBot extends CalibratedBot {
         upAsk: freshUp?.bestAsk ?? null,
         downAsk: freshDown?.bestAsk ?? null,
       };
-      record.status = `Observing first two minutes · ${schedule.momentumSamples.length} paired samples`;
+      record.status = `Observing first 30 seconds · ${schedule.momentumSamples.length} paired samples`;
       return;
     }
     if (schedule.entryUsed) {
@@ -565,8 +564,8 @@ class MomentumStrategyBot extends CalibratedBot {
     if (momentum.status === 'QUALIFIED') {
       this.tryEntry(market, momentum.laggingSide, momentum, now, schedule);
     } else if (momentum.status === 'WAITING') {
-      record.status = momentum.reason === 'INSUFFICIENT_FIRST_TWO_MINUTE_SAMPLES'
-        ? 'Waiting · not enough first-two-minute price samples'
+      record.status = momentum.reason === 'INSUFFICIENT_30S_MOMENTUM_SAMPLES'
+        ? 'Waiting · not enough 30-second momentum samples'
         : 'Waiting for fresh UP/DOWN books';
     } else {
       record.status = `${momentum.reason.replaceAll('_', ' ').toLowerCase()} · no entry`;
@@ -818,7 +817,7 @@ class MomentumStrategyBot extends CalibratedBot {
       entriesBySide: schedule?.entryCountsBySide || { UP: 0, DOWN: 0 },
       momentum: schedule?.momentumState || {
         status: elapsed < OBSERVATION_MS ? 'OBSERVING' : 'WAITING',
-        reason: elapsed < OBSERVATION_MS ? 'FIRST_TWO_MINUTES' : 'WAITING_FOR_BOOK',
+        reason: elapsed < OBSERVATION_MS ? 'FIRST_30_SECONDS' : 'WAITING_FOR_BOOK',
         elapsedMs: elapsed,
         remainingMs: market ? Number(market.end) - now : null,
       },
