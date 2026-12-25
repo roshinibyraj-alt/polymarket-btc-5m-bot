@@ -4,7 +4,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 ## Strategy
 
-- Calculate TradingView-style Supertrend from completed Binance BTCUSDT one-minute OHLC candles, using ATR length `10` and factor `3`.
+- Calculate TradingView-style Supertrend from complete UTC-aligned three-minute candles aggregated from Binance BTCUSDT one-minute OHLC bars, using ATR length `10` and factor `3`.
 - At each new five-minute Polymarket window, buy exactly `300` shares on the active Supertrend side (`BUY` → UP; `SELL` → DOWN). Require a fresh matching CLOB book and enough visible ask depth for the full 300-share paper FOK.
 - When the opposite Supertrend marker prints inside a window, immediately sell available bids for that window's position. Retry any unsold remainder as fresh bid updates arrive. Do not enter the newly indicated side until the next five-minute window.
 - Hold any shares not sold on a flip until official market resolution. No recovery sizing is used.
@@ -12,7 +12,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 ## Signals and audit
 
-- The dashboard plots one-minute candles, the Supertrend line, and BUY/SELL flip markers. Marker details include timestamp, OHLC, ATR, band values, and candle source.
+- The dashboard plots three-minute candles, the Supertrend line, and BUY/SELL flip markers. Marker details include timestamp, aggregated OHLC, the three exact source bars, ATR, band values, and source metadata.
 - `/api/state` and `/api/dashboard-state` expose the current indicator, chart candles, signal markers, active window, and position state.
 - `/api/audit` preserves decision-time signal candles and paper entry/exit fills.
 - Binance BTCUSDT is not Polymarket's Chainlink settlement source. Supertrend can whipsaw in choppy markets; paper results do not guarantee live execution or profit.

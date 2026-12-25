@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
+const SupertrendStrategyBot = require('../supertrend-strategy-bot');
 const {
   startApplication,
   PAPER_LEDGER_FILENAME,
@@ -71,12 +72,75 @@ const read = async (directory) => JSON.parse(await fs.readFile(path.join(directo
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
 test('Supertrend reset is scoped to the confirmed previous ledger', () => {
-  assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v1');
+  assert.equal(STRATEGY.id, 'btc5m-binance-3m-supertrend-v2');
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v1');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
   assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
 });
+
+test('3-minute strategy upgrade preserves the existing paper ledger and reset marker', () => withDirectory(async (directory, boot) => {
+  const oldStrategyId = SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID;
+  const saved = {
+    strategyId: oldStrategyId,
+    strategyVersion: 1,
+    historyResetRequestId: CLEAR_APPROVAL,
+    accounts: { '5m': {
+      initialCapital: 10_000,
+      cash: 9_700,
+      positions: [{
+        id: 'open-before-timeframe-upgrade',
+        strategyId: oldStrategyId,
+        side: 'UP',
+        initialShares: 10,
+        shares: 10,
+        cost: 300,
+        entryFees: 0,
+      }],
+      history: [{
+        id: 'closed-before-timeframe-upgrade',
+        strategyId: oldStrategyId,
+        side: 'DOWN',
+        initialShares: 5,
+        cost: 100,
+        entryFees: 0,
+      }],
+      equityCurve: [{ at: 1, equity: 10_000 }],
+    } },
+    events: [],
+    tradeSequence: 2,
+    windowSchedules: {},
+    lastProcessedCandleEndAt: 1_800_000_000_000,
+    ledgerReset: {
+      requestId: CLEAR_APPROVAL,
+      mode: 'permanent_clear',
+      permanentClear: true,
+      clearedClosed: 202,
+      clearedOpen: 0,
+      initialCapital: 10_000,
+    },
+  };
+  await write(directory, saved);
+
+  const bot = await boot();
+  assert.equal(bot.resetHold, null);
+  assert.equal(bot.accounts['5m'].cash, 9_700);
+  assert.equal(bot.accounts['5m'].positions.length, 1);
+  assert.equal(bot.accounts['5m'].history.length, 1);
+  bot.stop();
+  while (bot.busy) await delay();
+  await bot.saveChain;
+
+  const migrated = await read(directory);
+  assert.equal(migrated.strategyId, STRATEGY.id);
+  assert.equal(migrated.historyResetRequestId, CLEAR_APPROVAL);
+  assert.equal(migrated.accounts['5m'].cash, 9_700);
+  assert.equal(migrated.accounts['5m'].positions[0].id, 'open-before-timeframe-upgrade');
+  assert.equal(migrated.accounts['5m'].history[0].id, 'closed-before-timeframe-upgrade');
+  assert.equal(migrated.ledgerReset.requestId, CLEAR_APPROVAL);
+  assert.equal(migrated.ledgerReset.clearedClosed, 202);
+  assert.equal((await fs.readdir(directory)).some((name) => name.includes('.archive-')), false);
+}));
 
 test('previous strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {
   const saved = oldLedger();

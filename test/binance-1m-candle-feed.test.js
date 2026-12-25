@@ -4,6 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const BinanceOneMinuteCandleFeed = require('../binance-1m-candle-feed');
 
+test('adapter keeps enough 1-minute history to warm the 3-minute indicator', () => {
+  const feed = new BinanceOneMinuteCandleFeed({ WebSocketImpl: null, fetchImpl: null });
+  assert.equal(feed.feed.historyLimit, 120);
+  assert.equal(BinanceOneMinuteCandleFeed.HISTORY_LIMIT, 120);
+});
+
 test('adapter maps Binance WebSocket closed klines into strategy candles', () => {
   const start = 1_800_000_000_000;
   let now = start + 62_000;

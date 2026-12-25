@@ -3,6 +3,7 @@
 const BinanceMinuteFeed = require('./binance-minute-feed');
 const CANDLE_MS = 60_000;
 const MAX_MESSAGE_AGE_MS = 15_000;
+const HISTORY_LIMIT = 120;
 
 function normalizeCandle(candle) {
   const startAt = Number(candle.start);
@@ -30,7 +31,10 @@ function normalizeCandle(candle) {
 
 class BinanceOneMinuteCandleFeed {
   constructor(options = {}) {
-    this.feed = options.minuteFeed || new BinanceMinuteFeed(options);
+    this.feed = options.minuteFeed || new BinanceMinuteFeed({
+      ...options,
+      historyLimit: options.historyLimit || HISTORY_LIMIT,
+    });
   }
 
   get candles() {
@@ -105,6 +109,7 @@ class BinanceOneMinuteCandleFeed {
 }
 
 BinanceOneMinuteCandleFeed.MAX_MESSAGE_AGE_MS = MAX_MESSAGE_AGE_MS;
+BinanceOneMinuteCandleFeed.HISTORY_LIMIT = HISTORY_LIMIT;
 BinanceOneMinuteCandleFeed.normalizeCandle = normalizeCandle;
 
 module.exports = BinanceOneMinuteCandleFeed;
