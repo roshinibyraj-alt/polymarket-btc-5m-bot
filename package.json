@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-momentum-paper",
+  "name": "polymarket-btc-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute lagging-side momentum strategy with time-decayed crossover forecasts.",
+  "description": "Paper-only BTC 5-minute strategy driven by one-minute Binance Supertrend signals.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

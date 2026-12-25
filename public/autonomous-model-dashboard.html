@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#091320">
-  <title>BTC momentum paper bot</title>
+  <title>BTC Supertrend paper bot</title>
   <style>
     :root{color-scheme:dark;--bg:#091320;--panel:#142438;--panel2:#1a3048;--line:#2c4963;--text:#f4f8fc;--muted:#a7bbce;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 51%);color:var(--text);font:650 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -27,7 +27,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC momentum bot</h1><div class="sub">Five-minute markets · 30-second warm-up · Binance five-tick spot mean · paper only</div></div>
+    <div><h1>BTC Supertrend bot</h1><div class="sub">Five-minute markets · Binance 1-minute candles · TradingView-style ATR 10 × 3 · paper only</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
@@ -36,41 +36,56 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Entry budget</label><strong>$100 all-in</strong></div>
-    <div class="metric"><label>Momentum state</label><strong id="momentumMode">—</strong></div>
+    <div class="metric"><label>Entry size</label><strong>300 shares</strong></div>
+    <div class="metric"><label>Supertrend</label><strong id="signalMode">—</strong></div>
+  </section>
+
+  <section class="card">
+    <div class="head">
+      <div><h2>1-minute Supertrend chart</h2><div id="indicatorMeta" class="sub">ATR 10 · factor 3 · waiting for candles</div></div>
+      <span id="signalBadge" class="badge warn">WAITING</span>
+    </div>
+    <svg id="supertrendChart" class="chart" viewBox="0 0 900 320" role="img" aria-label="Binance BTC one-minute candles with Supertrend and BUY/SELL markers">
+      <text x="450" y="160" text-anchor="middle" fill="#a7bbce" font-size="14">Waiting for 10 completed Binance candles</text>
+    </svg>
+    <div class="grid">
+      <div class="stat"><span>Active Supertrend signal</span><b id="activeSignal">—</b></div>
+      <div class="stat"><span>ATR · Supertrend line</span><b id="atrLine">—</b></div>
+      <div class="stat"><span>Latest 1-minute close</span><b id="indicatorClose">—</b></div>
+    </div>
   </section>
 
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">30-second warm-up before entries</div>
+    <div id="observationNote" class="notice">At each five-minute open, buy 300 shares on the active Supertrend side.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Signal side</span><b id="lagging">—</b></div>
-      <div class="stat"><span>Binance mean direction</span><b id="leading">—</b></div>
-      <div class="stat"><span>Latest 5-tick spot mean</span><b id="currentGap">—</b></div>
-      <div class="stat"><span>Previous 5-tick spot mean</span><b id="projectedGap">—</b></div>
-      <div class="stat"><span>Mean change</span><b id="crossTime">—</b></div>
+      <div class="stat"><span>Signal at window open</span><b id="lagging">—</b></div>
+      <div class="stat"><span>Current direction</span><b id="leading">—</b></div>
+      <div class="stat"><span>Supertrend line</span><b id="currentGap">—</b></div>
+      <div class="stat"><span>ATR (10)</span><b id="projectedGap">—</b></div>
+      <div class="stat"><span>Window flip</span><b id="crossTime">—</b></div>
       <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
-      <div class="stat"><span>Fresh Binance ticks</span><b id="slope">—</b></div>
-      <div class="stat"><span>Candidate ask</span><b id="persistence">—</b></div>
-      <div class="stat"><span>Entries this window · UP / DOWN</span><b id="entryCounts">0 / 0</b></div>
+      <div class="stat"><span>Indicator candles</span><b id="slope">—</b></div>
+      <div class="stat"><span>Entry-side ask</span><b id="persistence">—</b></div>
+      <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
-      <div class="stat"><span>Binance samples</span><b id="sampleCount">0</b></div>
-      <div class="stat"><span>Entry execution</span><b>Paper FOK · full $100 depth</b></div>
-      <div class="stat"><span>Exit rule</span><b>Official resolution</b></div>
+      <div class="stat"><span>Signal freshness</span><b id="sampleCount">—</b></div>
+      <div class="stat"><span>Entry execution</span><b>Paper FOK · exactly 300</b></div>
+      <div class="stat"><span>Flip exit</span><b id="exitRule">Sell on opposite marker</b></div>
     </div>
-    <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window momentum data</div>
+    <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
     <div class="sub" id="btcFeed">Binance BTCUSDT feed: waiting</div>
     <div id="reset" class="reset"></div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>Momentum evaluations</h2><span id="evalCount" class="badge">0</span></div>
-    <div id="evaluations" class="list"><div class="empty">Collecting price samples from this window</div></div>
+    <div class="head"><h2>Printed BUY / SELL markers</h2><span id="evalCount" class="badge">0</span></div>
+    <div id="evaluations" class="list"><div class="empty">Waiting for Supertrend direction changes</div></div>
   </section>
   <section class="card">
     <div class="head"><h2>Open positions</h2><span id="openLabel" class="badge">0</span></div>
@@ -88,22 +103,21 @@
     </svg>
   </section>
   <section class="card">
-    <details><summary>Momentum strategy details</summary>
+    <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
-        <div class="row"><div class="rowMain"><b>Warm-up</b><small>Wait 30 seconds after the five-minute window opens, then evaluate fresh Binance spot updates.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Binance signal</b><small>Compare the mean of the latest five distinct Binance BTCUSDT spot updates with the preceding five. Rising mean selects UP; falling mean selects DOWN; a flat mean does not trigger.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Lagging-side price</b><small>The Binance-selected side is eligible only when its live best ask is below $0.50. Polymarket prices do not provide momentum or direction signals.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry</b><small>Multiple $100 all-in paper FOK entries are allowed. A side can re-enter only after its Binance direction or below-$0.50 ask condition breaks and later qualifies again. Full fresh-book depth is required; no partial fills.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Exit</b><small>No recovery ladder, take-profit, or stop-loss. Hold the position to official market resolution.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Audit</b><small>The bot records Binance tick timestamps, five-tick means, direction, candidate ask, and the decision reason.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Indicator</b><small>TradingView-style Supertrend calculated from closed Binance BTCUSDT one-minute OHLC candles with ATR length 10 and factor 3.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Window entry</b><small>At each new five-minute Polymarket window, buy exactly 300 shares in the active direction: BUY means UP; SELL means DOWN. Require fresh book data and full visible ask depth.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Signal flip</b><small>If an opposite BUY/SELL marker prints during the window, market-sell available bids immediately. Retry any remainder on fresh bid updates. Do not enter the new side until the next five-minute window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Resolution</b><small>Any unsold shares remain open for official market resolution. No recovery sizing or live order signing is enabled.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Audit</b><small>Each signal record includes its timestamp, exact 1-minute OHLC, ATR, Supertrend line, bands, source candle, entry fills, flip-exit fills, and fees.</small></div></div>
       </div>
-      <div class="notice" style="margin-top:8px">PAPER ONLY. Binance BTCUSDT spot is not the venue’s Chainlink settlement feed. Simulated fills do not guarantee live execution or profit.</div>
+      <div class="notice" style="margin-top:8px">PAPER ONLY. Supertrend can whipsaw in sideways markets. Binance is not the venue’s Chainlink settlement source, and simulated fills do not guarantee live execution or profit.</div>
     </details>
   </section>
   <div class="foot">PAPER ONLY · No signing or live order submission</div>
   <section class="card">
     <div class="head"><h2>Current window audit</h2><a class="badge" href="/api/audit">All windows</a></div>
-    <div id="audit" class="list"><div class="empty">No momentum decisions yet</div></div>
+    <div id="audit" class="list"><div class="empty">No Supertrend events in this window</div></div>
   </section>
 </main>
 <script>
@@ -124,6 +138,41 @@
     const d=pts.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${pts.at(-1).x} ${y1} L ${pts[0].x} ${y1} Z`);
   }
+  function drawSupertrend(rows){
+    const svg=$('supertrendChart'),valid=(rows||[]).filter(c=>n(c.open)!=null&&n(c.high)!=null&&n(c.low)!=null&&n(c.close)!=null&&n(c.supertrend)!=null);
+    if(valid.length<2){
+      svg.innerHTML='<text x="450" y="160" text-anchor="middle" fill="#a7bbce" font-size="14">Waiting for 10 completed Binance candles</text>';
+      return;
+    }
+    const lo=Math.min(...valid.map(c=>Math.min(c.low,c.supertrend))),hi=Math.max(...valid.map(c=>Math.max(c.high,c.supertrend)));
+    const pad=Math.max((hi-lo)*.12,.5),min=lo-pad,max=hi+pad,left=48,right=884,top=20,bottom=272;
+    const dx=(right-left)/Math.max(1,valid.length-1),x=i=>left+i*dx,y=v=>bottom-(v-min)/(max-min)*(bottom-top);
+    let body='',wicks='',lines='',markers='',labels='';
+    const bodyW=Math.max(5,Math.min(18,dx*.5));
+    for(let i=0;i<valid.length;i++){
+      const c=valid[i],cx=x(i),up=c.close>=c.open,color=up?'#61dfad':'#ff8292';
+      wicks+=`<line x1="${cx.toFixed(1)}" y1="${y(c.high).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${y(c.low).toFixed(1)}" stroke="${color}" stroke-width="2"/>`;
+      const by=Math.min(y(c.open),y(c.close)),bh=Math.max(2,Math.abs(y(c.open)-y(c.close)));
+      body+=`<rect x="${(cx-bodyW/2).toFixed(1)}" y="${by.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="${color}"/>`;
+      if(i>0&&n(valid[i-1].supertrend)!=null){
+        const lineColor=c.trend==='UP'?'#61dfad':'#ff8292';
+        lines+=`<line x1="${x(i-1).toFixed(1)}" y1="${y(valid[i-1].supertrend).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${y(c.supertrend).toFixed(1)}" stroke="${lineColor}" stroke-width="3" stroke-linecap="round"/>`;
+      }
+      if(c.marker==='BUY'||c.marker==='SELL'){
+        const buy=c.marker==='BUY',my=buy?Math.min(bottom-12,y(c.low)+17):Math.max(top+12,y(c.high)-17);
+        const mc=buy?'#61dfad':'#ff8292';
+        markers+=`<circle cx="${cx.toFixed(1)}" cy="${my.toFixed(1)}" r="12" fill="#0b1826" stroke="${mc}" stroke-width="2"/><text x="${cx.toFixed(1)}" y="${(my+4).toFixed(1)}" text-anchor="middle" fill="${mc}" font-size="8" font-weight="900">${c.marker}</text>`;
+      }
+      if(i===0||i===valid.length-1||i%Math.max(1,Math.ceil(valid.length/5))===0){
+        labels+=`<text x="${cx.toFixed(1)}" y="302" text-anchor="middle" fill="#a7bbce" font-size="10">${esc(new Date(c.endAt).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}))}</text>`;
+      }
+    }
+    const grid=Array.from({length:4},(_,i)=>{
+      const yy=top+(bottom-top)*i/3,val=max-(max-min)*i/3;
+      return `<line x1="${left}" y1="${yy.toFixed(1)}" x2="${right}" y2="${yy.toFixed(1)}" stroke="#2c4963" stroke-dasharray="4 5"/><text x="4" y="${(yy+4).toFixed(1)}" fill="#a7bbce" font-size="10">${val.toFixed(1)}</text>`;
+    }).join('');
+    svg.innerHTML=`${grid}${lines}${wicks}${body}${markers}${labels}<text x="58" y="16" fill="#61dfad" font-size="10" font-weight="800">Supertrend UP</text><text x="170" y="16" fill="#ff8292" font-size="10" font-weight="800">Supertrend DOWN</text>`;
+  }
   function quotePair(q, windowMatches){
     if(!windowMatches||!q)return '— / —';
     return `${price(q.bestBid)} / ${price(q.bestAsk)}`;
@@ -136,7 +185,7 @@
     return `${ageMs<=3000?'Live':'STALE'} · updated ${Math.floor(ageMs/1000)}s ago`;
   }
   function render(s){
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},m=w.momentum||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},st=s.supertrend||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
     const live=s.liveQuotes||{},quotes=live.quotes||{};
     const sameWindow=!!w.start&&Number(live.windowStart)===Number(w.start);
     const openInWindow=(a.positions||[]).some(p=>Number(p.windowStart)===Number(w.start)
@@ -152,67 +201,82 @@
     $('openLabel').textContent=hold?`${hold.previousOpen} preserved`:String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    const observing=!!w.start&&w.secondsElapsed<30;
-    $('observeProgress').style.width=`${Math.min(100,Math.max(0,(w.secondsElapsed||0)/30*100))}%`;
-    $('observationNote').textContent=observing
-      ? `Warm-up only · ${Math.max(0,30-(w.secondsElapsed||0))}s until momentum evaluation`
-      : '30-second warm-up complete · rising five-tick Binance mean selects UP; falling selects DOWN';
-    $('phase').textContent=!w.start?'WAITING':observing?'OBSERVING':w.entriesOpen?(openInWindow?'OPEN · SCANNING':'SCANNING'):'WINDOW CLOSED';
-    $('phase').className='badge '+(observing?'warn':w.entriesOpen?'good':'warn');
-    $('momentumMode').textContent=hold?'PAUSED · RESET HOLD':m.status?`${m.status.replaceAll('_',' ')}`:'OBSERVING';
+    const hasDirection=st.direction==='UP'||st.direction==='DOWN';
+    $('observeProgress').style.width=`${Math.min(100,Math.max(0,(w.secondsElapsed||0)/300*100))}%`;
+    $('observationNote').textContent=w.intraWindowFlip
+      ? `Signal flipped to ${w.flipSignal||'opposite direction'} at ${time(w.flipAt)} · no new side entry until next window`
+      :!w.entriesOpen&&Number(w.secondsRemaining)>0
+        ?`This window is already underway · next entry window opens ${time(w.end)}`
+        :'Window open · buy 300 shares on the latest completed 1-minute Supertrend direction';
+    $('phase').textContent=!w.start?'WAITING':w.intraWindowFlip?'FLIP · EXIT':w.entriesOpen?(openInWindow?'POSITION OPEN':'READY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
+    $('phase').className='badge '+(w.intraWindowFlip?'warn':w.entriesOpen?'good':'warn');
+    $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?`${st.signal|| (st.direction==='UP'?'BUY':'SELL')} · ${st.direction}`:'WAITING FOR ATR';
     $('upMid').textContent=quotePair(quotes.UP,sameWindow);$('downMid').textContent=quotePair(quotes.DOWN,sameWindow);
-    $('upQuoteMeta').textContent=`${quoteMeta(quotes.UP,sameWindow,n(live.now)||n(s.now)||Date.now())} · Binance direction only`;
-    $('downQuoteMeta').textContent=`${quoteMeta(quotes.DOWN,sameWindow,n(live.now)||n(s.now)||Date.now())} · Binance direction only`;
-    $('lagging').textContent=m.candidateSide?`${m.candidateSide} · ask ${price(m.laggingAsk)}`:'—';
-    $('leading').textContent=m.btcTrend||'—';
-    $('currentGap').textContent=btcMoney(m.btcCurrentMean);$('projectedGap').textContent=btcMoney(m.btcPreviousMean);
-    $('crossTime').textContent=n(m.btcMeanDelta)==null?'—':`${m.btcMeanDelta>=0?'+':''}${btcMoney(m.btcMeanDelta)}`;
+    $('upQuoteMeta').textContent=quoteMeta(quotes.UP,sameWindow,n(live.now)||n(s.now)||Date.now());
+    $('downQuoteMeta').textContent=quoteMeta(quotes.DOWN,sameWindow,n(live.now)||n(s.now)||Date.now());
+    $('lagging').textContent=w.signalAtOpen?`${w.signalAtOpen==='UP'?'BUY · UP':'SELL · DOWN'}`:'—';
+    $('leading').textContent=hasDirection?`${st.direction==='UP'?'BUY · UP':'SELL · DOWN'}`:'—';
+    $('currentGap').textContent=price(st.line);$('projectedGap').textContent=btcMoney(st.atr);
+    $('crossTime').textContent=w.flipAt?`${w.flipSignal} · ${time(w.flipAt)}`:'No flip';
     $('remaining').textContent=w.secondsRemaining==null?'—':`${w.secondsRemaining}s`;
-    $('entryCounts').textContent=`${w.entriesBySide?.UP||0} / ${w.entriesBySide?.DOWN||0}`;
-    $('slope').textContent=`${m.binanceSampleCount||0} latest + ${m.binanceComparisonSampleCount||0} previous`;
-    $('persistence').textContent=price(sameWindow&&m.candidateSide?quotes[m.candidateSide]?.bestAsk:null);
+    $('entryCounts').textContent=w.entryCount?`${w.entryCount*300} · ${openInWindow?'open':'closed'}`:'0';
+    $('slope').textContent=`${(st.candles||[]).length} on chart`;
+    $('persistence').textContent=price(sameWindow&&hasDirection?quotes[st.direction]?.bestAsk:null);
     $('btcMove').textContent=`${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · ${feed.status||'waiting'}`;
-    $('sampleCount').textContent=`${w.momentumSampleCount||m.sampleCount||0} · ${m.sampleSpanMs?Math.round(m.sampleSpanMs/1000)+'s span':'collecting'}`;
-    const stateColor=m.status==='QUALIFIED'?'good':m.status==='ENTERED'?'good':m.status==='NO_TRADE'?'warn':'warn';
+    const candleAge=n(feed.latestClosedCandleAgeMs);
+    $('sampleCount').textContent=st.feedFresh?`FRESH · ${candleAge==null?'—':Math.floor(candleAge/1000)+'s old'}`:'STALE / WAITING';
+    $('activeSignal').textContent=hasDirection?(st.direction==='UP'?'BUY → UP':'SELL → DOWN'):'—';
+    $('atrLine').textContent=`${btcMoney(st.atr)} · ${price(st.line)}`;
+    $('indicatorClose').textContent=price(st.latestClosedCandle?.close);
+    $('indicatorMeta').textContent=`${st.timeframe||'1m'} · ATR ${st.atrLength||10} · factor ${st.factor||3} · ${st.feedFresh?'live feed':'feed stale'}`;
+    $('signalBadge').textContent=hasDirection?(st.direction==='UP'?'BUY · UP':'SELL · DOWN'):'WAITING';
+    $('signalBadge').className='badge '+(st.direction==='UP'?'good':st.direction==='DOWN'?'bad':'warn');
+    $('exitRule').textContent=w.exitPending?'Flip exit pending · retrying':'Sell on opposite marker';
+    drawSupertrend(st.candles||[]);
+    const stateColor=w.intraWindowFlip?'warn':hasDirection?'good':'warn';
     $('decision').className=`notice ${stateColor}`;
-    $('decision').textContent=observing?'No trade before 0:30. Collecting Binance BTC spot ticks.'
-      :m.status==='ENTERED'&&m.reason==='WAITING_FOR_SIGNAL_RESET'?'POSITION OPEN · scanning; this side must leave its qualifying state before another entry.'
-        :m.status==='ENTERED'?'POSITION OPEN · current CLOB bid/ask are shown above; Binance signal continues updating.'
-        :`${m.status||'WAITING'} · ${reason(m.reason)||'waiting for Binance mean'}${m.candidateSide?` · current ${m.candidateSide} ask ${price(sameWindow?quotes[m.candidateSide]?.bestAsk:null)}`:''}`;
-    $('btcFeed').textContent=`Binance ${feed.status||'WAITING'} · BTC spot ${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · latest update ${time(feed.lastSuccessAt)} · fresh candidate-side book required`;
-    $('evalCount').textContent=`${(w.momentumEvaluations||[]).length} recent`;
-    const evaluations=w.momentumEvaluations||[];
-    $('evaluations').innerHTML=evaluations.length?evaluations.slice(0,8).map(e=>
-      `<div class="row"><div class="rowMain"><b>${esc(e.status||'')}</b><small>${time(e.evaluatedAt)} · Binance mean ${esc(e.btcTrend||'—')} · ${esc(e.candidateSide||'No side')} · Δ ${btcMoney(e.btcMeanDelta)} · ${esc(reason(e.reason))}</small></div><span class="${e.status==='QUALIFIED'?'green':'amber'}">${price(e.laggingAsk)}</span></div>`
-    ).join(''):'<div class="empty">Collecting price samples from this window</div>';
+    $('decision').textContent=w.intraWindowFlip
+      ? `${w.flipSignal||'Opposite signal'} printed · selling the current position and waiting until the next five-minute window.`
+      : w.entryPositionId?`Position open · ${w.activeSignal==='UP'?'BUY / UP':'SELL / DOWN'} remains active; the bot will exit if Supertrend flips.`
+        :w.status||'Waiting for a fresh Supertrend signal and executable 300-share book.';
+    $('btcFeed').textContent=`Binance ${feed.status||'WAITING'} · BTC ${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · latest feed ${time(feed.lastSuccessAt)} · quotes must be fresh`;
+    const signalRows=st.signals||[];
+    $('evalCount').textContent=`${signalRows.length} recent`;
+    $('evaluations').innerHTML=signalRows.length?signalRows.slice(0,12).map(e=>
+      `<div class="row"><div class="rowMain"><b class="${e.signal==='BUY'?'green':'red'}">${esc(e.signal)} · ${esc(e.direction)} · ${time(e.at)}</b><small>1m OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · bands ${price(e.lowerBand)} / ${price(e.upperBand)} · ${esc(e.source||'Binance')}</small></div></div>`
+    ).join(''):'<div class="empty">No BUY/SELL flips in the visible candle history</div>';
     $('positions').innerHTML=hold
       ?`<div class="empty">The prior ledger is preserved but not loaded: ${hold.previousOpen} open position(s). No reset or new paper trading has run.</div>`
       :(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl);
       const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold until official resolution';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · Binance mean ${esc(p.momentum?.btcTrend||'—')} · ${state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} / ${Number(p.initialShares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.supertrend?.signal||'signal')} · ATR ${btcMoney(p.supertrend?.atr)} · ${p.exitPending?'flip exit pending · retrying':state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=hold?`${hold.previousClosed} preserved`:`${a.totalClosed||0} resolved`;
     $('history').innerHTML=hold
       ?`<div class="empty">The prior ledger is preserved but not loaded: ${hold.previousClosed} closed trades.</div>`
       :(a.history||[]).length?a.history.slice(0,10).map(p=>
-      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · Binance mean ${esc(p.momentum?.btcTrend||'—')}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
+      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.supertrend?.signal||p.exitReason||'Supertrend')}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
     ).join(''):'<div class="empty">No resolved positions yet</div>';
     $('equityLabel').textContent=hold?'Not loaded':money(a.equity);draw(hold?[]:a.equityCurve||[]);
     const r=s.ledgerReset;
     $('reset').textContent=hold
       ?`Reset blocked. The persisted prior ledger remains unchanged: ${hold.previousClosed} closed, ${hold.previousOpen} open.`
       :!r?'':r.mode==='archive_reset'
-      ?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} momentum ledger · ${esc(r.archiveName||'archive saved')}.`
+      ?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} Supertrend ledger · ${esc(r.archiveName||'archive saved')}.`
+      :r.mode==='permanent_clear'
+      ?`Permanently cleared ${r.clearedClosed||0} closed trades and ${r.clearedOpen||0} open positions · fresh $${Number(r.initialCapital).toLocaleString()} Supertrend paper ledger.`
       :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
-    $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-18).reverse().map(e=>{
-      const detail=e.type==='MOMENTUM_ENTRY'
-        ?`${Number(e.shares).toFixed(2)} shares · $${Number(e.totalSpend).toFixed(2)} all-in · Binance mean ${esc(e.btcTrend||'—')}`
-        :e.type==='MOMENTUM_EVALUATION'
-          ?`${esc(reason(e.reason))} · Binance mean ${esc(e.btcTrend||'—')} · delta ${btcMoney(e.btcMeanDelta)}`
-          :e.reason||'';
+    $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(0,18).map(e=>{
+      const detail=e.type==='SUPERTREND_SIGNAL'
+        ?`${esc(e.signal)} · 1m OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)}`
+        :e.type==='SUPERTREND_ENTRY'
+          ?`${Number(e.shares).toFixed(0)} shares · entry ${price(e.entryPrice)} · fees ${money(e.fees)} · full-depth FOK`
+          :e.type.startsWith('SUPERTREND_FLIP_EXIT')
+            ?`${Number(e.sharesSold||0).toFixed(2)} shares sold · remaining ${Number(e.remainingShares||0).toFixed(2)} · fees ${money(e.exitFees)}`
+            :e.reason||'';
       return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||'BTC')} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
-    }).join(''):'<div class="empty">No momentum decisions yet</div>';
+    }).join(''):'<div class="empty">No Supertrend events in this window</div>';
   }
   async function refresh(){
     try{

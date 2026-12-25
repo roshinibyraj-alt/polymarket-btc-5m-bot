@@ -70,12 +70,12 @@ async function withDirectory(run) {
 const read = async (directory) => JSON.parse(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'));
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
-test('momentum strategy reset is scoped to the confirmed previous ledger', () => {
-  assert.equal(STRATEGY.id, 'btc5m-lagging-side-momentum-overtake-v1');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
-  assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-binance-1m-samecolor-first-second-200-allin-v2');
-  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-binance-1m-samecolor-first-second-200-allin-reset-20261224-v1');
-  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 473, open: 1 });
+test('Supertrend reset is scoped to the confirmed previous ledger', () => {
+  assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v1');
+  assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
+  assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
+  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
 });
 
 test('previous strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {
@@ -86,12 +86,12 @@ test('previous strategy ledger is held and untouched without the exact reset app
     const bot = await boot(approval);
     assert.ok(bot.resetHold);
     assert.equal(bot.running, false);
-    assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [473, 1]);
+    assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [202, 0]);
     assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   }
 }));
 
-test('approved reset archives old positions and history before starting a fresh ledger', () => withDirectory(async (directory, boot) => {
+test('approved permanent reset clears the confirmed ledger and old BTC archives', () => withDirectory(async (directory, boot) => {
   const priorLedger = oldLedger();
   await write(directory, priorLedger);
   const sideFiles = [
@@ -99,6 +99,10 @@ test('approved reset archives old positions and history before starting a fresh 
     `${PAPER_LEDGER_FILENAME}.123.tmp`,
   ];
   for (const name of sideFiles) await fs.writeFile(path.join(directory, name), 'old');
+  const oldArchive = 'paper-ledger-archive-polymarket-btc5m-old.json';
+  await fs.writeFile(path.join(directory, oldArchive), 'old BTC history');
+  const unrelatedArchive = 'paper-ledger-archive-unrelated-bot.json';
+  await fs.writeFile(path.join(directory, unrelatedArchive), 'keep');
   await fs.writeFile(path.join(directory, PREVIOUS_LEDGER_FILENAME), 'unrelated');
   let ledgerAtScan;
   const bot = await boot(CLEAR_APPROVAL, {
@@ -118,14 +122,12 @@ test('approved reset archives old positions and history before starting a fresh 
   });
   assert.equal(ledgerAtScan.shadowComparison, undefined);
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
-    ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
-   ['archive_reset', false, 473, 1]);
+    ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen],
+   ['permanent_clear', true, 202, 0]);
   assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
   assert.ok(ledgerAtScan.ledgerReset.clearCompletedAt);
-  assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ledgerAtScan.ledgerReset.archiveName), 'utf8')),
-    priorLedger);
   assert.deepEqual((await fs.readdir(directory)).sort(),
-    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME, ledgerAtScan.ledgerReset.archiveName].sort());
+    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME, unrelatedArchive].sort());
 }));
 
 test('the reset approval is idempotent on restart and preserves new strategy trades', () => withDirectory(async (directory, boot) => {
@@ -153,7 +155,7 @@ test('the reset approval is idempotent on restart and preserves new strategy tra
     assert.equal(bot.resetHold, null);
     assert.equal(bot.accounts['5m'].cash, 9300);
     assert.equal(bot.accounts['5m'].history.length, 1);
-    assert.equal(bot.ledgerReset.archivedClosed, 473);
+    assert.equal(bot.ledgerReset.clearedClosed, 202);
   }
 }));
 
@@ -164,7 +166,7 @@ test('approved reset pauses without touching a ledger whose counts changed', () 
   const before = await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8');
   const bot = await boot(CLEAR_APPROVAL);
   assert.ok(bot.resetHold);
-  assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [474, 1]);
+  assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [203, 0]);
   assert.match(bot.resetHold.reason, /Nothing was archived or reset/);
   assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   assert.deepEqual((await fs.readdir(directory)).sort(), [PAPER_LEDGER_FILENAME]);

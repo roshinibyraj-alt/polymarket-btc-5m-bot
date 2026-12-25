@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const MomentumStrategyBot = require('../momentum-strategy-bot');
+const SupertrendStrategyBot = require('../supertrend-strategy-bot');
 
 const START = Math.floor(1_750_000_000_000 / 300_000) * 300_000;
 
@@ -41,7 +41,7 @@ test('UP/DOWN live quote state is driven by CLOB WebSocket books, not REST polli
       return { close: () => { streamClosed = true; } };
     },
   };
-  const bot = new MomentumStrategyBot({
+  const bot = new SupertrendStrategyBot({
     marketData,
     now: () => now,
     ledgerStore: { save: async () => {} },
@@ -101,7 +101,7 @@ test('UP/DOWN live quote state is driven by CLOB WebSocket books, not REST polli
 
 test('live quote endpoint omits books older than the existing freshness limit', () => {
   let now = START + 10_000;
-  const bot = new MomentumStrategyBot({ now: () => now });
+  const bot = new SupertrendStrategyBot({ now: () => now });
   const market = makeMarket();
   bot.records['5m'].market = market;
   bot.records['5m'].quotes.UP = {

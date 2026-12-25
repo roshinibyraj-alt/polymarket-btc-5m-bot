@@ -3,15 +3,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
-const MomentumStrategyBot = require('./momentum-strategy-bot');
+const SupertrendStrategyBot = require('./supertrend-strategy-bot');
 const BinanceOneMinuteCandleFeed = require('./binance-1m-candle-feed');
 const startServer = require('./server');
 
-const STRATEGY = MomentumStrategyBot.STRATEGY;
-const RESET_REQUEST_ID = MomentumStrategyBot.RESET_REQUEST_ID;
-const PREVIOUS_RESET_REQUEST_ID = MomentumStrategyBot.PREVIOUS_RESET_REQUEST_ID;
-const PAPER_LEDGER_FILENAME = MomentumStrategyBot.PAPER_LEDGER_FILENAME;
-const CONFIRMED_RESET_COUNTS = MomentumStrategyBot.CONFIRMED_RESET_COUNTS;
+const STRATEGY = SupertrendStrategyBot.STRATEGY;
+const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
+const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
+const PAPER_LEDGER_FILENAME = SupertrendStrategyBot.PAPER_LEDGER_FILENAME;
+const CONFIRMED_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_RESET_COUNTS;
 // The older strategy's ledger (with its own archives and temp files).
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
@@ -116,6 +116,30 @@ async function clearLedgerSideFiles(ledgerPath) {
   return removed;
 }
 
+async function clearBotLedgerArchives(stateDir) {
+  let entries;
+  try {
+    entries = await fs.promises.readdir(stateDir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return 0;
+    throw error;
+  }
+  const prefix = 'paper-ledger-archive-polymarket-btc5m-';
+  let removed = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !entry.name.startsWith(prefix) || !entry.name.endsWith('.json')) continue;
+    try {
+      await fs.promises.unlink(path.join(stateDir, entry.name));
+      removed += 1;
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw new Error(`Could not permanently clear archived BTC paper history: ${error.message || String(error)}`);
+      }
+    }
+  }
+  return removed;
+}
+
 async function archiveActiveLedger(store, requestId) {
   const directory = path.dirname(store.filePath);
   const archiveName = `paper-ledger-archive-${requestId}.json`;
@@ -134,9 +158,16 @@ async function archiveActiveLedger(store, requestId) {
 // between leaves clearPending set, so the next start finishes before any scan.
 async function completeClear(bot, store) {
   const removed = await clearLedgerSideFiles(store.filePath);
+  const removedArchives = bot.ledgerReset?.permanentClear
+    ? await clearBotLedgerArchives(path.dirname(store.filePath))
+    : 0;
   bot.ledgerReset = { ...bot.ledgerReset, clearPending: false, clearCompletedAt: bot.now() };
   await bot.flushLedger();
-  console.log(`[paper-state] Archived the previous ledger and cleared its side files (${removed} extra file(s) removed).`);
+  if (bot.ledgerReset?.permanentClear) {
+    console.log(`[paper-state] Permanently cleared the confirmed BTC paper ledger and its archives (${removed} side file(s), ${removedArchives} archive(s) removed).`);
+  } else {
+    console.log(`[paper-state] Archived the previous ledger and cleared its side files (${removed} extra file(s) removed).`);
+  }
 }
 
 // Preserve a recoverable copy before writing the fresh ledger and reset marker.
@@ -153,10 +184,21 @@ async function archiveAndStartFresh(bot, store, details) {
   await completeClear(bot, store);
 }
 
+async function permanentlyClearAndStartFresh(bot, store, details) {
+  bot.startFreshLedger({
+    mode: 'permanent_clear',
+    permanentClear: true,
+    clearPending: true,
+    ...details,
+  });
+  await bot.flushLedger();
+  await completeClear(bot, store);
+}
+
 // The only existing ledger this reset may overwrite.
 function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
-  return saved?.strategyId === MomentumStrategyBot.PREVIOUS_STRATEGY_ID
+  return saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID
     && Array.isArray(account?.positions) && Array.isArray(account?.history);
 }
@@ -165,7 +207,7 @@ function isClearableLedger(saved) {
 // the exact PAPER_RESET_APPROVAL value; otherwise the bot holds and writes nothing.
 async function initializeLedger(bot, store, stateDir, approval) {
   const approved = approval === CLEAR_APPROVAL;
-  const paused = `Paused until the archive-and-reset is approved (PAPER_RESET_APPROVAL=${CLEAR_APPROVAL}). The previous ledger is untouched and its open positions are not being managed.`;
+  const paused = `Paused until this ledger reset is approved (PAPER_RESET_APPROVAL=${CLEAR_APPROVAL}). The previous ledger is untouched and its open positions are not being managed.`;
   const unrecognized = 'Paused: the saved ledger is not the expected one, so nothing was deleted or changed.';
 
   let saved;
@@ -208,11 +250,20 @@ async function initializeLedger(bot, store, stateDir, approval) {
       });
       return;
     }
-    await archiveAndStartFresh(bot, store, {
+    const resetDetails = {
       previousRequestId: PREVIOUS_RESET_REQUEST_ID,
-      archivedClosed: counts.previousClosed,
-      archivedOpen: counts.previousOpen,
-    });
+      clearedClosed: counts.previousClosed,
+      clearedOpen: counts.previousOpen,
+    };
+    if (SupertrendStrategyBot.RESET_MODE === 'permanent_clear') {
+      await permanentlyClearAndStartFresh(bot, store, resetDetails);
+    } else {
+      await archiveAndStartFresh(bot, store, {
+        ...resetDetails,
+        archivedClosed: counts.previousClosed,
+        archivedOpen: counts.previousOpen,
+      });
+    }
     return;
   }
 
@@ -235,7 +286,7 @@ async function startApplication({
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC momentum strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the BTC Supertrend strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -251,7 +302,7 @@ async function startApplication({
   }
 
   const resolvedCandleFeed = candleFeed || (listen ? new BinanceOneMinuteCandleFeed() : null);
-  const resolvedBot = bot || new MomentumStrategyBot({
+  const resolvedBot = bot || new SupertrendStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
     candleFeed: resolvedCandleFeed,
@@ -264,7 +315,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using BTC momentum paper ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using BTC Supertrend paper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {
@@ -298,6 +349,6 @@ module.exports = {
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
   CONFIRMED_RESET_COUNTS,
-  PREVIOUS_STRATEGY_ID: MomentumStrategyBot.PREVIOUS_STRATEGY_ID,
+  PREVIOUS_STRATEGY_ID: SupertrendStrategyBot.PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,
 };

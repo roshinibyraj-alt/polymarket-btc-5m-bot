@@ -1,31 +1,30 @@
-# Polymarket BTC 5-minute momentum paper bot
+# Polymarket BTC 5-minute Supertrend paper bot
 
 Paper only. The service does not sign or submit live orders and refuses to start when `LIVE_TRADING=true`.
 
-## Momentum strategy
+## Strategy
 
-- Collect Binance BTCUSDT spot updates during each five-minute window. Require a fresh Binance feed.
-- Wait 30 seconds after the window opens before evaluating entries.
-- Compare the mean of the latest five distinct Binance spot updates with the preceding five. A rising mean selects UP; a falling mean selects DOWN; an exactly flat comparison does not trigger.
-- Use the selected side's current Polymarket best ask only as the price gate; it must be below `$0.50`. Polymarket midpoint movement, token-price slopes, crossover projections, and candle colors do not affect the signal.
-- Require a fresh candidate-side order book for execution.
-- Each side may enter multiple times in a window, one `$100` all-in paper market FOK per qualifying signal. After an entry, that side must stop qualifying because its Binance direction changes or its ask reaches `$0.50` or higher, then qualify again before re-entry. Require visible asks for the full amount; do not partially fill.
-- Do not use a recovery ladder, take-profit, or stop-loss. Hold to official market resolution.
+- Calculate TradingView-style Supertrend from completed Binance BTCUSDT one-minute OHLC candles, using ATR length `10` and factor `3`.
+- At each new five-minute Polymarket window, buy exactly `300` shares on the active Supertrend side (`BUY` → UP; `SELL` → DOWN). Require a fresh matching CLOB book and enough visible ask depth for the full 300-share paper FOK.
+- When the opposite Supertrend marker prints inside a window, immediately sell available bids for that window's position. Retry any unsold remainder as fresh bid updates arrive. Do not enter the newly indicated side until the next five-minute window.
+- Hold any shares not sold on a flip until official market resolution. No recovery sizing is used.
+- After deployment or restart, wait for the next full five-minute window instead of entering a window already in progress.
 
 ## Signals and audit
 
-- `/api/state` and `/api/dashboard-state` expose the latest and previous Binance five-tick means, mean direction, candidate side, live candidate ask, per-side re-entry latches, and skip reason.
-- `/api/audit` includes decision-time Binance spot ticks and timestamps, any fresh UP/DOWN quotes observed with those samples, and entry evidence.
-- Binance BTCUSDT is a reference signal, not Polymarket's Chainlink settlement source. Paper fills do not guarantee live execution or results.
+- The dashboard plots one-minute candles, the Supertrend line, and BUY/SELL flip markers. Marker details include timestamp, OHLC, ATR, band values, and candle source.
+- `/api/state` and `/api/dashboard-state` expose the current indicator, chart candles, signal markers, active window, and position state.
+- `/api/audit` preserves decision-time signal candles and paper entry/exit fills.
+- Binance BTCUSDT is not Polymarket's Chainlink settlement source. Supertrend can whipsaw in choppy markets; paper results do not guarantee live execution or profit.
 
 ## Paper ledger
 
-Starting capital is `$10,000`. The accepted reset archives the previous ledger before starting the new strategy. The reset is one-time and count-guarded: the service holds without changing data if the previous strategy, reset marker, closed-trade count, or open-position count differs from the confirmed state.
+Starting capital is `$10,000`. This release uses a one-time permanent clear of the previously confirmed paper ledger. It is count-guarded: the service holds without changing data if the previous strategy, reset marker, closed-trade count, or open-position count differs from the confirmed state.
 
 ## Run and verify
 
 - `npm start` starts the service; `npm test` runs the suite.
 - `/api/healthz` reports health and paper mode.
-- `/api/state` and `/api/dashboard-state` return strategy, books, momentum state, ledger, open positions, current window, and reset marker.
-- `/api/audit` returns persisted per-window Binance samples and momentum evaluations.
+- `/api/state` and `/api/dashboard-state` return strategy, books, Supertrend state, ledger, open positions, current window, and reset marker.
+- `/api/audit` returns persisted per-window signal and trade events.
 - `/api/live-quotes` returns fresh Polymarket CLOB book summaries.

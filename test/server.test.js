@@ -2,6 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const startServer = require('../server');
 
 test('state endpoint returns the current paper strategy without caching', async (t) => {
@@ -67,41 +70,112 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains the Binance mean strategy and excludes stale forecast rules', async (t) => {
+test('dashboard plots Supertrend candles and detailed BUY/SELL markers', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC momentum paper bot/, /30-second warm-up/, /5-tick/,
-    /latest five distinct Binance BTCUSDT spot updates/,
-    /Rising mean selects UP; falling mean selects DOWN/,
-    /best ask is below \$0\.50/, /\$100 all-in/, /Multiple \$100 all-in paper FOK entries/,
-    /condition breaks and later qualifies again/,
-    /No recovery ladder, take-profit, or stop-loss/, /Binance BTCUSDT/, /official market resolution/,
-    /Binance tick timestamps, five-tick means/, /PAPER ONLY/, /api\/audit/,
-    /api\/dashboard-state/, /api\/live-quotes/, /Ledger not loaded/,
-    /prior ledger is preserved but not loaded/]) assert.match(html, text);
-  for (const text of [/lagging side below \$0\.40/, /leader above \$0\.60/,
-    /60-second half-life/, /forecast to overtake/, /projected crossover/,
-    /Forward shadow comparison/, /api\/shadow-audit/, /hard stop/,
-    /No trade before 2:00/, /first-2m samples/]) assert.doesNotMatch(html, text);
-  assert.match(html, /No trade before 0:30/);
+  for (const text of [/BTC Supertrend paper bot/, /TradingView-style ATR 10 × 3/,
+    /1-minute Supertrend chart/, /supertrendChart/, /Printed BUY \/ SELL markers/,
+    /BUY means UP; SELL means DOWN/, /exactly 300/, /next five-minute window/,
+    /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
+    /api\/live-quotes/, /Ledger not loaded/, /prior ledger is preserved but not loaded/]) {
+    assert.match(html, text);
+  }
+  for (const text of [/30-second warm-up/, /five-tick mean/, /below \$0\.50/,
+    /Multiple \$100 all-in/, /recovery ladder/, /momentum state/]) assert.doesNotMatch(html, text);
   assert.match(html, /UP · LIVE BID \/ ASK/);
   assert.match(html, /DOWN · LIVE BID \/ ASK/);
-  assert.match(html, /Entries this window · UP \/ DOWN/);
+  assert.match(html, /Shares filled this window/);
   assert.match(html, /quotePair\(quotes\.UP,sameWindow\)/);
   assert.match(html, /quotePair\(quotes\.DOWN,sameWindow\)/);
-  assert.match(html, /OPEN · SCANNING/);
-  assert.match(html, /scanning; this side must leave its qualifying state/);
-  assert.doesNotMatch(html, /\$\('upMid'\)\.textContent=price\(m\.upMid\)/);
-  assert.doesNotMatch(html, /\$\('downMid'\)\.textContent=price\(m\.downMid\)/);
+  assert.match(html, /Signal flipped to/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</section>'), 'a card is the last dashboard content');
   assert.match(main.slice(main.lastIndexOf('<section')), /Current window audit[\s\S]*id="audit"/);
-  assert.doesNotMatch(html, /Coinbase|same-color candle trigger|recovery tier|resting buy limit|LIMIT_PLACED/i);
+  assert.doesNotMatch(html, /Coinbase|five-tick|same-color candle trigger|recovery tier|resting buy limit|LIMIT_PLACED/i);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
+});
+
+test('dashboard renderer displays a real signal, marker chart, and flip status', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '../public/autonomous-model-dashboard.html'), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  assert.ok(script);
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+  const elements = new Map(ids.map((id) => [id, {
+    id,
+    textContent: '',
+    innerHTML: '',
+    className: '',
+    hidden: false,
+    style: {},
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+  }]));
+  const missingIds = [];
+  const document = {
+    getElementById(id) {
+      const element = elements.get(id);
+      if (!element) missingIds.push(id);
+      return element;
+    },
+  };
+  const now = Date.now();
+  const candles = [
+    { startAt: now - 60_000, endAt: now, open: 100, high: 101, low: 99, close: 100.5, atr: 1, supertrend: 98, trend: 'UP', marker: 'BUY', source: 'BINANCE_BTCUSDT_1M_WEBSOCKET' },
+    { startAt: now, endAt: now + 60_000, open: 100.5, high: 102, low: 100, close: 101.5, atr: 1.1, supertrend: 98.2, trend: 'UP', marker: null, source: 'BINANCE_BTCUSDT_1M_WEBSOCKET' },
+  ];
+  const state = {
+    status: 'RUNNING',
+    mode: 'PAPER',
+    now,
+    accounts: {
+      '5m': {
+        settledBalance: 10_000, realizedPnl: 0, wins: 0, losses: 0,
+        positions: [], history: [], totalClosed: 0, equity: 10_000, equityCurve: [],
+      },
+    },
+    currentWindow: {
+      title: 'BTC Up or Down',
+      start: now - 30_000,
+      end: now + 270_000,
+      secondsElapsed: 30,
+      secondsRemaining: 270,
+      entriesOpen: true,
+      status: 'Bought exactly 300 shares.',
+      signalAtOpen: 'UP',
+      activeSignal: 'UP',
+      entryCount: 1,
+      audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', shares: 300, entryPrice: 0.45, fees: 0 }],
+      intraWindowFlip: false,
+    },
+    supertrend: {
+      direction: 'UP', signal: 'BUY', line: 98.2, atr: 1.1, timeframe: '1m',
+      atrLength: 10, factor: 3, feedFresh: true,
+      latestClosedCandle: candles[1], candles,
+      signals: [{
+        signal: 'BUY', direction: 'UP', at: now, open: 100, high: 101, low: 99,
+        close: 100.5, atr: 1, supertrend: 98, lowerBand: 98, upperBand: 102,
+        source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
+      }],
+    },
+    btcCandleFeed: { status: 'READY', currentPrice: 100_000, lastSuccessAt: now, latestClosedCandleAgeMs: 0 },
+    ledgerReset: { mode: 'permanent_clear', clearedClosed: 202, clearedOpen: 0, initialCapital: 10_000 },
+  };
+  const fetch = async (url) => url.includes('dashboard-state')
+    ? { ok: true, json: async () => state }
+    : { ok: true, json: async () => ({ now, windowStart: state.currentWindow.start, quotes: {} }) };
+  vm.runInNewContext(script, { document, fetch, setInterval() {}, Date, Math, Number, String, Array, Promise });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(missingIds, []);
+  assert.equal(elements.get('signalMode').textContent, 'BUY · UP');
+  assert.equal(elements.get('activeSignal').textContent, 'BUY → UP');
+  assert.match(elements.get('supertrendChart').innerHTML, /BUY/);
+  assert.match(elements.get('evaluations').innerHTML, /1m OHLC/);
+  assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
+  assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed trades and 0 open positions/);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {
