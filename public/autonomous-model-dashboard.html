@@ -286,7 +286,7 @@
       ]);
       if(!stateResponse.ok)throw new Error('Dashboard state unavailable');
       const s=await stateResponse.json();
-      s.liveQuotes=quoteResponse.ok?(await quoteResponse.json()).quotes||{}:{};
+      s.liveQuotes=quoteResponse.ok?await quoteResponse.json():{};
       render(s);
     }catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }

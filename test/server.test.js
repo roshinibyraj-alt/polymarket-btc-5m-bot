@@ -164,18 +164,47 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
     btcCandleFeed: { status: 'READY', currentPrice: 100_000, lastSuccessAt: now, latestClosedCandleAgeMs: 0 },
     ledgerReset: { mode: 'permanent_clear', clearedClosed: 202, clearedOpen: 0, initialCapital: 10_000 },
   };
+  let quoteState = {
+    now,
+    windowStart: state.currentWindow.start,
+    websocket: { status: 'CONNECTED', lastMessageAt: now, lastBookAt: now },
+    quotes: {
+      UP: { bestBid: 0.95, bestAsk: 0.96, updatedAt: now, exchangeAt: now },
+      DOWN: { bestBid: 0.04, bestAsk: 0.05, updatedAt: now, exchangeAt: now },
+    },
+  };
   const fetch = async (url) => url.includes('dashboard-state')
     ? { ok: true, json: async () => state }
-    : { ok: true, json: async () => ({ now, windowStart: state.currentWindow.start, quotes: {} }) };
-  vm.runInNewContext(script, { document, fetch, setInterval() {}, Date, Math, Number, String, Array, Promise });
+    : { ok: true, json: async () => quoteState };
+  let refreshInterval;
+  vm.runInNewContext(script, {
+    document,
+    fetch,
+    setInterval(callback) { refreshInterval = callback; },
+    Date, Math, Number, String, Array, Promise,
+  });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(missingIds, []);
   assert.equal(elements.get('signalMode').textContent, 'BUY · UP');
   assert.equal(elements.get('activeSignal').textContent, 'BUY → UP');
+  assert.equal(elements.get('upMid').textContent, '$0.950 / $0.960');
+  assert.equal(elements.get('downMid').textContent, '$0.040 / $0.050');
+  assert.match(elements.get('upQuoteMeta').textContent, /Live/);
   assert.match(elements.get('supertrendChart').innerHTML, /BUY/);
   assert.match(elements.get('evaluations').innerHTML, /1m OHLC/);
   assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
   assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed trades and 0 open positions/);
+  quoteState = {
+    ...quoteState,
+    now: now + 1_000,
+    quotes: {
+      UP: { bestBid: 0.93, bestAsk: 0.94, updatedAt: now + 1_000, exchangeAt: now + 1_000 },
+      DOWN: { bestBid: 0.06, bestAsk: 0.07, updatedAt: now + 1_000, exchangeAt: now + 1_000 },
+    },
+  };
+  await refreshInterval();
+  assert.equal(elements.get('upMid').textContent, '$0.930 / $0.940');
+  assert.equal(elements.get('downMid').textContent, '$0.060 / $0.070');
 });
 
 test('unknown dashboard paths still return 404', async (t) => {
