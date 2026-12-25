@@ -129,10 +129,12 @@
     $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
     $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
     $('hold').hidden=!hold;$('hold').textContent=hold?`${hold.reason} Ledger was not changed.`:'';
-    $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
-    $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';
-    $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
-    $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
+    $('balance').textContent=hold?'Ledger not loaded':money(a.settledBalance);
+    $('realized').textContent=hold?'Ledger not loaded':money(a.realizedPnl);
+    $('realized').className=hold?'amber':(n(a.realizedPnl)||0)>=0?'green':'red';
+    $('record').textContent=hold?`${hold.previousClosed} preserved`:`${a.wins||0} / ${a.losses||0}`;
+    $('openCount').textContent=hold?`${hold.previousOpen} preserved`:String(a.positions?.length||0);
+    $('openLabel').textContent=hold?`${hold.previousOpen} preserved`:String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
     const observing=!!w.start&&w.secondsElapsed<120;
@@ -142,7 +144,7 @@
       : 'The first 2:00 is complete · projection uses the first-two-minute samples with time decay';
     $('phase').textContent=!w.start?'WAITING':observing?'OBSERVING':m.status==='ENTERED'?'POSITION OPEN':w.entriesOpen?'SCANNING':'WINDOW CLOSED';
     $('phase').className='badge '+(m.status==='ENTERED'?'good':observing?'warn':w.entriesOpen?'good':'warn');
-    $('momentumMode').textContent=m.status?`${m.status.replaceAll('_',' ')}`:'OBSERVING';
+    $('momentumMode').textContent=hold?'PAUSED · RESET HOLD':m.status?`${m.status.replaceAll('_',' ')}`:'OBSERVING';
     $('upMid').textContent=price(m.upMid);$('downMid').textContent=price(m.downMid);
     $('upQuoteMeta').textContent=`Ask ${price(s.liveQuotes?.UP?.bestAsk)} · lag below $0.40`;
     $('downQuoteMeta').textContent=`Ask ${price(s.liveQuotes?.DOWN?.bestAsk)} · lag below $0.40`;
@@ -165,18 +167,24 @@
     $('evaluations').innerHTML=evaluations.length?evaluations.slice(0,8).map(e=>
       `<div class="row"><div class="rowMain"><b>${esc(e.status||'')}</b><small>${time(e.evaluatedAt)} · ${esc(e.laggingSide||'No lagger')} vs ${esc(e.leadingSide||'no leader')} · ${esc(reason(e.reason))} · projected ${gap(e.projectedGap)}</small></div><span class="${e.status==='QUALIFIED'?'green':'amber'}">${n(e.crossoverSeconds)==null?'—':n(e.crossoverSeconds).toFixed(0)+'s'}</span></div>`
     ).join(''):'<div class="empty">Collecting price samples from this window</div>';
-    $('positions').innerHTML=(a.positions||[]).length?a.positions.map(p=>{
+    $('positions').innerHTML=hold
+      ?`<div class="empty">The prior ledger is preserved but not loaded: ${hold.previousOpen} open position(s). No reset or new paper trading has run.</div>`
+      :(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl);
       const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold until official resolution';
       return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · forecast cross ${n(p.momentum?.crossoverSeconds)==null?'—':Number(p.momentum.crossoverSeconds).toFixed(1)+'s'} · ${state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
-    $('tradeCount').textContent=`${a.totalClosed||0} resolved`;
-    $('history').innerHTML=(a.history||[]).length?a.history.slice(0,10).map(p=>
+    $('tradeCount').textContent=hold?`${hold.previousClosed} preserved`:`${a.totalClosed||0} resolved`;
+    $('history').innerHTML=hold
+      ?`<div class="empty">The prior ledger is preserved but not loaded: ${hold.previousClosed} closed trades.</div>`
+      :(a.history||[]).length?a.history.slice(0,10).map(p=>
       `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · forecast cross ${n(p.momentum?.crossoverSeconds)==null?'—':Number(p.momentum.crossoverSeconds).toFixed(1)+'s'}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
     ).join(''):'<div class="empty">No resolved positions yet</div>';
-    $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
+    $('equityLabel').textContent=hold?'Not loaded':money(a.equity);draw(hold?[]:a.equityCurve||[]);
     const r=s.ledgerReset;
-    $('reset').textContent=!r?'':r.mode==='archive_reset'
+    $('reset').textContent=hold
+      ?`Reset blocked. The persisted prior ledger remains unchanged: ${hold.previousClosed} closed, ${hold.previousOpen} open.`
+      :!r?'':r.mode==='archive_reset'
       ?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} momentum ledger · ${esc(r.archiveName||'archive saved')}.`
       :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
     $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-18).reverse().map(e=>{

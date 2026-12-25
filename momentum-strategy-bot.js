@@ -8,7 +8,7 @@ const PREVIOUS_RESET_REQUEST_ID =
   'polymarket-btc5m-binance-1m-samecolor-first-second-200-allin-reset-20261224-v1';
 const PREVIOUS_STRATEGY_ID =
   'invented-btc5m-binance-1m-samecolor-first-second-200-allin-v2';
-const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 473, open: 0 });
+const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 473, open: 1 });
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const MOMENTUM_PLAN_ID = 'btc5m-lagging-side-momentum-overtake-v1';
 const SIDES = Object.freeze(['UP', 'DOWN']);

@@ -79,7 +79,8 @@ test('dashboard explains the momentum overtake strategy and excludes recovery ru
     /60-second half-life/, /\$100 all-in/, /one entry per window/,
     /forecast to overtake/, /Binance BTCUSDT/, /official market resolution/,
     /paired UP\/DOWN book samples/, /PAPER ONLY/, /api\/audit/,
-    /api\/dashboard-state/, /api\/live-quotes/]) assert.match(html, text);
+    /api\/dashboard-state/, /api\/live-quotes/, /Ledger not loaded/,
+    /prior ledger is preserved but not loaded/]) assert.match(html, text);
   for (const text of [/TP \$0\.99/, /cumulative recovery/,
     /Forward shadow comparison/, /api\/shadow-audit/, /hard stop/]) assert.doesNotMatch(html, text);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));

@@ -75,7 +75,7 @@ test('momentum strategy reset is scoped to the confirmed previous ledger', () =>
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
   assert.equal(PREVIOUS_STRATEGY_ID, 'invented-btc5m-binance-1m-samecolor-first-second-200-allin-v2');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-binance-1m-samecolor-first-second-200-allin-reset-20261224-v1');
-  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 473, open: 0 });
+  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 473, open: 1 });
 });
 
 test('previous strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {
@@ -86,7 +86,7 @@ test('previous strategy ledger is held and untouched without the exact reset app
     const bot = await boot(approval);
     assert.ok(bot.resetHold);
     assert.equal(bot.running, false);
-    assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [473, 0]);
+    assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [473, 1]);
     assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   }
 }));
@@ -119,7 +119,7 @@ test('approved reset archives old positions and history before starting a fresh 
   assert.equal(ledgerAtScan.shadowComparison, undefined);
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
     ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
-   ['archive_reset', false, 473, 0]);
+   ['archive_reset', false, 473, 1]);
   assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
   assert.ok(ledgerAtScan.ledgerReset.clearCompletedAt);
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, ledgerAtScan.ledgerReset.archiveName), 'utf8')),
@@ -164,7 +164,7 @@ test('approved reset pauses without touching a ledger whose counts changed', () 
   const before = await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8');
   const bot = await boot(CLEAR_APPROVAL);
   assert.ok(bot.resetHold);
-  assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [474, 0]);
+  assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [474, 1]);
   assert.match(bot.resetHold.reason, /Nothing was archived or reset/);
   assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   assert.deepEqual((await fs.readdir(directory)).sort(), [PAPER_LEDGER_FILENAME]);
