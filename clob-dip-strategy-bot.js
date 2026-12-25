@@ -10,11 +10,18 @@ const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-binance-1m-countercolor-firs
 const PREVIOUS_STRATEGY_ID = 'invented-btc5m-binance-1m-countercolor-first-second-200-allin-v1';
 const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 46, open: 2 });
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
+const RECOVERY_PLAN_ID = 'btc5m-window-tp-recovery-v1';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const CANDLE_MS = 60_000;
 const MAX_SIGNAL_CANDLE_AGE_MS = 90_000;
-const RESTING_LIMIT_OFFSET = 0.05;
-const FILL_CONFIRMATION_OFFSET = 0.01;
+const TAKE_PROFIT_PRICE = 0.99;
+const TAKE_PROFIT_CREDIT_PER_SHARE = 1;
+const BASE_STAKE_ALL_IN = 100;
+const RECOVERY_STAKE_ALL_IN = 200;
+const HIGH_LOSS_STAKE_ALL_IN = 500;
+const HIGH_LOSS_THRESHOLD = 700;
+const RECOVERY_PROFIT_TARGET = 100;
+const HIGH_LOSS_PROFIT_TARGET = 200;
 const EPS = 1e-7;
 const PRICE_EPS = 1e-9;
 const MAX_QUOTE_AGE_MS = 3000;
@@ -24,26 +31,31 @@ const MIN_BUDGET_REMAINDER = 0.01;
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-binance-1m-samecolor-first-second-200-allin-v2',
-  version: 10,
-  name: 'BTC 5m · Binance 1m · resting dip limit · $200 all-in',
+  version: 11,
+  name: 'BTC 5m · Binance 1m · TP recovery · $100/$200/$500 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: 300_000,
-  entryBudgetAllIn: 200,
+  entryBudgetAllIn: BASE_STAKE_ALL_IN,
+  baseStakeAllIn: BASE_STAKE_ALL_IN,
+  recoveryStakeAllIn: RECOVERY_STAKE_ALL_IN,
+  highLossStakeAllIn: HIGH_LOSS_STAKE_ALL_IN,
+  highLossThreshold: HIGH_LOSS_THRESHOLD,
+  recoveryProfitTarget: RECOVERY_PROFIT_TARGET,
+  highLossProfitTarget: HIGH_LOSS_PROFIT_TARGET,
+  takeProfitPrice: TAKE_PROFIT_PRICE,
+  takeProfitCreditPerShare: TAKE_PROFIT_CREDIT_PER_SHARE,
   maxSignalCandleAgeMs: MAX_SIGNAL_CANDLE_AGE_MS,
   candleSource: 'Binance BTCUSDT 1-minute kline WebSocket',
   triggerCandles: Object.freeze([1, 2]),
   sideByCandleColor: Object.freeze({ GREEN: 'UP', RED: 'DOWN' }),
-  executionOrderType: 'PAPER_RESTING_LIMIT',
-  restingLimitOffset: RESTING_LIMIT_OFFSET,
-  fillConfirmationOffset: FILL_CONFIRMATION_OFFSET,
-  cancelRestingAtWindowClose: true,
+  executionOrderType: 'PAPER_MARKET_FOK',
   entryRule: 'In each BTC 5-minute Polymarket window, evaluate only the first and second closed Binance BTCUSDT 1-minute candles. Each close independently triggers the same-direction side: GREEN triggers UP and RED triggers DOWN; a doji does not trigger. There is no Polymarket entry-price filter. Block any trigger when its source candle is more than 90 seconds old. Each eligible close can create one independent trigger.',
-  execution: 'For each candle signal, post a paper resting buy limit $0.05 below the first fresh trigger ask. Treat it as filled at the limit when the best ask reaches at least $0.01 below that limit. Each order spends up to $200 all-in including modeled fees; an unfilled order is canceled at window close. Paper price-cross assumption only; no live orders.',
-  exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
-  warning: 'Paper simulation only. A full limit fill is assumed on the configured ask cross; queue priority and matched depth are not modeled. Binance BTCUSDT is a reference feed and may differ from Polymarket’s Chainlink settlement source.',
+  execution: 'Each eligible candle trigger uses one all-in budget per trigger: $100 base, $200 during recovery, or $500 after cumulative recovery loss reaches $700. Paper market FOK sweeps visible asks and fills only if the full selected budget is available, including modeled fees. No live orders.',
+  exitRule: 'Take profit when a fresh best bid reaches $0.99; account it as a synthetic $1 per share. If TP does not hit by window close, use $0 provisional payout for recovery sizing while keeping the position pending official resolution. Replace the provisional outcome when the market resolves.',
+  warning: 'Paper only. The $0.99 take-profit uses a synthetic $1-per-share accounting credit and assumes a full paper fill at the bid threshold; it does not guarantee a live fill. Binance BTCUSDT may differ from Polymarket’s Chainlink settlement source.',
 });
 
 function emptyAccount() {
@@ -134,30 +146,60 @@ function planAllInBuy({ quote: q, availableDepth, budget, fees }) {
   };
 }
 
-function planAllInLimitBuy({ price, budget, fees }) {
-  if (!Number.isFinite(price) || price <= 0 || price >= 1
-    || !Number.isFinite(budget) || budget <= 0
-    || !fees || !Number.isFinite(fees.rate) || fees.rate < 0 || fees.rate > 1
-    || !Number.isFinite(fees.exponent) || fees.exponent < 0) return null;
-  const unitFee = fees.rate * Math.pow(price * (1 - price), fees.exponent);
-  let shares = Math.floor(Math.max(0, budget - 0.00002) / (price + unitFee) * 1_000_000) / 1_000_000;
-  let fee = takerFee(shares, price, fees);
-  while (shares > EPS && shares * price + fee > budget + PRICE_EPS) {
-    shares = Math.max(0, shares - 0.000001);
-    fee = takerFee(shares, price, fees);
+function calculateRecoveryState(trades = []) {
+  const outcomes = trades
+    .filter((trade) => trade?.recoveryPlanId === RECOVERY_PLAN_ID
+      && trade.recoveryOutcomePnl != null
+      && Number.isFinite(Number(trade.recoveryOutcomePnl)))
+    .map((trade) => ({
+      id: String(trade.id || ''),
+      at: Number(trade.recoveryOutcomeAt || trade.windowEnd || trade.closedAt || trade.openedAt) || 0,
+      pnl: Number(trade.recoveryOutcomePnl),
+      provisional: trade.recoveryProvisional === true,
+    }))
+    .sort((a, b) => a.at - b.at || a.id.localeCompare(b.id));
+
+  let cycle = null;
+  let completedCycles = 0;
+  for (const outcome of outcomes) {
+    if (!cycle) {
+      if (outcome.pnl >= -EPS) continue;
+      cycle = {
+        startedWithTradeId: outcome.id,
+        netPnl: outcome.pnl,
+        escalated: false,
+        profitTarget: RECOVERY_PROFIT_TARGET,
+        stakeAllIn: RECOVERY_STAKE_ALL_IN,
+      };
+    } else {
+      cycle.netPnl += outcome.pnl;
+    }
+
+    if (cycle.netPnl <= -HIGH_LOSS_THRESHOLD) {
+      cycle.escalated = true;
+      cycle.profitTarget = HIGH_LOSS_PROFIT_TARGET;
+      cycle.stakeAllIn = HIGH_LOSS_STAKE_ALL_IN;
+    }
+    if (cycle.netPnl >= cycle.profitTarget) {
+      cycle = null;
+      completedCycles += 1;
+    }
   }
-  if (shares <= EPS) return null;
-  const cost = Number((shares * price).toFixed(8));
-  const totalSpend = Number((cost + fee).toFixed(5));
-  if (totalSpend > budget + PRICE_EPS || budget - totalSpend > MIN_BUDGET_REMAINDER) return null;
+
   return {
-    shares,
-    cost,
-    fees: fee,
-    totalSpend,
-    budget,
-    fills: [{ price, shares, fee }],
-    entryPrice: price,
+    planId: RECOVERY_PLAN_ID,
+    mode: cycle ? (cycle.escalated ? 'HIGH_LOSS_RECOVERY' : 'RECOVERY') : 'BASE',
+    nextStakeAllIn: cycle?.stakeAllIn ?? BASE_STAKE_ALL_IN,
+    cycleNetPnl: cycle ? Number(cycle.netPnl.toFixed(5)) : 0,
+    targetNetPnl: cycle?.profitTarget ?? 0,
+    remainingToTarget: cycle
+      ? Number(Math.max(0, cycle.profitTarget - cycle.netPnl).toFixed(5))
+      : 0,
+    escalated: cycle?.escalated ?? false,
+    startedWithTradeId: cycle?.startedWithTradeId ?? null,
+    completedCycles,
+    outcomeCount: outcomes.length,
+    provisionalOutcomeCount: outcomes.filter((outcome) => outcome.provisional).length,
   };
 }
 
@@ -241,6 +283,9 @@ class ClobDipStrategyBot extends CalibratedBot {
       return `${entry.side} filled ${Number(entry.shares).toFixed(4)} paper shares for $${Number(entry.totalSpend).toFixed(2)} all-in.`;
     }
     if (entry.type === 'CANDLE_SIGNAL') return `${entry.pattern} signaled ${entry.side}.`;
+    if (entry.type === 'TAKE_PROFIT') {
+      return `${entry.side} reached the $${Number(entry.takeProfitPrice).toFixed(2)} TP; recovery credited $1 per share.`;
+    }
     return `${entry.side || 'BTC'} ${entry.type}${entry.reason ? `: ${entry.reason}` : ''}.`;
   }
 
@@ -346,10 +391,10 @@ class ClobDipStrategyBot extends CalibratedBot {
           feedMessageAt,
           candleEndAt: endAt,
           createdAt: now,
-          expiresAt: Number(market.end),
+          expiresAt: Math.min(Number(market.end), endAt + CANDLE_MS),
           executionVersion: STRATEGY.version,
           status: 'WAITING_FOR_BOOK',
-          waitReason: 'WAITING_TO_POST_RESTING_LIMIT',
+          waitReason: 'WAITING_FOR_FRESH_ASK_BOOK',
         };
         schedule.signals.push(signal);
         this.audit(market.start, {
@@ -368,46 +413,37 @@ class ClobDipStrategyBot extends CalibratedBot {
     if (changed) {
       schedule.signals = schedule.signals
         .filter((signal) => signal.status === 'WAITING_FOR_BOOK'
-          || signal.status === 'RESTING_LIMIT'
           || now - signal.createdAt < 30 * CANDLE_MS)
         .slice(-MAX_WINDOW_SIGNALS);
       this.dirty = true;
     }
   }
 
-  expireSignals(now, schedule) {
+  expireSignals(market, now, schedule) {
     const windowEnd = Number(schedule.windowEnd)
       || Number(schedule.windowStart) + STRATEGY.windowDurationMs;
-    if (now < windowEnd) return;
     for (const signal of schedule.signals) {
-      if (signal.status !== 'WAITING_FOR_BOOK' && signal.status !== 'RESTING_LIMIT') continue;
-      const wasResting = signal.status === 'RESTING_LIMIT';
-      signal.status = wasResting ? 'CANCELLED_WINDOW_END' : 'EXPIRED';
+      if (signal.status !== 'WAITING_FOR_BOOK') continue;
+      if (now < Number(signal.expiresAt) && now < Number(market?.end || windowEnd)) continue;
+      signal.status = 'EXPIRED';
       signal.closedAt = now;
-      signal.waitReason = 'WINDOW_CLOSED';
+      signal.waitReason = 'CANDLE_TRIGGER_EXPIRED';
       this.audit(schedule.windowStart, {
-        type: wasResting ? 'LIMIT_CANCELLED' : 'SIGNAL_EXPIRED',
+        type: 'SIGNAL_EXPIRED',
         at: now,
         side: signal.side,
         pattern: signal.pattern,
         signalId: signal.id,
-        restingLimitPrice: signal.restingLimitPrice ?? null,
-        reason: 'WINDOW_CLOSED',
+        reason: 'CANDLE_TRIGGER_EXPIRED',
       });
-    }
-  }
-
-  expireElapsedOrders(now) {
-    for (const schedule of Object.values(this.windowSchedules)) {
-      this.expireSignals(now, schedule);
     }
   }
 
   consider(timeframe, now) {
     if (this.resetHold || timeframe !== '5m') return;
+    this.markWindowCloseLosses(now);
     const record = this.records['5m'];
     const market = record?.market;
-    this.expireElapsedOrders(now);
     if (!market || now < Number(market.start) || now >= Number(market.end)
       || market.raw?.closed || market.raw?.acceptingOrders === false) {
       if (record) record.status = 'Waiting for the current open BTC five-minute market.';
@@ -416,40 +452,39 @@ class ClobDipStrategyBot extends CalibratedBot {
     if (this.tickState.windowStart !== Number(market.start)) this.resetTickState(Number(market.start));
     const schedule = this.scheduleFor(market.start);
     this.processClosedCandles(market, now, schedule);
-    this.expireSignals(now, schedule);
+    this.expireSignals(market, now, schedule);
     const feedSnapshot = this.candleFeed?.snapshot?.() || {};
     record.status = !this.candleFeedFresh(now)
       ? `Waiting for fresh Binance 1-minute candles (${feedSnapshot.status || 'unavailable'})`
       : feedSnapshot.triggerCandleFresh === false
         ? 'Waiting for a Binance candle within the 90-second trigger limit'
-      : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_BOOK')
-          ? 'Waiting for a fresh ask book to post a resting limit'
-          : schedule.signals.some((signal) => signal.status === 'RESTING_LIMIT')
-            ? 'Resting paper limit orders are waiting for the ask to cross'
-          : 'Watching Binance window candles 2 and 3';
+        : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_BOOK')
+          ? 'Waiting for a fresh ask book to fill an all-in FOK trigger'
+          : `Watching Binance window candles 2 and 3 · next stake $${this.recoveryState(now).nextStakeAllIn}`;
 
     for (const side of SIDES) {
       const q = record.quotes[side];
       if (!this.isFresh(q, market, side, now)) continue;
       this.syncDepth(side, q);
+      this.tryTakeProfit(market, side, q, now);
       this.trySignals(market, side, q, now, schedule);
     }
   }
 
   trySignals(market, side, q, now, schedule) {
     const pending = schedule.signals.filter((signal) =>
-      signal.side === side && ['WAITING_FOR_BOOK', 'RESTING_LIMIT'].includes(signal.status));
+      signal.side === side && signal.status === 'WAITING_FOR_BOOK');
     for (const signal of pending) {
       if (now >= Number(signal.expiresAt) || now >= Number(market.end)) {
-        this.expireSignals(now, schedule);
+        this.expireSignals(market, now, schedule);
         continue;
       }
       if (signal.status === 'WAITING_FOR_BOOK' && signal.executionVersion !== STRATEGY.version) {
         signal.status = 'CANCELLED_STRATEGY_UPDATE';
         signal.closedAt = now;
-        signal.waitReason = 'SIGNAL_CREATED_BEFORE_RESTING_LIMIT_UPDATE';
+        signal.waitReason = 'SIGNAL_CREATED_BEFORE_RECOVERY_UPDATE';
         this.audit(market.start, {
-          type: 'LIMIT_CANCELLED',
+          type: 'SIGNAL_CANCELLED',
           at: now,
           side,
           pattern: signal.pattern,
@@ -481,111 +516,41 @@ class ClobDipStrategyBot extends CalibratedBot {
         continue;
       }
       if (q.bestAsk == null) {
-        signal.waitReason = signal.status === 'RESTING_LIMIT'
-          ? 'WAITING_FOR_LIMIT_CROSS'
-          : 'NO_TRIGGER_ASK_TO_SET_LIMIT';
+        signal.waitReason = 'NO_EXECUTABLE_ASK';
         continue;
       }
       const account = this.accounts['5m'];
-      if (signal.status === 'WAITING_FOR_BOOK'
-        && account.cash + PRICE_EPS < STRATEGY.entryBudgetAllIn) {
+      const recovery = this.recoveryState(now);
+      const budget = recovery.nextStakeAllIn;
+      if (account.cash + PRICE_EPS < budget) {
         signal.status = 'SKIPPED';
         signal.closedAt = now;
         signal.waitReason = 'INSUFFICIENT_PAPER_CASH';
         this.audit(market.start, {
           type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-          ask: q.bestAsk, reason: 'INSUFFICIENT_PAPER_CASH',
+          ask: q.bestAsk, budget, reason: 'INSUFFICIENT_PAPER_CASH',
         });
         continue;
       }
       const fees = feeSchedule(market);
-      if (signal.status === 'WAITING_FOR_BOOK' && !fees) {
+      if (!fees) {
         signal.status = 'SKIPPED';
         signal.closedAt = now;
         signal.waitReason = 'FEE_SCHEDULE_UNAVAILABLE';
         this.audit(market.start, {
           type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-          ask: q.bestAsk, reason: 'FEE_SCHEDULE_UNAVAILABLE',
+          ask: q.bestAsk, budget, reason: 'FEE_SCHEDULE_UNAVAILABLE',
         });
         continue;
       }
-      if (signal.status === 'WAITING_FOR_BOOK') {
-        const triggerPrice = Number(q.bestAsk);
-        const restingLimitPrice = Number((triggerPrice - RESTING_LIMIT_OFFSET).toFixed(6));
-        const fillConfirmationAsk = Number((restingLimitPrice - FILL_CONFIRMATION_OFFSET).toFixed(6));
-        if (!Number.isFinite(restingLimitPrice) || restingLimitPrice <= 0
-          || fillConfirmationAsk <= 0 || restingLimitPrice >= 1) {
-          signal.status = 'SKIPPED';
-          signal.closedAt = now;
-          signal.waitReason = 'RESTING_LIMIT_OR_CROSS_PRICE_OUT_OF_RANGE';
-          this.audit(market.start, {
-            type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-            triggerPrice, restingLimitPrice, fillConfirmationAsk, reason: signal.waitReason,
-          });
-          continue;
-        }
-        signal.triggerPrice = triggerPrice;
-        signal.restingLimitPrice = restingLimitPrice;
-        signal.fillConfirmationAsk = fillConfirmationAsk;
-        signal.limitPlacedAt = now;
-        signal.status = 'RESTING_LIMIT';
-        signal.waitReason = 'WAITING_FOR_ASK_TO_CROSS_LIMIT';
-        this.audit(market.start, {
-          type: 'LIMIT_PLACED',
-          at: now,
-          side,
-          pattern: signal.pattern,
-          signalId: signal.id,
-          triggerPrice,
-          restingLimitPrice,
-          fillConfirmationAsk,
-          expiresAt: signal.expiresAt,
-          reason: 'WAITING_FOR_ASK_TO_CROSS_LIMIT',
-        });
-        continue;
-      }
-      if (signal.status !== 'RESTING_LIMIT') continue;
-      signal.lastObservedAsk = q.bestAsk;
-      if (Number(q.bestAsk) > Number(signal.fillConfirmationAsk) + PRICE_EPS) {
-        signal.waitReason = 'WAITING_FOR_ASK_TO_CROSS_LIMIT';
-        continue;
-      }
-      if (account.cash + PRICE_EPS < STRATEGY.entryBudgetAllIn) {
-        signal.status = 'SKIPPED';
-        signal.closedAt = now;
-        signal.waitReason = 'INSUFFICIENT_PAPER_CASH_AT_FILL';
-        this.audit(market.start, {
-          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-          ask: q.bestAsk, restingLimitPrice: signal.restingLimitPrice,
-          reason: signal.waitReason,
-        });
-        continue;
-      }
-      if (!fees) {
-        signal.status = 'SKIPPED';
-        signal.closedAt = now;
-        signal.waitReason = 'FEE_SCHEDULE_UNAVAILABLE_AT_FILL';
-        this.audit(market.start, {
-          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-          ask: q.bestAsk, restingLimitPrice: signal.restingLimitPrice,
-          reason: signal.waitReason,
-        });
-        continue;
-      }
-      const plan = planAllInLimitBuy({
-        price: Number(signal.restingLimitPrice),
-        budget: STRATEGY.entryBudgetAllIn,
+      const plan = planAllInBuy({
+        quote: q,
+        availableDepth: this.tickState.depth[side].asks,
+        budget,
         fees,
       });
       if (!plan) {
-        signal.status = 'SKIPPED';
-        signal.closedAt = now;
-        signal.waitReason = 'LIMIT_FILL_PLAN_UNAVAILABLE';
-        this.audit(market.start, {
-          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-          ask: q.bestAsk, restingLimitPrice: signal.restingLimitPrice,
-          reason: signal.waitReason,
-        });
+        signal.waitReason = 'INSUFFICIENT_ASK_DEPTH_FOR_FULL_BUDGET';
         continue;
       }
       if (plan.totalSpend > account.cash + PRICE_EPS) {
@@ -594,13 +559,16 @@ class ClobDipStrategyBot extends CalibratedBot {
         signal.waitReason = 'INSUFFICIENT_PAPER_CASH';
         this.audit(market.start, {
           type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
-          ask: q.bestAsk, reason: 'INSUFFICIENT_PAPER_CASH',
+          ask: q.bestAsk, budget, reason: 'INSUFFICIENT_PAPER_CASH',
         });
         continue;
       }
+      for (const fill of plan.fills) this.tickState.depth[side].asks[fill.price].available -= fill.shares;
       const position = {
         id: `binance-countercolor-${market.start}-${side}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
+        strategyVersion: STRATEGY.version,
+        recoveryPlanId: RECOVERY_PLAN_ID,
         timeframe: '5m',
         marketId: market.id,
         marketSlug: market.slug,
@@ -616,6 +584,8 @@ class ClobDipStrategyBot extends CalibratedBot {
         initialCost: plan.cost,
         entryPrice: plan.entryPrice,
         orderBudget: plan.budget,
+        stakeTier: recovery.mode,
+        recoveryCycleNetPnlAtEntry: recovery.cycleNetPnl,
         totalSpend: plan.totalSpend,
         feeRate: fees.rate,
         feeExponent: fees.exponent,
@@ -642,9 +612,6 @@ class ClobDipStrategyBot extends CalibratedBot {
           bestBid: q.bestBid,
           exchangeAt: q.exchangeAt,
           orderType: STRATEGY.executionOrderType,
-          triggerPrice: signal.triggerPrice,
-          restingLimitPrice: signal.restingLimitPrice,
-          fillConfirmationAsk: signal.fillConfirmationAsk,
         },
         openedAt: now,
         mark: null,
@@ -670,25 +637,150 @@ class ClobDipStrategyBot extends CalibratedBot {
         candleAgeMs: now - signal.candleEndAt,
         feedMessageAt: Number(this.candleFeed.lastSuccessAt || this.candleFeed.updatedAt) || null,
         ask: q.bestAsk,
-        triggerPrice: signal.triggerPrice,
-        restingLimitPrice: signal.restingLimitPrice,
-        fillConfirmationAsk: signal.fillConfirmationAsk,
         shares: plan.shares,
         price: plan.entryPrice,
         cost: plan.cost,
         fee: plan.fees,
         totalSpend: plan.totalSpend,
         budget: plan.budget,
+        stakeTier: recovery.mode,
         fills: plan.fills,
         lotId: position.id,
       });
-      this.log(`${side}: paper resting limit filled ${plan.shares.toFixed(4)} shares at $${plan.entryPrice.toFixed(4)} after ask crossed to $${Number(q.bestAsk).toFixed(4)}; $${plan.totalSpend.toFixed(2)} all-in (${signal.pattern}).`);
+      this.log(`${side}: paper FOK filled ${plan.shares.toFixed(4)} shares at $${plan.entryPrice.toFixed(4)}; $${plan.totalSpend.toFixed(2)} all-in from the $${budget} ${recovery.mode.toLowerCase()} tier (${signal.pattern}).`);
+    }
+  }
+
+  tryTakeProfit(market, side, q, now) {
+    if (q.bestBid == null || Number(q.bestBid) + PRICE_EPS < TAKE_PROFIT_PRICE) return;
+    const account = this.accounts['5m'];
+    for (const position of [...account.positions]) {
+      if (position.marketId !== market.id || position.side !== side
+        || position.recoveryPlanId !== RECOVERY_PLAN_ID
+        || now >= Number(position.windowEnd)) continue;
+      const shares = Number(position.shares);
+      const syntheticPayout = Number((shares * TAKE_PROFIT_CREDIT_PER_SHARE).toFixed(8));
+      const previousStatus = position.status;
+      position.closedAt = now;
+      position.status = 'TAKE_PROFIT';
+      position.exitReason = 'TAKE_PROFIT_99_CENT';
+      position.exitPrice = TAKE_PROFIT_PRICE;
+      position.takeProfitPrice = TAKE_PROFIT_PRICE;
+      position.takeProfitBidAtFill = Number(q.bestBid);
+      position.takeProfitCreditPerShare = TAKE_PROFIT_CREDIT_PER_SHARE;
+      position.takeProfitSyntheticCredit = true;
+      position.payout = syntheticPayout;
+      position.proceeds = syntheticPayout;
+      position.pnl = Number((syntheticPayout - position.cost - position.entryFees).toFixed(8));
+      position.recoveryOutcomePnl = position.pnl;
+      position.recoveryOutcomeAt = now;
+      position.recoveryProvisional = false;
+      position.shares = position.initialShares || position.shares;
+      position.mark = null;
+      account.cash += syntheticPayout;
+      account.positions = account.positions.filter((item) => item.id !== position.id);
+      account.history.unshift(position);
+      this.audit(market.start, {
+        type: 'TAKE_PROFIT',
+        at: now,
+        side,
+        lotId: position.id,
+        shares,
+        takeProfitPrice: TAKE_PROFIT_PRICE,
+        bestBid: Number(q.bestBid),
+        creditPerShare: TAKE_PROFIT_CREDIT_PER_SHARE,
+        syntheticPayout,
+        pnl: position.pnl,
+        previousStatus,
+        reason: 'BEST_BID_REACHED_TAKE_PROFIT',
+      });
+      this.log(`${side}: paper TP reached at $${Number(q.bestBid).toFixed(3)}; credited $1.00 per share ($${syntheticPayout.toFixed(2)} synthetic payout).`);
+    }
+  }
+
+  markWindowCloseLosses(now) {
+    const account = this.accounts['5m'];
+    for (const position of account.positions) {
+      if (position.recoveryPlanId !== RECOVERY_PLAN_ID
+        || now < Number(position.windowEnd)
+        || (position.recoveryOutcomePnl != null
+          && Number.isFinite(Number(position.recoveryOutcomePnl)))) continue;
+      const totalSpend = Number(position.totalSpend ?? (position.cost + position.entryFees));
+      if (!Number.isFinite(totalSpend) || totalSpend <= 0) continue;
+      position.provisionalPayout = 0;
+      position.recoveryOutcomePnl = Number((-totalSpend).toFixed(8));
+      position.recoveryOutcomeAt = Number(position.windowEnd);
+      position.recoveryProvisional = true;
+      position.recoveryProvisionalAt = now;
+      this.audit(position.windowStart, {
+        type: 'PROVISIONAL_WINDOW_LOSS',
+        at: now,
+        side: position.side,
+        lotId: position.id,
+        provisionalPayout: 0,
+        lossAmount: totalSpend,
+        recoveryOutcomePnl: position.recoveryOutcomePnl,
+        reason: 'TAKE_PROFIT_NOT_REACHED_BY_WINDOW_CLOSE',
+      });
+      this.log(`${position.side}: no TP before window close; recorded $0 provisional payout and kept the position pending resolution.`);
+    }
+  }
+
+  recoveryState(now = this.now()) {
+    const account = this.accounts['5m'];
+    const trades = [...account.positions, ...account.history].map((trade) => {
+      if (trade.recoveryPlanId !== RECOVERY_PLAN_ID
+        || (trade.recoveryOutcomePnl != null
+          && Number.isFinite(Number(trade.recoveryOutcomePnl)))) return trade;
+      if (account.positions.includes(trade) && now >= Number(trade.windowEnd)) {
+        const spend = Number(trade.totalSpend ?? (trade.cost + trade.entryFees));
+        if (Number.isFinite(spend) && spend > 0) {
+          return {
+            ...trade,
+            recoveryPlanId: RECOVERY_PLAN_ID,
+            recoveryOutcomePnl: -spend,
+            recoveryOutcomeAt: Number(trade.windowEnd),
+            recoveryProvisional: true,
+          };
+        }
+      }
+      return trade;
+    });
+    return calculateRecoveryState(trades);
+  }
+
+  reconcileRecoveryOutcomes() {
+    const account = this.accounts['5m'];
+    for (const position of account.history) {
+      if (position.recoveryPlanId !== RECOVERY_PLAN_ID
+        || position.status !== 'RESOLVED'
+        || position.recoveryProvisional !== true
+        || position.pnl == null
+        || !Number.isFinite(Number(position.pnl))) continue;
+      const provisionalPnl = Number(position.recoveryOutcomePnl);
+      position.recoveryOutcomePnl = Number(position.pnl);
+      position.recoveryOutcomeAt = Number(position.windowEnd);
+      position.recoveryProvisional = false;
+      position.recoveryReconciledAt = this.now();
+      this.audit(position.windowStart, {
+        type: 'RECOVERY_RECONCILED',
+        at: this.now(),
+        side: position.side,
+        lotId: position.id,
+        provisionalPnl,
+        settlementPnl: Number(position.pnl),
+        adjustment: Number((position.pnl - provisionalPnl).toFixed(8)),
+        winner: position.winner,
+        reason: 'OFFICIAL_MARKET_RESOLUTION',
+      });
     }
   }
 
   async settle(now) {
     if (this.resetHold) return;
+    this.markWindowCloseLosses(now);
     await super.settle(now);
+    this.reconcileRecoveryOutcomes();
     for (const lot of this.accounts['5m'].history) {
       if (lot.status !== 'RESOLVED' || lot.exitReason) continue;
       lot.exitReason = 'MARKET_RESOLUTION';
@@ -732,17 +824,25 @@ class ClobDipStrategyBot extends CalibratedBot {
     for (const savedSchedule of Object.values(this.windowSchedules)) {
       const schedule = this.scheduleFor(savedSchedule.windowStart);
       for (const signal of schedule.signals || []) {
-        if (signal.status !== 'WAITING_FOR_BOOK'
+        if (!['WAITING_FOR_BOOK', 'RESTING_LIMIT'].includes(signal.status)
           || signal.executionVersion === STRATEGY.version) continue;
         signal.status = 'CANCELLED_STRATEGY_UPDATE';
         signal.closedAt = this.now();
-        signal.waitReason = 'SIGNAL_CREATED_BEFORE_RESTING_LIMIT_UPDATE';
+        signal.waitReason = 'SIGNAL_CREATED_BEFORE_RECOVERY_UPDATE';
+        this.audit(savedSchedule.windowStart, {
+          type: 'SIGNAL_CANCELLED',
+          at: signal.closedAt,
+          side: signal.side,
+          pattern: signal.pattern,
+          signalId: signal.id,
+          reason: signal.waitReason,
+        });
         migrated = true;
       }
     }
     if (migrated) {
       this.dirty = true;
-      this.log('Canceled unfilled signals from the previous execution rule; existing positions and history were preserved.');
+      this.log('Canceled unfilled signals from the previous entry rules; existing positions and history were preserved.');
     }
   }
 
@@ -841,6 +941,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       status: this.resetHold ? 'RUNNING_WITH_WARNINGS' : base.status,
       mode: 'PAPER',
       strategy: STRATEGY,
+      recovery: this.recoveryState(now),
       feed: { source: 'Polymarket CLOB market WebSocket books' },
       btcCandleFeed: feed,
       currentWindow,
@@ -861,13 +962,12 @@ ClobDipStrategyBot.CONFIRMED_RESET_COUNTS = CONFIRMED_RESET_COUNTS;
 ClobDipStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 ClobDipStrategyBot.CANDLE_MS = CANDLE_MS;
 ClobDipStrategyBot.MAX_SIGNAL_CANDLE_AGE_MS = MAX_SIGNAL_CANDLE_AGE_MS;
-ClobDipStrategyBot.RESTING_LIMIT_OFFSET = RESTING_LIMIT_OFFSET;
-ClobDipStrategyBot.FILL_CONFIRMATION_OFFSET = FILL_CONFIRMATION_OFFSET;
+ClobDipStrategyBot.RECOVERY_PLAN_ID = RECOVERY_PLAN_ID;
 ClobDipStrategyBot.quote = quote;
 ClobDipStrategyBot.feeSchedule = feeSchedule;
 ClobDipStrategyBot.takerFee = takerFee;
 ClobDipStrategyBot.signalsFor = signalsFor;
 ClobDipStrategyBot.planAllInBuy = planAllInBuy;
-ClobDipStrategyBot.planAllInLimitBuy = planAllInLimitBuy;
+ClobDipStrategyBot.calculateRecoveryState = calculateRecoveryState;
 
 module.exports = ClobDipStrategyBot;

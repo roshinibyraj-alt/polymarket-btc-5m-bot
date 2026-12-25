@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#091320">
-  <title>BTC Binance side-reversed paper bot</title>
+  <title>BTC candle recovery paper bot</title>
   <style>
     :root{color-scheme:dark;--bg:#091320;--panel:#132234;--panel2:#192d43;--line:#29445d;--text:#f4f8fc;--muted:#a4b7c9;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 50%);color:var(--text);font:600 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
@@ -28,7 +28,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC side-reversed bot</h1><div class="sub">Five-minute markets · Binance BTCUSDT 1-minute WebSocket · paper only</div></div>
+    <div><h1>BTC candle recovery bot</h1><div class="sub">Five-minute markets · Binance BTCUSDT 1-minute WebSocket · paper only</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
@@ -37,7 +37,10 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
+    <div class="metric"><label>Next trigger stake</label><strong id="nextStake">—</strong></div>
+    <div class="metric"><label>Recovery state</label><strong id="recoveryMode">—</strong></div>
   </section>
+  <div id="recoveryNote" class="notice" style="margin-bottom:9px">Recovery details loading</div>
 
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
@@ -47,12 +50,13 @@
     </div>
     <div class="grid">
       <div class="stat"><span>Binance WebSocket feed</span><b id="btcFeedStatus">—</b></div>
-      <div class="stat"><span>Resting entry limit</span><b>5¢ below first trigger ask</b></div>
-      <div class="stat"><span>Trigger size</span><b>Up to $200 all-in, fees included</b></div>
+      <div class="stat"><span>Entry execution</span><b>Paper FOK · full depth required</b></div>
+      <div class="stat"><span>Trigger size</span><b>$100 base · $200/$500 recovery, all-in</b></div>
       <div class="stat"><span>Trigger candles</span><b>Only candle #1 and #2 in each window</b></div>
       <div class="stat"><span>Candle delay limit</span><b>Block triggers over 90 seconds old</b></div>
       <div class="stat"><span>Direction</span><b>Green → UP · Red → DOWN</b></div>
-      <div class="stat"><span>Position exit</span><b>Hold until official resolution</b></div>
+      <div class="stat"><span>Position exit</span><b>TP $0.99 · recovery credits $1/share</b></div>
+      <div class="stat"><span>Recovery target</span><b>+$100; at −$700, $500 stakes target +$200</b></div>
     </div>
     <div class="sub" style="margin-top:10px"><b>Closed Binance 1-minute candles</b> · green ↑ · red ↓ · doji •</div>
     <div id="candles" class="candles" aria-live="polite"><div class="empty">Waiting for Binance candles</div></div>
@@ -85,10 +89,12 @@
         <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the first or second one-minute close in the five-minute window, a GREEN candle triggers UP.</small></div></div>
         <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the first or second one-minute close in the five-minute window, a RED candle triggers DOWN. A doji creates no trigger.</small></div></div>
         <div class="row"><div class="rowMain"><b>Freshness</b><small>Block a trigger if its source candle is more than 90 seconds old. Each eligible candle can trigger once; no Polymarket price filter applies.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Execution</b><small>Post a paper resting buy limit 5¢ below the first fresh trigger ask. Count it filled when the best ask reaches at least 1¢ below the limit; size is up to $200 all-in with the existing modeled fee schedule. Cancel unfilled limits at window close. This price-cross simulation does not model queue priority or matched depth and submits no live orders.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Exit</b><small>No stop loss or take profit. Positions settle at $1 per share for the resolved side, otherwise $0, less entry fees.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>Each of the first two candle signals is independent. The paper bot uses a full all-in FOK budget per trigger: $100 base, $200 while recovering a loss, and $500 after cumulative recovery loss reaches $700. The full budget must be available at the current ask levels, including modeled fees.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Take-profit</b><small>When a fresh best bid reaches $0.99, close the paper position and credit a synthetic $1 per share for strategy accounting. This does not model queue priority or guarantee a live fill.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Window close and recovery</b><small>If TP was not reached by window close, count a provisional $0 payout as a loss for next-window sizing and keep the position pending official resolution. Use $200 per trigger until cumulative recovery P&amp;L reaches +$100. If cumulative recovery P&amp;L reaches −$700, use $500 per trigger until it reaches +$200. Official settlement replaces the provisional result and recalculates the recovery tier.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Existing positions</b><small>Positions opened before this update remain in the ledger and continue to official resolution; the new TP and recovery plan applies to new entries.</small></div></div>
       </div>
-      <div class="notice" style="margin-top:8px">PAPER ONLY. Binance BTCUSDT is a reference feed, not the venue’s Chainlink settlement feed. Simulated fills and results are not guaranteed live outcomes.</div>
+      <div class="notice" style="margin-top:8px">PAPER ONLY. Binance BTCUSDT is a reference feed, not the venue’s Chainlink settlement feed. The $1-per-share TP credit is synthetic; simulated fills and results are not guaranteed live outcomes.</div>
     </details>
   </section>
   <div class="foot">PAPER ONLY · No signing or live order submission</div>
@@ -115,6 +121,7 @@
   }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},hold=s.resetHold;
+    const recovery=s.recovery||{};
     $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
     $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
     $('hold').hidden=!hold;
@@ -123,6 +130,11 @@
     $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';
     $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
+    $('nextStake').textContent=money(recovery.nextStakeAllIn);
+    $('recoveryMode').textContent=recovery.mode==='BASE'?'BASE':recovery.escalated?'$500 · HIGH LOSS':'$200 · RECOVERY';
+    $('recoveryNote').textContent=recovery.mode==='BASE'
+      ? `Base mode · ${money(recovery.nextStakeAllIn)} all-in per trigger.`
+      : `${recovery.mode==='HIGH_LOSS_RECOVERY'?'High-loss':'Recovery'} cycle net ${money(recovery.cycleNetPnl)} · target +${money(recovery.targetNetPnl)} · ${money(recovery.remainingToTarget)} remaining · ${recovery.provisionalOutcomeCount||0} provisional result(s).`;
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?'SIGNALS ACTIVE':'WINDOW CLOSED';
@@ -148,21 +160,21 @@
       return `<div class="candle ${tone}" title="${esc(color||'DOJI')} closed candle · O ${Number(c.open).toLocaleString()} · C ${Number(c.close).toLocaleString()}"><span class="time">${time(c.endAt)}</span><span class="candleMark" aria-hidden="true">${mark}</span><strong>${esc(color||'DOJI')}</strong><small>Closed</small></div>`;
     }).join(''):'<div class="empty">Waiting for closed Binance candles</div>';
     const signals=w.signals||[];
-    const pendingOrders=signals.filter(x=>x.status==='WAITING_FOR_BOOK'||x.status==='RESTING_LIMIT');
+    const pendingOrders=signals.filter(x=>x.status==='WAITING_FOR_BOOK');
     $('signalCount').textContent=String(pendingOrders.length)+' waiting';
     $('signals').innerHTML=signals.length?signals.slice(0,10).map(x=>{
       const state=String(x.status||'').replaceAll('_',' ');
-      const tone=x.status==='FILLED'?'green':x.status==='WAITING_FOR_BOOK'||x.status==='RESTING_LIMIT'?'amber':'muted';
-      const rem=x.status==='WAITING_FOR_BOOK'||x.status==='RESTING_LIMIT'?` · until ${time(x.expiresAt)}`:'';
-      const limit=x.restingLimitPrice!=null
-        ? ` · limit ${price(x.restingLimitPrice)} · fill if ask ≤ ${price(x.fillConfirmationAsk)}`
-        : '';
+      const tone=x.status==='FILLED'?'green':x.status==='WAITING_FOR_BOOK'?'amber':'muted';
+      const rem=x.status==='WAITING_FOR_BOOK'?` · until ${time(x.expiresAt)}`:'';
       const trigger=x.candleNumber?`Window candle #${x.candleNumber} · ${x.candleColor} → ${x.side}`:`${x.side} · ${x.pattern}`;
-      return `<div class="row"><div class="rowMain"><b>${esc(trigger)}</b><small>Closed ${time(x.candleEndAt)} · ${esc(x.waitReason||state)}${limit}${rem}</small></div><span class="${tone}">${esc(state)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(trigger)}</b><small>Closed ${time(x.candleEndAt)} · ${esc(x.waitReason||state)}${rem}</small></div><span class="${tone}">${esc(state)}</span></div>`;
     }).join(''):'<div class="empty">Waiting for a newly closed 1-minute candle pattern</div>';
     $('positions').innerHTML=(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl),sig=p.signal||{};
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(sig.pattern||'candle pattern')} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · holds to resolution</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      const state=p.recoveryProvisional?'Window ended · provisional $0 payout; awaiting resolution'
+        :p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution'
+          :p.recoveryPlanId?'TP at $0.99 · $1/share synthetic credit':'Legacy position · resolution only';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(sig.pattern||'candle pattern')} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · ${state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?(p.recoveryProvisional?'Provisional loss':'Unpriced'):money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} resolved`;
     $('history').innerHTML=(a.history||[]).length?a.history.slice(0,10).map(p=>
@@ -173,9 +185,10 @@
     $('reset').textContent=!r?'':r.mode==='archive_reset'?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} ledger · ${esc(r.archiveName||'archive saved')}.`:r.mode==='clear'?`Paper history permanently cleared · ${r.clearedClosed||0} closed trades and ${r.clearedOpen||0} open positions removed · fresh $${Number(r.initialCapital).toLocaleString()}.`:`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
     $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-24).reverse().map(e=>{
       const detail=e.type==='ENTRY'?`${Number(e.shares).toFixed(2)} shares at ${price(e.price)} · ask ${price(e.ask)} · $${Number(e.totalSpend).toFixed(2)} all-in`
-        :e.type==='LIMIT_PLACED'?`trigger ${price(e.triggerPrice)} · resting ${price(e.restingLimitPrice)} · fill ask ≤ ${price(e.fillConfirmationAsk)}`
-          :e.type==='LIMIT_CANCELLED'?`resting ${price(e.restingLimitPrice)} · ${esc(e.reason||'')}`
-            :e.type==='CANDLE_SIGNAL'?`${esc(e.pattern)} · candle closed ${time(e.candleEndAt)}`
+        :e.type==='TAKE_PROFIT'?`bid ${price(e.bestBid)} · synthetic $1/share · ${money(e.pnl)} net`
+          :e.type==='PROVISIONAL_WINDOW_LOSS'?`$0 provisional payout · ${money(-Number(e.lossAmount))} recovery loss`
+            :e.type==='RECOVERY_RECONCILED'?`provisional ${money(e.provisionalPnl)} → settlement ${money(e.settlementPnl)}`
+              :e.type==='CANDLE_SIGNAL'?`${esc(e.pattern)} · candle closed ${time(e.candleEndAt)}`
           :e.reason||'';
       return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||'BTC')} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
     }).join(''):'<div class="empty">No signals or fills yet</div>';
@@ -194,7 +207,7 @@
         const p=side.toLowerCase(),q=s.quotes?.[side];
         if(!q||n(q.bestAsk)==null){$(p+'Ask').textContent='—';$(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'WAITING'} · waiting for fresh book`;continue}
         $(p+'Ask').textContent=price(q.bestAsk);
-        $(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'—'} · ${Math.max(0,Number(s.now)-Number(q.exchangeAt))}ms old · resting limit checks ask cross`;
+        $(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'—'} · ${Math.max(0,Number(s.now)-Number(q.exchangeAt))}ms old · TP at $0.99 best bid`;
       }
     }catch(e){$('upQuoteMeta').textContent='CLOB reconnecting';$('downQuoteMeta').textContent='CLOB reconnecting'}
     finally{quoteBusy=false}
