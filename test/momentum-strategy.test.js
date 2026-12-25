@@ -97,14 +97,16 @@ function fixture({ now = START + 130_000 } = {}) {
 
 test('strategy is paper-only and follows Binance five-tick mean direction', () => {
   assert.equal(STRATEGY.id, MOMENTUM_PLAN_ID);
-  assert.equal(STRATEGY.version, 4);
+  assert.equal(STRATEGY.version, 5);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.observationMs, 30_000);
   assert.equal(STRATEGY.signalAverageTicks, 5);
   assert.equal(STRATEGY.entryAskMax, 0.50);
   assert.equal(STRATEGY.entryBudgetAllIn, 100);
-  assert.equal(STRATEGY.maxEntriesPerWindow, 1);
+  assert.equal(STRATEGY.maxEntriesPerWindow, null);
+  assert.equal(STRATEGY.allowMultipleEntriesPerWindow, true);
+  assert.match(STRATEGY.entryRearmRule, /becomes false and then qualifies again/);
   assert.equal(STRATEGY.executionOrderType, 'PAPER_MARKET_FOK');
   assert.match(STRATEGY.entryRule, /latest five distinct Binance BTCUSDT spot updates/);
   assert.match(STRATEGY.entryRule, /Do not use Polymarket midpoint movement/);
@@ -210,7 +212,7 @@ test('the trigger waits for ten distinct Binance ticks to form two five-tick mea
   assert.equal(result.reason, 'INSUFFICIENT_TEN_BINANCE_TICKS');
 });
 
-test('a full-$100 FOK enters once on a Binance mean trigger', () => {
+test('a full-$100 FOK enters on a Binance mean trigger and latches that side', () => {
   const f = fixture();
   f.tick('UP', 0.38, { oppositeMid: 0.62 });
   const account = f.bot.accounts['5m'];
@@ -226,10 +228,64 @@ test('a full-$100 FOK enters once on a Binance mean trigger', () => {
   assert.ok(position.momentum.btcMeanDelta > 0);
   assert.equal(f.bot.snapshot().currentWindow.momentum.status, 'ENTERED');
   assert.equal(f.bot.scheduleFor(START).entryUsed, true);
+  assert.equal(f.bot.snapshot().currentWindow.entriesOpen, true);
+  assert.equal(f.bot.snapshot().currentWindow.signalLatchedBySide.UP, true);
 
-  f.tick('DOWN', 0.38, { at: START + 131_000, oppositeMid: 0.62 });
-  assert.equal(account.positions.length, 1);
+  f.tick('UP', 0.38, { at: START + 131_000, oppositeMid: 0.62 });
+  assert.equal(account.positions.length, 1, 'same-side signal cannot repeat until it resets');
   assert.deepEqual(f.bot.snapshot().currentWindow.entriesBySide, { UP: 1, DOWN: 0 });
+});
+
+test('a side can re-enter after its price gate breaks and qualifies again', () => {
+  const f = fixture();
+  f.tick('UP', 0.38, { oppositeMid: 0.62 });
+  f.tick('UP', 0.495, { at: START + 131_000, oppositeMid: 0.505 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.snapshot().currentWindow.signalLatchedBySide.UP, false);
+  f.tick('UP', 0.38, { at: START + 132_000, oppositeMid: 0.62 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.deepEqual(f.bot.snapshot().currentWindow.entriesBySide, { UP: 2, DOWN: 0 });
+});
+
+test('a direction change resets the prior side and allows both sides in one window', () => {
+  const f = fixture();
+  f.tick('UP', 0.38, { oppositeMid: 0.62 });
+  const schedule = f.bot.scheduleFor(START);
+  for (let index = 1; index <= 10; index += 1) {
+    const at = START + 131_000 + index * 1000;
+    const btcPrice = 50_100 - index;
+    schedule.momentumSamples.push({ at, btcAt: at, btcPrice });
+  }
+  f.feed.currentPrice = 50_089;
+  f.tick('DOWN', 0.38, { at: START + 142_000, oppositeMid: 0.62 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 2);
+  assert.deepEqual(f.bot.snapshot().currentWindow.entriesBySide, { UP: 1, DOWN: 1 });
+  assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
+});
+
+test('a restored old one-entry window stays latched until its signal resets', () => {
+  const f = fixture();
+  f.tick('UP', 0.38, { oppositeMid: 0.62 });
+  const oldSchedule = JSON.parse(JSON.stringify(f.bot.scheduleFor(START)));
+  delete oldSchedule.signalLatchedBySide;
+  f.bot.windowSchedules[String(START)] = oldSchedule;
+  const migrated = f.bot.scheduleFor(START);
+  assert.equal(migrated.signalLatchedBySide.UP, true);
+  f.tick('UP', 0.38, { at: START + 131_000, oppositeMid: 0.62 });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+});
+
+test('a fresh quote with no ask cannot qualify as a zero-priced entry', () => {
+  const result = evaluateMomentum({
+    samples: momentumSamples({ btcStart: 50_000, btcEnd: 50_100 }),
+    windowStart: START,
+    windowEnd: START + 300_000,
+    now: START + 130_000,
+    upQuote: { bestBid: 0.4, bestAsk: null },
+    downQuote: { bestBid: 0.59, bestAsk: 0.61 },
+  });
+  assert.equal(result.status, 'WAITING');
+  assert.equal(result.reason, 'FRESH_CANDIDATE_SIDE_BOOK_REQUIRED');
 });
 
 test('an ask at $0.50 or higher is not bought', () => {

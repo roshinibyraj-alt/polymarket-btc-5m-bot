@@ -45,8 +45,8 @@
     <div class="progress"><i id="observeProgress"></i></div>
     <div id="observationNote" class="notice">30-second warm-up before entries</div>
     <div class="quotes" style="margin-top:8px">
-      <div class="side"><h3>UP · MID / ASK</h3><div id="upMid" class="price blue">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
-      <div class="side"><h3>DOWN · MID / ASK</h3><div id="downMid" class="price purple">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
+        <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
+        <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
     </div>
     <div class="grid">
       <div class="stat"><span>Signal side</span><b id="lagging">—</b></div>
@@ -57,6 +57,7 @@
       <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
       <div class="stat"><span>Fresh Binance ticks</span><b id="slope">—</b></div>
       <div class="stat"><span>Candidate ask</span><b id="persistence">—</b></div>
+      <div class="stat"><span>Entries this window · UP / DOWN</span><b id="entryCounts">0 / 0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance samples</span><b id="sampleCount">0</b></div>
       <div class="stat"><span>Entry execution</span><b>Paper FOK · full $100 depth</b></div>
@@ -92,7 +93,7 @@
         <div class="row"><div class="rowMain"><b>Warm-up</b><small>Wait 30 seconds after the five-minute window opens, then evaluate fresh Binance spot updates.</small></div></div>
         <div class="row"><div class="rowMain"><b>Binance signal</b><small>Compare the mean of the latest five distinct Binance BTCUSDT spot updates with the preceding five. Rising mean selects UP; falling mean selects DOWN; a flat mean does not trigger.</small></div></div>
         <div class="row"><div class="rowMain"><b>Lagging-side price</b><small>The Binance-selected side is eligible only when its live best ask is below $0.50. Polymarket prices do not provide momentum or direction signals.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry</b><small>At most one entry per window. Buy $100 all-in with a paper FOK only when fresh book depth supports the full budget and modeled fees; no partial fills.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>Multiple $100 all-in paper FOK entries are allowed. A side can re-enter only after its Binance direction or below-$0.50 ask condition breaks and later qualifies again. Full fresh-book depth is required; no partial fills.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit</b><small>No recovery ladder, take-profit, or stop-loss. Hold the position to official market resolution.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The bot records Binance tick timestamps, five-tick means, direction, candidate ask, and the decision reason.</small></div></div>
       </div>
@@ -123,8 +124,23 @@
     const d=pts.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${pts.at(-1).x} ${y1} L ${pts[0].x} ${y1} Z`);
   }
+  function quotePair(q, windowMatches){
+    if(!windowMatches||!q)return '— / —';
+    return `${price(q.bestBid)} / ${price(q.bestAsk)}`;
+  }
+  function quoteMeta(q, windowMatches, now){
+    if(!windowMatches)return 'No quote for this window';
+    if(!q)return 'Waiting for live CLOB book';
+    const updated=n(q.updatedAt),ageMs=updated==null?null:Math.max(0,now-updated);
+    if(ageMs==null)return 'Quote timestamp unavailable';
+    return `${ageMs<=3000?'Live':'STALE'} · updated ${Math.floor(ageMs/1000)}s ago`;
+  }
   function render(s){
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},m=w.momentum||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
+    const live=s.liveQuotes||{},quotes=live.quotes||{};
+    const sameWindow=!!w.start&&Number(live.windowStart)===Number(w.start);
+    const openInWindow=(a.positions||[]).some(p=>Number(p.windowStart)===Number(w.start)
+      &&['OPEN','AWAITING_RESOLUTION'].includes(p.status));
     $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
     $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
     $('hold').hidden=!hold;$('hold').textContent=hold?`${hold.reason} Ledger was not changed.`:'';
@@ -141,25 +157,28 @@
     $('observationNote').textContent=observing
       ? `Warm-up only · ${Math.max(0,30-(w.secondsElapsed||0))}s until momentum evaluation`
       : '30-second warm-up complete · rising five-tick Binance mean selects UP; falling selects DOWN';
-    $('phase').textContent=!w.start?'WAITING':observing?'OBSERVING':m.status==='ENTERED'?'POSITION OPEN':w.entriesOpen?'SCANNING':'WINDOW CLOSED';
-    $('phase').className='badge '+(m.status==='ENTERED'?'good':observing?'warn':w.entriesOpen?'good':'warn');
+    $('phase').textContent=!w.start?'WAITING':observing?'OBSERVING':w.entriesOpen?(openInWindow?'OPEN · SCANNING':'SCANNING'):'WINDOW CLOSED';
+    $('phase').className='badge '+(observing?'warn':w.entriesOpen?'good':'warn');
     $('momentumMode').textContent=hold?'PAUSED · RESET HOLD':m.status?`${m.status.replaceAll('_',' ')}`:'OBSERVING';
-    $('upMid').textContent=price(m.upMid);$('downMid').textContent=price(m.downMid);
-    $('upQuoteMeta').textContent=`Live ask ${price(s.liveQuotes?.UP?.bestAsk)} · candidate only if Binance mean rises`;
-    $('downQuoteMeta').textContent=`Live ask ${price(s.liveQuotes?.DOWN?.bestAsk)} · candidate only if Binance mean falls`;
+    $('upMid').textContent=quotePair(quotes.UP,sameWindow);$('downMid').textContent=quotePair(quotes.DOWN,sameWindow);
+    $('upQuoteMeta').textContent=`${quoteMeta(quotes.UP,sameWindow,n(live.now)||n(s.now)||Date.now())} · Binance direction only`;
+    $('downQuoteMeta').textContent=`${quoteMeta(quotes.DOWN,sameWindow,n(live.now)||n(s.now)||Date.now())} · Binance direction only`;
     $('lagging').textContent=m.candidateSide?`${m.candidateSide} · ask ${price(m.laggingAsk)}`:'—';
     $('leading').textContent=m.btcTrend||'—';
     $('currentGap').textContent=btcMoney(m.btcCurrentMean);$('projectedGap').textContent=btcMoney(m.btcPreviousMean);
     $('crossTime').textContent=n(m.btcMeanDelta)==null?'—':`${m.btcMeanDelta>=0?'+':''}${btcMoney(m.btcMeanDelta)}`;
     $('remaining').textContent=w.secondsRemaining==null?'—':`${w.secondsRemaining}s`;
+    $('entryCounts').textContent=`${w.entriesBySide?.UP||0} / ${w.entriesBySide?.DOWN||0}`;
     $('slope').textContent=`${m.binanceSampleCount||0} latest + ${m.binanceComparisonSampleCount||0} previous`;
-    $('persistence').textContent=price(m.laggingAsk);
+    $('persistence').textContent=price(sameWindow&&m.candidateSide?quotes[m.candidateSide]?.bestAsk:null);
     $('btcMove').textContent=`${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · ${feed.status||'waiting'}`;
     $('sampleCount').textContent=`${w.momentumSampleCount||m.sampleCount||0} · ${m.sampleSpanMs?Math.round(m.sampleSpanMs/1000)+'s span':'collecting'}`;
     const stateColor=m.status==='QUALIFIED'?'good':m.status==='ENTERED'?'good':m.status==='NO_TRADE'?'warn':'warn';
     $('decision').className=`notice ${stateColor}`;
     $('decision').textContent=observing?'No trade before 0:30. Collecting Binance BTC spot ticks.'
-      :`${m.status||'WAITING'} · ${reason(m.reason)||'waiting for Binance mean'}${m.candidateSide?` · ${m.candidateSide} ask ${price(m.laggingAsk)}`:''}`;
+      :m.status==='ENTERED'&&m.reason==='WAITING_FOR_SIGNAL_RESET'?'POSITION OPEN · scanning; this side must leave its qualifying state before another entry.'
+        :m.status==='ENTERED'?'POSITION OPEN · current CLOB bid/ask are shown above; Binance signal continues updating.'
+        :`${m.status||'WAITING'} · ${reason(m.reason)||'waiting for Binance mean'}${m.candidateSide?` · current ${m.candidateSide} ask ${price(sameWindow?quotes[m.candidateSide]?.bestAsk:null)}`:''}`;
     $('btcFeed').textContent=`Binance ${feed.status||'WAITING'} · BTC spot ${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · latest update ${time(feed.lastSuccessAt)} · fresh candidate-side book required`;
     $('evalCount').textContent=`${(w.momentumEvaluations||[]).length} recent`;
     const evaluations=w.momentumEvaluations||[];

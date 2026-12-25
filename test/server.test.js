@@ -77,7 +77,8 @@ test('dashboard explains the Binance mean strategy and excludes stale forecast r
   for (const text of [/BTC momentum paper bot/, /30-second warm-up/, /5-tick/,
     /latest five distinct Binance BTCUSDT spot updates/,
     /Rising mean selects UP; falling mean selects DOWN/,
-    /best ask is below \$0\.50/, /\$100 all-in/, /one entry per window/,
+    /best ask is below \$0\.50/, /\$100 all-in/, /Multiple \$100 all-in paper FOK entries/,
+    /condition breaks and later qualifies again/,
     /No recovery ladder, take-profit, or stop-loss/, /Binance BTCUSDT/, /official market resolution/,
     /Binance tick timestamps, five-tick means/, /PAPER ONLY/, /api\/audit/,
     /api\/dashboard-state/, /api\/live-quotes/, /Ledger not loaded/,
@@ -87,6 +88,15 @@ test('dashboard explains the Binance mean strategy and excludes stale forecast r
     /Forward shadow comparison/, /api\/shadow-audit/, /hard stop/,
     /No trade before 2:00/, /first-2m samples/]) assert.doesNotMatch(html, text);
   assert.match(html, /No trade before 0:30/);
+  assert.match(html, /UP · LIVE BID \/ ASK/);
+  assert.match(html, /DOWN · LIVE BID \/ ASK/);
+  assert.match(html, /Entries this window · UP \/ DOWN/);
+  assert.match(html, /quotePair\(quotes\.UP,sameWindow\)/);
+  assert.match(html, /quotePair\(quotes\.DOWN,sameWindow\)/);
+  assert.match(html, /OPEN · SCANNING/);
+  assert.match(html, /scanning; this side must leave its qualifying state/);
+  assert.doesNotMatch(html, /\$\('upMid'\)\.textContent=price\(m\.upMid\)/);
+  assert.doesNotMatch(html, /\$\('downMid'\)\.textContent=price\(m\.downMid\)/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</section>'), 'a card is the last dashboard content');
   assert.match(main.slice(main.lastIndexOf('<section')), /Current window audit[\s\S]*id="audit"/);

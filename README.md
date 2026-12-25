@@ -9,12 +9,12 @@ Paper only. The service does not sign or submit live orders and refuses to start
 - Compare the mean of the latest five distinct Binance spot updates with the preceding five. A rising mean selects UP; a falling mean selects DOWN; an exactly flat comparison does not trigger.
 - Use the selected side's current Polymarket best ask only as the price gate; it must be below `$0.50`. Polymarket midpoint movement, token-price slopes, crossover projections, and candle colors do not affect the signal.
 - Require a fresh candidate-side order book for execution.
-- Enter at most once per window, using a `$100` all-in paper market FOK including modeled fees. Require visible asks for the full amount; do not partially fill.
+- Each side may enter multiple times in a window, one `$100` all-in paper market FOK per qualifying signal. After an entry, that side must stop qualifying because its Binance direction changes or its ask reaches `$0.50` or higher, then qualify again before re-entry. Require visible asks for the full amount; do not partially fill.
 - Do not use a recovery ladder, take-profit, or stop-loss. Hold to official market resolution.
 
 ## Signals and audit
 
-- `/api/state` and `/api/dashboard-state` expose the latest and previous Binance five-tick means, mean direction, candidate side, live candidate ask, and skip reason.
+- `/api/state` and `/api/dashboard-state` expose the latest and previous Binance five-tick means, mean direction, candidate side, live candidate ask, per-side re-entry latches, and skip reason.
 - `/api/audit` includes decision-time Binance spot ticks and timestamps, any fresh UP/DOWN quotes observed with those samples, and entry evidence.
 - Binance BTCUSDT is a reference signal, not Polymarket's Chainlink settlement source. Paper fills do not guarantee live execution or results.
 

@@ -29,7 +29,7 @@ const PRICE_EPS = 1e-9;
 
 const STRATEGY = Object.freeze({
   id: MOMENTUM_PLAN_ID,
-  version: 4,
+  version: 5,
   name: 'BTC 5m · Binance spot mean direction',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -40,14 +40,16 @@ const STRATEGY = Object.freeze({
   signalAverageTicks: SIGNAL_AVERAGE_TICKS,
   entryAskMax: ENTRY_ASK_MAX,
   entryBudgetAllIn: BASE_STAKE_ALL_IN,
-  maxEntriesPerWindow: 1,
+  maxEntriesPerWindow: null,
+  allowMultipleEntriesPerWindow: true,
+  entryRearmRule: 'Each side may enter again only after its Binance direction or below-$0.50 ask condition becomes false and then qualifies again.',
   maxQuoteAgeMs: MAX_QUOTE_AGE_MS,
   maxBtcMessageAgeMs: MAX_BTC_MESSAGE_AGE_MS,
   executionOrderType: 'PAPER_MARKET_FOK',
   btcSource: 'Binance BTCUSDT live 1-minute kline WebSocket spot updates',
   tokenPriceSource: 'Polymarket CLOB best ask and depth for eligibility and paper execution only',
-  entryRule: 'After a 30-second window warm-up, compare the mean of the latest five distinct Binance BTCUSDT spot updates with the mean of the preceding five. If the latest mean is higher, the candidate is UP; if lower, the candidate is DOWN; if equal, do not enter. Buy that candidate only when its current live Polymarket best ask is below $0.50. Do not use Polymarket midpoint movement, token-price slopes, projections, or candle colors as signal filters. At most one entry per window.',
-  execution: 'One $100 all-in paper market FOK per qualifying window. The Binance-selected side must have a fresh best ask below $0.50 and visible ask depth must support the full budget including modeled fees. No live orders.',
+  entryRule: 'After a 30-second window warm-up, compare the mean of the latest five distinct Binance BTCUSDT spot updates with the mean of the preceding five. If the latest mean is higher, the candidate is UP; if lower, the candidate is DOWN; if equal, do not enter. Buy that candidate only when its current live Polymarket best ask is below $0.50. Do not use Polymarket midpoint movement, token-price slopes, projections, or candle colors as signal filters. Multiple $100 entries are allowed after a side-specific signal resets and qualifies again.',
+  execution: 'Each qualifying reset-and-rearm signal may open a $100 all-in paper market FOK. The Binance-selected side must have a fresh best ask below $0.50 and visible ask depth must support the full budget including modeled fees. No live orders.',
   exitRule: 'No recovery ladder, take-profit, or stop-loss. Hold the paper position through the five-minute window and close it at official market resolution.',
   warning: 'PAPER ONLY. Binance BTCUSDT spot direction is not Polymarket’s Chainlink settlement source. Simulated fills do not guarantee live execution or profit.',
 });
@@ -205,7 +207,7 @@ function evaluateMomentum({
   const side = btcTrend === 'NEUTRAL' ? null : btcTrend;
   const candidateQuote = side === 'UP' ? upQuote : side === 'DOWN' ? downQuote : null;
   const sideMid = midpoint(candidateQuote);
-  const sideAsk = Number(candidateQuote?.bestAsk);
+  const sideAsk = candidateQuote?.bestAsk == null ? null : Number(candidateQuote.bestAsk);
   const shared = {
     ...sampleState,
     btcTrend,
@@ -220,7 +222,7 @@ function evaluateMomentum({
   if (btcTrend === 'NEUTRAL') {
     return { ...shared, reason: 'BINANCE_FIVE_TICK_MEAN_FLAT' };
   }
-  if (!candidateQuote || !Number.isFinite(sideAsk)) {
+  if (!candidateQuote || sideAsk == null || !Number.isFinite(sideAsk)) {
     return { ...shared, status: 'WAITING', reason: 'FRESH_CANDIDATE_SIDE_BOOK_REQUIRED' };
   }
   if (!(sideAsk < ENTRY_ASK_MAX)) {
@@ -293,6 +295,7 @@ class MomentumStrategyBot extends CalibratedBot {
         windowEnd: Number(windowStart) + WINDOW_MS,
         entryCountsBySide: { UP: 0, DOWN: 0 },
         entryUsed: false,
+        signalLatchedBySide: { UP: false, DOWN: false },
         momentumSamples: [],
         momentumEvaluations: [],
         momentumState: null,
@@ -305,6 +308,27 @@ class MomentumStrategyBot extends CalibratedBot {
     schedule.windowEnd ||= Number(windowStart) + WINDOW_MS;
     schedule.entryCountsBySide ||= { UP: 0, DOWN: 0 };
     schedule.entryUsed ||= false;
+    if (!schedule.signalLatchedBySide
+      || typeof schedule.signalLatchedBySide !== 'object') {
+      const latched = { UP: false, DOWN: false };
+      const priorEntry = schedule.audit?.filter((event) => event.type === 'MOMENTUM_ENTRY')
+        .at(-1);
+      if (SIDES.includes(priorEntry?.side)) {
+        latched[priorEntry.side] = true;
+      } else if (schedule.entryUsed) {
+        for (const side of SIDES) {
+          latched[side] = Number(schedule.entryCountsBySide[side]) > 0;
+        }
+        if (!latched.UP && !latched.DOWN) {
+          const account = this.accounts['5m'];
+          const priorTrade = [...(account.positions || []), ...(account.history || [])]
+            .filter((trade) => Number(trade.windowStart) === Number(windowStart))
+            .at(-1);
+          if (SIDES.includes(priorTrade?.side)) latched[priorTrade.side] = true;
+        }
+      }
+      schedule.signalLatchedBySide = latched;
+    }
     schedule.momentumSamples ||= [];
     schedule.momentumEvaluations ||= [];
     schedule.audit ||= [];
@@ -428,6 +452,23 @@ class MomentumStrategyBot extends CalibratedBot {
     });
   }
 
+  resetSignalLatches(schedule, momentum) {
+    if (momentum.btcTrend === 'UP') {
+      schedule.signalLatchedBySide.DOWN = false;
+      if (momentum.reason === 'BINANCE_DIRECTION_SIDE_NOT_BELOW_0_50') {
+        schedule.signalLatchedBySide.UP = false;
+      }
+    } else if (momentum.btcTrend === 'DOWN') {
+      schedule.signalLatchedBySide.UP = false;
+      if (momentum.reason === 'BINANCE_DIRECTION_SIDE_NOT_BELOW_0_50') {
+        schedule.signalLatchedBySide.DOWN = false;
+      }
+    } else if (momentum.btcTrend === 'NEUTRAL') {
+      schedule.signalLatchedBySide.UP = false;
+      schedule.signalLatchedBySide.DOWN = false;
+    }
+  }
+
   consider(timeframe, now) {
     if (this.resetHold || timeframe !== '5m') return;
     const record = this.records['5m'];
@@ -468,16 +509,6 @@ class MomentumStrategyBot extends CalibratedBot {
       record.status = `Observing first 30 seconds · ${schedule.momentumSamples.length} paired samples`;
       return;
     }
-    if (schedule.entryUsed) {
-      schedule.momentumState = {
-        ...(schedule.momentumState || {}),
-        status: 'ENTERED',
-        reason: 'ONE_ENTRY_PER_WINDOW',
-        evaluatedAt: now,
-      };
-      record.status = 'Momentum entry used · holding to official resolution';
-      return;
-    }
     if (!this.candleFeedFresh(now)) {
       schedule.momentumState = {
         status: 'WAITING',
@@ -503,7 +534,17 @@ class MomentumStrategyBot extends CalibratedBot {
       btcSnapshot: currentWindow,
     });
     this.recordMomentumEvaluation(schedule, momentum, now);
+    this.resetSignalLatches(schedule, momentum);
     if (momentum.status === 'QUALIFIED') {
+      if (schedule.signalLatchedBySide[momentum.laggingSide]) {
+        schedule.momentumState = {
+          ...momentum,
+          status: 'ENTERED',
+          reason: 'WAITING_FOR_SIGNAL_RESET',
+        };
+        record.status = 'Position open · waiting for a fresh signal reset';
+        return;
+      }
       this.tryEntry(market, momentum.laggingSide, momentum, now, schedule);
     } else if (momentum.status === 'WAITING') {
       record.status = momentum.reason === 'INSUFFICIENT_30S_MOMENTUM_SAMPLES'
@@ -609,6 +650,7 @@ class MomentumStrategyBot extends CalibratedBot {
     account.positions.unshift(position);
     schedule.entryUsed = true;
     schedule.entryCountsBySide[side] += 1;
+    schedule.signalLatchedBySide[side] = true;
     schedule.momentumState = { ...momentum, status: 'ENTERED', reason: 'BINANCE_MEAN_TRIGGER_FILLED' };
     this.audit(market.start, {
       type: 'MOMENTUM_ENTRY',
@@ -757,9 +799,10 @@ class MomentumStrategyBot extends CalibratedBot {
       secondsElapsed: Math.floor(elapsed / 1000),
       secondsRemaining: Math.max(0, Math.ceil((Number(market.end) - now) / 1000)),
       entriesOpen: !this.resetHold && elapsed >= OBSERVATION_MS
-        && now < Number(market.end) && !schedule?.entryUsed,
+        && now < Number(market.end),
       status: record.status,
       entriesBySide: schedule?.entryCountsBySide || { UP: 0, DOWN: 0 },
+      signalLatchedBySide: schedule?.signalLatchedBySide || { UP: false, DOWN: false },
       momentum: schedule?.momentumState || {
         status: elapsed < OBSERVATION_MS ? 'OBSERVING' : 'WAITING',
         reason: elapsed < OBSERVATION_MS ? 'FIRST_30_SECONDS' : 'WAITING_FOR_BOOK',
