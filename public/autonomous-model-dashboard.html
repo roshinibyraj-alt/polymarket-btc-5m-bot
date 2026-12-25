@@ -47,7 +47,7 @@
     </div>
     <div class="grid">
       <div class="stat"><span>Binance WebSocket feed</span><b id="btcFeedStatus">—</b></div>
-      <div class="stat"><span>Entry price</span><b>No price filter</b></div>
+      <div class="stat"><span>Resting entry limit</span><b>5¢ below first trigger ask</b></div>
       <div class="stat"><span>Trigger size</span><b>Up to $200 all-in, fees included</b></div>
       <div class="stat"><span>Trigger candles</span><b>Only candle #1 and #2 in each window</b></div>
       <div class="stat"><span>Candle delay limit</span><b>Block triggers over 90 seconds old</b></div>
@@ -85,7 +85,7 @@
         <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the first or second one-minute close in the five-minute window, a GREEN candle triggers UP.</small></div></div>
         <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the first or second one-minute close in the five-minute window, a RED candle triggers DOWN. A doji creates no trigger.</small></div></div>
         <div class="row"><div class="rowMain"><b>Freshness</b><small>Block a trigger if its source candle is more than 90 seconds old. Each eligible candle can trigger once; no Polymarket price filter applies.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Execution</b><small>Paper fill-or-kill sweep of visible asks at any price. At least $199.99 of the $200 all-in budget must be executable, including modeled fees. No live order submission.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Execution</b><small>Post a paper resting buy limit 5¢ below the first fresh trigger ask. Count it filled when the best ask reaches at least 1¢ below the limit; size is up to $200 all-in with the existing modeled fee schedule. Cancel unfilled limits at window close. This price-cross simulation does not model queue priority or matched depth and submits no live orders.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit</b><small>No stop loss or take profit. Positions settle at $1 per share for the resolved side, otherwise $0, less entry fees.</small></div></div>
       </div>
       <div class="notice" style="margin-top:8px">PAPER ONLY. Binance BTCUSDT is a reference feed, not the venue’s Chainlink settlement feed. Simulated fills and results are not guaranteed live outcomes.</div>
@@ -148,13 +148,17 @@
       return `<div class="candle ${tone}" title="${esc(color||'DOJI')} closed candle · O ${Number(c.open).toLocaleString()} · C ${Number(c.close).toLocaleString()}"><span class="time">${time(c.endAt)}</span><span class="candleMark" aria-hidden="true">${mark}</span><strong>${esc(color||'DOJI')}</strong><small>Closed</small></div>`;
     }).join(''):'<div class="empty">Waiting for closed Binance candles</div>';
     const signals=w.signals||[];
-    $('signalCount').textContent=String(signals.filter(x=>x.status==='WAITING_FOR_BOOK').length)+' waiting';
+    const pendingOrders=signals.filter(x=>x.status==='WAITING_FOR_BOOK'||x.status==='RESTING_LIMIT');
+    $('signalCount').textContent=String(pendingOrders.length)+' waiting';
     $('signals').innerHTML=signals.length?signals.slice(0,10).map(x=>{
       const state=String(x.status||'').replaceAll('_',' ');
-      const tone=x.status==='FILLED'?'green':x.status==='WAITING_FOR_BOOK'?'amber':'muted';
-      const rem=x.status==='WAITING_FOR_BOOK'?` · until ${time(x.expiresAt)}`:'';
+      const tone=x.status==='FILLED'?'green':x.status==='WAITING_FOR_BOOK'||x.status==='RESTING_LIMIT'?'amber':'muted';
+      const rem=x.status==='WAITING_FOR_BOOK'||x.status==='RESTING_LIMIT'?` · until ${time(x.expiresAt)}`:'';
+      const limit=x.restingLimitPrice!=null
+        ? ` · limit ${price(x.restingLimitPrice)} · fill if ask ≤ ${price(x.fillConfirmationAsk)}`
+        : '';
       const trigger=x.candleNumber?`Window candle #${x.candleNumber} · ${x.candleColor} → ${x.side}`:`${x.side} · ${x.pattern}`;
-      return `<div class="row"><div class="rowMain"><b>${esc(trigger)}</b><small>Closed ${time(x.candleEndAt)} · ${esc(x.waitReason||state)}${rem}</small></div><span class="${tone}">${esc(state)}</span></div>`;
+      return `<div class="row"><div class="rowMain"><b>${esc(trigger)}</b><small>Closed ${time(x.candleEndAt)} · ${esc(x.waitReason||state)}${limit}${rem}</small></div><span class="${tone}">${esc(state)}</span></div>`;
     }).join(''):'<div class="empty">Waiting for a newly closed 1-minute candle pattern</div>';
     $('positions').innerHTML=(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl),sig=p.signal||{};
@@ -168,8 +172,10 @@
     const r=s.ledgerReset;
     $('reset').textContent=!r?'':r.mode==='archive_reset'?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} ledger · ${esc(r.archiveName||'archive saved')}.`:r.mode==='clear'?`Paper history permanently cleared · ${r.clearedClosed||0} closed trades and ${r.clearedOpen||0} open positions removed · fresh $${Number(r.initialCapital).toLocaleString()}.`:`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
     $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-24).reverse().map(e=>{
-      const detail=e.type==='ENTRY'?`${Number(e.shares).toFixed(2)} shares at ${price(e.price)} · $${Number(e.totalSpend).toFixed(2)} all-in`
-        :e.type==='CANDLE_SIGNAL'?`${esc(e.pattern)} · candle closed ${time(e.candleEndAt)}`
+      const detail=e.type==='ENTRY'?`${Number(e.shares).toFixed(2)} shares at ${price(e.price)} · ask ${price(e.ask)} · $${Number(e.totalSpend).toFixed(2)} all-in`
+        :e.type==='LIMIT_PLACED'?`trigger ${price(e.triggerPrice)} · resting ${price(e.restingLimitPrice)} · fill ask ≤ ${price(e.fillConfirmationAsk)}`
+          :e.type==='LIMIT_CANCELLED'?`resting ${price(e.restingLimitPrice)} · ${esc(e.reason||'')}`
+            :e.type==='CANDLE_SIGNAL'?`${esc(e.pattern)} · candle closed ${time(e.candleEndAt)}`
           :e.reason||'';
       return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||'BTC')} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
     }).join(''):'<div class="empty">No signals or fills yet</div>';
@@ -188,7 +194,7 @@
         const p=side.toLowerCase(),q=s.quotes?.[side];
         if(!q||n(q.bestAsk)==null){$(p+'Ask').textContent='—';$(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'WAITING'} · waiting for fresh book`;continue}
         $(p+'Ask').textContent=price(q.bestAsk);
-        $(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'—'} · ${Math.max(0,Number(s.now)-Number(q.exchangeAt))}ms old · no price filter`;
+        $(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'—'} · ${Math.max(0,Number(s.now)-Number(q.exchangeAt))}ms old · resting limit checks ask cross`;
       }
     }catch(e){$('upQuoteMeta').textContent='CLOB reconnecting';$('downQuoteMeta').textContent='CLOB reconnecting'}
     finally{quoteBusy=false}

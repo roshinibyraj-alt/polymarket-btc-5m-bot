@@ -8,8 +8,10 @@ Paper only. The service does not sign or submit live orders and refuses to start
 - Use the Binance BTCUSDT 1-minute kline WebSocket for live candle updates. Binance's public REST kline endpoint only seeds recent closed candles on startup.
 - In each Polymarket 5-minute window, only the first and second 1-minute candle closes can trigger independently: a GREEN candle buys UP, a RED candle buys DOWN, and a doji does not trigger. For example, two green closes can trigger UP twice; a green first close followed by a red second close can trigger UP then DOWN.
 - Block signal creation and entry when the source candle is more than 90 seconds past its close. The dashboard reports WebSocket health and the latest closed candle's age; the audit records the exact source candle and blocked stale matches.
-- Each eligible candle signal may fill once while current (until the next 1-minute candle closes or the 5-minute market ends), with no ask-price ceiling.
-- Each eligible candle requests up to `$200` total spend, including modeled taker fees. There is no Polymarket entry-price filter. The paper bot fill-or-kill sweeps visible asks at any price, and fills only when the full budget is available; otherwise the signal waits for enough visible depth until it expires.
+- Each eligible candle signal posts a paper resting buy limit exactly `$0.05` below the first fresh UP/DOWN ask observed after the signal.
+- The paper model counts the resting order filled when the best ask reaches at least `$0.01` below that limit, and records the fill at the resting limit price. Each fill uses up to `$200` all-in including the existing modeled fee schedule.
+- Unfilled resting limits are canceled at the end of their 5-minute window. A resting limit survives Binance feed staleness after placement, but no signal can post one if the closed candle is already more than 90 seconds old.
+- This is a price-cross paper assumption: it does not model exchange queue priority, actual matched quantity, or historical depth at the limit, and it does not submit live orders.
 - Candle #1 and #2 are independent opportunities; each can create at most one trigger in its window.
 - There is no intrawindow stop-loss or take-profit. Positions remain open to official market resolution and settle at `$1/share` for the winning side or `$0/share` otherwise, less entry fees.
 
@@ -17,7 +19,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 - Binance BTCUSDT candles are a reference signal source, not Polymarket's Chainlink settlement feed.
 - The dashboard shows recent closed one-minute candles as green/red directional marks, Binance WebSocket health, signal timestamps/status, Polymarket asks, entries, paper fills, and window audit.
-- The `$200` all-in value is a maximum paper-order budget, not a guaranteed fill. Fees use the market's reported fee schedule. The simulation uses visible book depth and cannot guarantee live execution.
+- The `$200` all-in value is a maximum paper-order budget. Fees use the market's reported fee schedule. The resting-limit paper model does not guarantee that a live order would receive the same fill.
 - Positions and resolved P&L are paper records, not evidence of future profitability.
 
 ## Paper ledger

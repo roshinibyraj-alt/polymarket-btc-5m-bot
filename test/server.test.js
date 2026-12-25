@@ -75,7 +75,9 @@ test('dashboard explains Binance side-reversed strategy and excludes obsolete pr
   const html = await response.text();
   assert.equal(response.status, 200);
   for (const text of [/BTC side-reversed bot/, /Binance BTCUSDT 1-minute WebSocket/,
-    /Only candle #1 and #2 in each window/, /No price filter/, /\$200 all-in, fees included/,
+    /Only candle #1 and #2 in each window/, /5¢ below first trigger ask/,
+    /at least 1¢ below the limit/, /Cancel unfilled limits at window close/,
+    /\$200 all-in, fees included/,
     /Green → UP · Red → DOWN/, /Hold until official resolution/,
     /No stop loss or take profit/, /At the first or second one-minute close/,
     /Closed Binance 1-minute candles/, /Block triggers over 90 seconds old/,

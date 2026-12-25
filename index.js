@@ -186,6 +186,7 @@ async function initializeLedger(bot, store, stateDir, approval) {
         bot.holdForReset({ previousClosed: null, previousOpen: null, reason: `${unrecognized} ${error.message}` });
         return;
       }
+      if (bot.dirty) await bot.flushLedger();
       if (bot.ledgerReset?.clearPending) await completeClear(bot, store);
       return;
     }

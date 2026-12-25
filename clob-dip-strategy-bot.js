@@ -13,6 +13,8 @@ const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const SIDES = Object.freeze(['UP', 'DOWN']);
 const CANDLE_MS = 60_000;
 const MAX_SIGNAL_CANDLE_AGE_MS = 90_000;
+const RESTING_LIMIT_OFFSET = 0.05;
+const FILL_CONFIRMATION_OFFSET = 0.01;
 const EPS = 1e-7;
 const PRICE_EPS = 1e-9;
 const MAX_QUOTE_AGE_MS = 3000;
@@ -22,8 +24,8 @@ const MIN_BUDGET_REMAINDER = 0.01;
 
 const STRATEGY = Object.freeze({
   id: 'invented-btc5m-binance-1m-samecolor-first-second-200-allin-v2',
-  version: 9,
-  name: 'BTC 5m · Binance 1m side-reversed · candles 1&2 · $200 all-in',
+  version: 10,
+  name: 'BTC 5m · Binance 1m · resting dip limit · $200 all-in',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
@@ -34,11 +36,14 @@ const STRATEGY = Object.freeze({
   candleSource: 'Binance BTCUSDT 1-minute kline WebSocket',
   triggerCandles: Object.freeze([1, 2]),
   sideByCandleColor: Object.freeze({ GREEN: 'UP', RED: 'DOWN' }),
-  executionOrderType: 'PAPER_MARKET_FOK',
+  executionOrderType: 'PAPER_RESTING_LIMIT',
+  restingLimitOffset: RESTING_LIMIT_OFFSET,
+  fillConfirmationOffset: FILL_CONFIRMATION_OFFSET,
+  cancelRestingAtWindowClose: true,
   entryRule: 'In each BTC 5-minute Polymarket window, evaluate only the first and second closed Binance BTCUSDT 1-minute candles. Each close independently triggers the same-direction side: GREEN triggers UP and RED triggers DOWN; a doji does not trigger. There is no Polymarket entry-price filter. Block any trigger when its source candle is more than 90 seconds old. Each eligible close can create one independent trigger.',
-  execution: 'Paper fill-or-kill sweep of visible CLOB asks at any price. Each trigger has a $200 maximum total spend including modeled taker fees; at least $199.99 must be executable from visible depth or the trigger remains pending. No live orders.',
+  execution: 'For each candle signal, post a paper resting buy limit $0.05 below the first fresh trigger ask. Treat it as filled at the limit when the best ask reaches at least $0.01 below that limit. Each order spends up to $200 all-in including modeled fees; an unfilled order is canceled at window close. Paper price-cross assumption only; no live orders.',
   exitRule: 'No intrawindow stop or take-profit. Hold each paper position until the BTC 5-minute market officially resolves; winning shares settle at $1 and losing shares at $0.',
-  warning: 'Paper simulation only. Binance BTCUSDT is a reference feed and may differ from Polymarket’s Chainlink settlement source. Trigger prices are not guaranteed fills.',
+  warning: 'Paper simulation only. A full limit fill is assumed on the configured ask cross; queue priority and matched depth are not modeled. Binance BTCUSDT is a reference feed and may differ from Polymarket’s Chainlink settlement source.',
 });
 
 function emptyAccount() {
@@ -129,6 +134,33 @@ function planAllInBuy({ quote: q, availableDepth, budget, fees }) {
   };
 }
 
+function planAllInLimitBuy({ price, budget, fees }) {
+  if (!Number.isFinite(price) || price <= 0 || price >= 1
+    || !Number.isFinite(budget) || budget <= 0
+    || !fees || !Number.isFinite(fees.rate) || fees.rate < 0 || fees.rate > 1
+    || !Number.isFinite(fees.exponent) || fees.exponent < 0) return null;
+  const unitFee = fees.rate * Math.pow(price * (1 - price), fees.exponent);
+  let shares = Math.floor(Math.max(0, budget - 0.00002) / (price + unitFee) * 1_000_000) / 1_000_000;
+  let fee = takerFee(shares, price, fees);
+  while (shares > EPS && shares * price + fee > budget + PRICE_EPS) {
+    shares = Math.max(0, shares - 0.000001);
+    fee = takerFee(shares, price, fees);
+  }
+  if (shares <= EPS) return null;
+  const cost = Number((shares * price).toFixed(8));
+  const totalSpend = Number((cost + fee).toFixed(5));
+  if (totalSpend > budget + PRICE_EPS || budget - totalSpend > MIN_BUDGET_REMAINDER) return null;
+  return {
+    shares,
+    cost,
+    fees: fee,
+    totalSpend,
+    budget,
+    fills: [{ price, shares, fee }],
+    entryPrice: price,
+  };
+}
+
 class ClobDipStrategyBot extends CalibratedBot {
   constructor(options = {}) {
     super(options);
@@ -173,6 +205,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     if (!this.windowSchedules[key]) {
       this.windowSchedules[key] = {
         windowStart: Number(windowStart),
+        windowEnd: Number(windowStart) + STRATEGY.windowDurationMs,
         entryCountsBySide: { UP: 0, DOWN: 0 },
         lastProcessedCandleEndAt: Number(windowStart) - CANDLE_MS,
         candleChecks: [],
@@ -183,6 +216,7 @@ class ClobDipStrategyBot extends CalibratedBot {
       for (const old of keys.slice(MAX_AUDIT_WINDOWS)) delete this.windowSchedules[old];
     }
     const schedule = this.windowSchedules[key];
+    schedule.windowEnd ||= Number(windowStart) + STRATEGY.windowDurationMs;
     schedule.entryCountsBySide ||= { UP: 0, DOWN: 0 };
     schedule.candleChecks ||= [];
     schedule.signals ||= [];
@@ -312,9 +346,10 @@ class ClobDipStrategyBot extends CalibratedBot {
           feedMessageAt,
           candleEndAt: endAt,
           createdAt: now,
-          expiresAt: Math.min(Number(market.end), endAt + CANDLE_MS),
+          expiresAt: Number(market.end),
+          executionVersion: STRATEGY.version,
           status: 'WAITING_FOR_BOOK',
-          waitReason: 'WAITING_FOR_FRESH_ASK_BOOK',
+          waitReason: 'WAITING_TO_POST_RESTING_LIMIT',
         };
         schedule.signals.push(signal);
         this.audit(market.start, {
@@ -332,27 +367,39 @@ class ClobDipStrategyBot extends CalibratedBot {
     }
     if (changed) {
       schedule.signals = schedule.signals
-        .filter((signal) => signal.status === 'WAITING_FOR_BOOK' || now - signal.createdAt < 30 * CANDLE_MS)
+        .filter((signal) => signal.status === 'WAITING_FOR_BOOK'
+          || signal.status === 'RESTING_LIMIT'
+          || now - signal.createdAt < 30 * CANDLE_MS)
         .slice(-MAX_WINDOW_SIGNALS);
       this.dirty = true;
     }
   }
 
-  expireSignals(market, now, schedule) {
+  expireSignals(now, schedule) {
+    const windowEnd = Number(schedule.windowEnd)
+      || Number(schedule.windowStart) + STRATEGY.windowDurationMs;
+    if (now < windowEnd) return;
     for (const signal of schedule.signals) {
-      if (signal.status !== 'WAITING_FOR_BOOK') continue;
-      if (now >= Number(signal.expiresAt) || now >= Number(market.end)) {
-        signal.status = 'EXPIRED';
-        signal.closedAt = now;
-        this.audit(market.start, {
-          type: 'SIGNAL_EXPIRED',
-          at: now,
-          side: signal.side,
-          pattern: signal.pattern,
-          signalId: signal.id,
-          reason: 'CANDLE_TRIGGER_EXPIRED',
-        });
-      }
+      if (signal.status !== 'WAITING_FOR_BOOK' && signal.status !== 'RESTING_LIMIT') continue;
+      const wasResting = signal.status === 'RESTING_LIMIT';
+      signal.status = wasResting ? 'CANCELLED_WINDOW_END' : 'EXPIRED';
+      signal.closedAt = now;
+      signal.waitReason = 'WINDOW_CLOSED';
+      this.audit(schedule.windowStart, {
+        type: wasResting ? 'LIMIT_CANCELLED' : 'SIGNAL_EXPIRED',
+        at: now,
+        side: signal.side,
+        pattern: signal.pattern,
+        signalId: signal.id,
+        restingLimitPrice: signal.restingLimitPrice ?? null,
+        reason: 'WINDOW_CLOSED',
+      });
+    }
+  }
+
+  expireElapsedOrders(now) {
+    for (const schedule of Object.values(this.windowSchedules)) {
+      this.expireSignals(now, schedule);
     }
   }
 
@@ -360,6 +407,7 @@ class ClobDipStrategyBot extends CalibratedBot {
     if (this.resetHold || timeframe !== '5m') return;
     const record = this.records['5m'];
     const market = record?.market;
+    this.expireElapsedOrders(now);
     if (!market || now < Number(market.start) || now >= Number(market.end)
       || market.raw?.closed || market.raw?.acceptingOrders === false) {
       if (record) record.status = 'Waiting for the current open BTC five-minute market.';
@@ -368,14 +416,16 @@ class ClobDipStrategyBot extends CalibratedBot {
     if (this.tickState.windowStart !== Number(market.start)) this.resetTickState(Number(market.start));
     const schedule = this.scheduleFor(market.start);
     this.processClosedCandles(market, now, schedule);
-    this.expireSignals(market, now, schedule);
+    this.expireSignals(now, schedule);
     const feedSnapshot = this.candleFeed?.snapshot?.() || {};
     record.status = !this.candleFeedFresh(now)
       ? `Waiting for fresh Binance 1-minute candles (${feedSnapshot.status || 'unavailable'})`
       : feedSnapshot.triggerCandleFresh === false
         ? 'Waiting for a Binance candle within the 90-second trigger limit'
-        : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_BOOK')
-          ? 'Waiting for a fresh ask book to fill a candle trigger'
+      : schedule.signals.some((signal) => signal.status === 'WAITING_FOR_BOOK')
+          ? 'Waiting for a fresh ask book to post a resting limit'
+          : schedule.signals.some((signal) => signal.status === 'RESTING_LIMIT')
+            ? 'Resting paper limit orders are waiting for the ask to cross'
           : 'Watching Binance window candles 2 and 3';
 
     for (const side of SIDES) {
@@ -387,12 +437,33 @@ class ClobDipStrategyBot extends CalibratedBot {
   }
 
   trySignals(market, side, q, now, schedule) {
-    if (!this.candleFeedFresh(now)) return;
     const pending = schedule.signals.filter((signal) =>
-      signal.side === side && signal.status === 'WAITING_FOR_BOOK');
+      signal.side === side && ['WAITING_FOR_BOOK', 'RESTING_LIMIT'].includes(signal.status));
     for (const signal of pending) {
-      if (now >= Number(signal.expiresAt) || now >= Number(market.end)) continue;
-      if (now - Number(signal.candleEndAt) > MAX_SIGNAL_CANDLE_AGE_MS) {
+      if (now >= Number(signal.expiresAt) || now >= Number(market.end)) {
+        this.expireSignals(now, schedule);
+        continue;
+      }
+      if (signal.status === 'WAITING_FOR_BOOK' && signal.executionVersion !== STRATEGY.version) {
+        signal.status = 'CANCELLED_STRATEGY_UPDATE';
+        signal.closedAt = now;
+        signal.waitReason = 'SIGNAL_CREATED_BEFORE_RESTING_LIMIT_UPDATE';
+        this.audit(market.start, {
+          type: 'LIMIT_CANCELLED',
+          at: now,
+          side,
+          pattern: signal.pattern,
+          signalId: signal.id,
+          reason: signal.waitReason,
+        });
+        continue;
+      }
+      if (signal.status === 'WAITING_FOR_BOOK' && !this.candleFeedFresh(now)) {
+        signal.waitReason = 'WAITING_FOR_FRESH_CANDLE_FEED';
+        continue;
+      }
+      if (signal.status === 'WAITING_FOR_BOOK'
+        && now - Number(signal.candleEndAt) > MAX_SIGNAL_CANDLE_AGE_MS) {
         signal.status = 'SKIPPED';
         signal.closedAt = now;
         signal.waitReason = 'CANDLE_OLDER_THAN_90_SECONDS';
@@ -410,11 +481,14 @@ class ClobDipStrategyBot extends CalibratedBot {
         continue;
       }
       if (q.bestAsk == null) {
-        signal.waitReason = 'NO_EXECUTABLE_ASK';
+        signal.waitReason = signal.status === 'RESTING_LIMIT'
+          ? 'WAITING_FOR_LIMIT_CROSS'
+          : 'NO_TRIGGER_ASK_TO_SET_LIMIT';
         continue;
       }
       const account = this.accounts['5m'];
-      if (account.cash + PRICE_EPS < STRATEGY.entryBudgetAllIn) {
+      if (signal.status === 'WAITING_FOR_BOOK'
+        && account.cash + PRICE_EPS < STRATEGY.entryBudgetAllIn) {
         signal.status = 'SKIPPED';
         signal.closedAt = now;
         signal.waitReason = 'INSUFFICIENT_PAPER_CASH';
@@ -425,7 +499,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         continue;
       }
       const fees = feeSchedule(market);
-      if (!fees) {
+      if (signal.status === 'WAITING_FOR_BOOK' && !fees) {
         signal.status = 'SKIPPED';
         signal.closedAt = now;
         signal.waitReason = 'FEE_SCHEDULE_UNAVAILABLE';
@@ -435,14 +509,83 @@ class ClobDipStrategyBot extends CalibratedBot {
         });
         continue;
       }
-      const plan = planAllInBuy({
-        quote: q,
-        availableDepth: this.tickState.depth[side].asks,
+      if (signal.status === 'WAITING_FOR_BOOK') {
+        const triggerPrice = Number(q.bestAsk);
+        const restingLimitPrice = Number((triggerPrice - RESTING_LIMIT_OFFSET).toFixed(6));
+        const fillConfirmationAsk = Number((restingLimitPrice - FILL_CONFIRMATION_OFFSET).toFixed(6));
+        if (!Number.isFinite(restingLimitPrice) || restingLimitPrice <= 0
+          || fillConfirmationAsk <= 0 || restingLimitPrice >= 1) {
+          signal.status = 'SKIPPED';
+          signal.closedAt = now;
+          signal.waitReason = 'RESTING_LIMIT_OR_CROSS_PRICE_OUT_OF_RANGE';
+          this.audit(market.start, {
+            type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+            triggerPrice, restingLimitPrice, fillConfirmationAsk, reason: signal.waitReason,
+          });
+          continue;
+        }
+        signal.triggerPrice = triggerPrice;
+        signal.restingLimitPrice = restingLimitPrice;
+        signal.fillConfirmationAsk = fillConfirmationAsk;
+        signal.limitPlacedAt = now;
+        signal.status = 'RESTING_LIMIT';
+        signal.waitReason = 'WAITING_FOR_ASK_TO_CROSS_LIMIT';
+        this.audit(market.start, {
+          type: 'LIMIT_PLACED',
+          at: now,
+          side,
+          pattern: signal.pattern,
+          signalId: signal.id,
+          triggerPrice,
+          restingLimitPrice,
+          fillConfirmationAsk,
+          expiresAt: signal.expiresAt,
+          reason: 'WAITING_FOR_ASK_TO_CROSS_LIMIT',
+        });
+        continue;
+      }
+      if (signal.status !== 'RESTING_LIMIT') continue;
+      signal.lastObservedAsk = q.bestAsk;
+      if (Number(q.bestAsk) > Number(signal.fillConfirmationAsk) + PRICE_EPS) {
+        signal.waitReason = 'WAITING_FOR_ASK_TO_CROSS_LIMIT';
+        continue;
+      }
+      if (account.cash + PRICE_EPS < STRATEGY.entryBudgetAllIn) {
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'INSUFFICIENT_PAPER_CASH_AT_FILL';
+        this.audit(market.start, {
+          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+          ask: q.bestAsk, restingLimitPrice: signal.restingLimitPrice,
+          reason: signal.waitReason,
+        });
+        continue;
+      }
+      if (!fees) {
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'FEE_SCHEDULE_UNAVAILABLE_AT_FILL';
+        this.audit(market.start, {
+          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+          ask: q.bestAsk, restingLimitPrice: signal.restingLimitPrice,
+          reason: signal.waitReason,
+        });
+        continue;
+      }
+      const plan = planAllInLimitBuy({
+        price: Number(signal.restingLimitPrice),
         budget: STRATEGY.entryBudgetAllIn,
         fees,
       });
       if (!plan) {
-        signal.waitReason = 'INSUFFICIENT_ASK_DEPTH_FOR_FULL_BUDGET';
+        signal.status = 'SKIPPED';
+        signal.closedAt = now;
+        signal.waitReason = 'LIMIT_FILL_PLAN_UNAVAILABLE';
+        this.audit(market.start, {
+          type: 'SIGNAL_SKIPPED', at: now, side, pattern: signal.pattern, signalId: signal.id,
+          ask: q.bestAsk, restingLimitPrice: signal.restingLimitPrice,
+          reason: signal.waitReason,
+        });
         continue;
       }
       if (plan.totalSpend > account.cash + PRICE_EPS) {
@@ -455,7 +598,6 @@ class ClobDipStrategyBot extends CalibratedBot {
         });
         continue;
       }
-      for (const fill of plan.fills) this.tickState.depth[side].asks[fill.price].available -= fill.shares;
       const position = {
         id: `binance-countercolor-${market.start}-${side}-${++this.tradeSequence}`,
         strategyId: STRATEGY.id,
@@ -493,7 +635,17 @@ class ClobDipStrategyBot extends CalibratedBot {
           feedMessageAt: signal.feedMessageAt,
           candleEndAt: signal.candleEndAt,
         },
-        entryTick: { at: now, side, bestAsk: q.bestAsk, bestBid: q.bestBid, exchangeAt: q.exchangeAt },
+        entryTick: {
+          at: now,
+          side,
+          bestAsk: q.bestAsk,
+          bestBid: q.bestBid,
+          exchangeAt: q.exchangeAt,
+          orderType: STRATEGY.executionOrderType,
+          triggerPrice: signal.triggerPrice,
+          restingLimitPrice: signal.restingLimitPrice,
+          fillConfirmationAsk: signal.fillConfirmationAsk,
+        },
         openedAt: now,
         mark: null,
       };
@@ -503,6 +655,8 @@ class ClobDipStrategyBot extends CalibratedBot {
       schedule.entryCountsBySide[side] += 1;
       signal.status = 'FILLED';
       signal.closedAt = now;
+      signal.fillConfirmedAt = now;
+      signal.fillConfirmedAsk = q.bestAsk;
       signal.waitReason = null;
       this.audit(market.start, {
         type: 'ENTRY',
@@ -516,6 +670,9 @@ class ClobDipStrategyBot extends CalibratedBot {
         candleAgeMs: now - signal.candleEndAt,
         feedMessageAt: Number(this.candleFeed.lastSuccessAt || this.candleFeed.updatedAt) || null,
         ask: q.bestAsk,
+        triggerPrice: signal.triggerPrice,
+        restingLimitPrice: signal.restingLimitPrice,
+        fillConfirmationAsk: signal.fillConfirmationAsk,
         shares: plan.shares,
         price: plan.entryPrice,
         cost: plan.cost,
@@ -525,7 +682,7 @@ class ClobDipStrategyBot extends CalibratedBot {
         fills: plan.fills,
         lotId: position.id,
       });
-      this.log(`${side}: paper-filled ${plan.shares.toFixed(4)} shares at $${plan.entryPrice.toFixed(4)} for $${plan.totalSpend.toFixed(2)} all-in (${signal.pattern}).`);
+      this.log(`${side}: paper resting limit filled ${plan.shares.toFixed(4)} shares at $${plan.entryPrice.toFixed(4)} after ask crossed to $${Number(q.bestAsk).toFixed(4)}; $${plan.totalSpend.toFixed(2)} all-in (${signal.pattern}).`);
     }
   }
 
@@ -571,6 +728,22 @@ class ClobDipStrategyBot extends CalibratedBot {
     this.ledgerReset = saved.ledgerReset || null;
     this.windowSchedules = saved.windowSchedules || {};
     this.resetTickState(null);
+    let migrated = false;
+    for (const savedSchedule of Object.values(this.windowSchedules)) {
+      const schedule = this.scheduleFor(savedSchedule.windowStart);
+      for (const signal of schedule.signals || []) {
+        if (signal.status !== 'WAITING_FOR_BOOK'
+          || signal.executionVersion === STRATEGY.version) continue;
+        signal.status = 'CANCELLED_STRATEGY_UPDATE';
+        signal.closedAt = this.now();
+        signal.waitReason = 'SIGNAL_CREATED_BEFORE_RESTING_LIMIT_UPDATE';
+        migrated = true;
+      }
+    }
+    if (migrated) {
+      this.dirty = true;
+      this.log('Canceled unfilled signals from the previous execution rule; existing positions and history were preserved.');
+    }
   }
 
   startFreshLedger(details) {
@@ -688,10 +861,13 @@ ClobDipStrategyBot.CONFIRMED_RESET_COUNTS = CONFIRMED_RESET_COUNTS;
 ClobDipStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 ClobDipStrategyBot.CANDLE_MS = CANDLE_MS;
 ClobDipStrategyBot.MAX_SIGNAL_CANDLE_AGE_MS = MAX_SIGNAL_CANDLE_AGE_MS;
+ClobDipStrategyBot.RESTING_LIMIT_OFFSET = RESTING_LIMIT_OFFSET;
+ClobDipStrategyBot.FILL_CONFIRMATION_OFFSET = FILL_CONFIRMATION_OFFSET;
 ClobDipStrategyBot.quote = quote;
 ClobDipStrategyBot.feeSchedule = feeSchedule;
 ClobDipStrategyBot.takerFee = takerFee;
 ClobDipStrategyBot.signalsFor = signalsFor;
 ClobDipStrategyBot.planAllInBuy = planAllInBuy;
+ClobDipStrategyBot.planAllInLimitBuy = planAllInLimitBuy;
 
 module.exports = ClobDipStrategyBot;
