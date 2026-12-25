@@ -3,15 +3,15 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
-const ClobDipStrategyBot = require('./clob-dip-strategy-bot');
+const MomentumStrategyBot = require('./momentum-strategy-bot');
 const BinanceOneMinuteCandleFeed = require('./binance-1m-candle-feed');
 const startServer = require('./server');
 
-const STRATEGY = ClobDipStrategyBot.STRATEGY;
-const RESET_REQUEST_ID = ClobDipStrategyBot.RESET_REQUEST_ID;
-const PREVIOUS_RESET_REQUEST_ID = ClobDipStrategyBot.PREVIOUS_RESET_REQUEST_ID;
-const PAPER_LEDGER_FILENAME = ClobDipStrategyBot.PAPER_LEDGER_FILENAME;
-const CONFIRMED_RESET_COUNTS = ClobDipStrategyBot.CONFIRMED_RESET_COUNTS;
+const STRATEGY = MomentumStrategyBot.STRATEGY;
+const RESET_REQUEST_ID = MomentumStrategyBot.RESET_REQUEST_ID;
+const PREVIOUS_RESET_REQUEST_ID = MomentumStrategyBot.PREVIOUS_RESET_REQUEST_ID;
+const PAPER_LEDGER_FILENAME = MomentumStrategyBot.PAPER_LEDGER_FILENAME;
+const CONFIRMED_RESET_COUNTS = MomentumStrategyBot.CONFIRMED_RESET_COUNTS;
 // The older strategy's ledger (with its own archives and temp files).
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
@@ -156,7 +156,7 @@ async function archiveAndStartFresh(bot, store, details) {
 // The only existing ledger this reset may overwrite.
 function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
-  return saved?.strategyId === ClobDipStrategyBot.PREVIOUS_STRATEGY_ID
+  return saved?.strategyId === MomentumStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID
     && Array.isArray(account?.positions) && Array.isArray(account?.history);
 }
@@ -235,7 +235,7 @@ async function startApplication({
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC Binance candle strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: the BTC momentum strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -251,7 +251,7 @@ async function startApplication({
   }
 
   const resolvedCandleFeed = candleFeed || (listen ? new BinanceOneMinuteCandleFeed() : null);
-  const resolvedBot = bot || new ClobDipStrategyBot({
+  const resolvedBot = bot || new MomentumStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
     candleFeed: resolvedCandleFeed,
@@ -264,7 +264,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using BTC candle-pattern ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using BTC momentum paper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {
@@ -298,6 +298,6 @@ module.exports = {
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
   CONFIRMED_RESET_COUNTS,
-  PREVIOUS_STRATEGY_ID: ClobDipStrategyBot.PREVIOUS_STRATEGY_ID,
+  PREVIOUS_STRATEGY_ID: MomentumStrategyBot.PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,
 };

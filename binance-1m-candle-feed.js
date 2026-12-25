@@ -67,6 +67,8 @@ class BinanceOneMinuteCandleFeed {
   snapshot() {
     const sourceCandles = this.candles;
     const latestClosedCandle = sourceCandles.at(-1) || null;
+    const rawCurrentCandle = this.feed.currentCandle;
+    const normalizedCurrentCandle = rawCurrentCandle ? normalizeCandle(rawCurrentCandle) : null;
     const now = this.feed.now?.() ?? Date.now();
     const latestClosedCandleAgeMs = latestClosedCandle
       ? Math.max(0, now - Number(latestClosedCandle.endAt))
@@ -82,6 +84,10 @@ class BinanceOneMinuteCandleFeed {
       candleCount: sourceCandles.length,
       latestClosedCandle,
       latestCandles: sourceCandles.slice(-6),
+      currentPrice: Number.isFinite(Number(this.feed.price)) ? Number(this.feed.price) : null,
+      currentCandle: normalizedCurrentCandle
+        ? { ...normalizedCurrentCandle, closed: Boolean(rawCurrentCandle.closed) }
+        : null,
       latestClosedCandleAgeMs,
       maxMessageAgeMs: MAX_MESSAGE_AGE_MS,
       updatedAt: raw.lastMessageAt,

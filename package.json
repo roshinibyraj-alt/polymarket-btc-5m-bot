@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-binance-side-reversed-paper",
+  "name": "polymarket-btc-momentum-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy using Binance 1-minute same-color candles and $200 all-in entries.",
+  "description": "Paper-only BTC 5-minute lagging-side momentum strategy with time-decayed crossover forecasts.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

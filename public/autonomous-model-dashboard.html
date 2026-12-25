@@ -4,31 +4,30 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#091320">
-  <title>BTC candle recovery paper bot</title>
+  <title>BTC momentum paper bot</title>
   <style>
-    :root{color-scheme:dark;--bg:#091320;--panel:#132234;--panel2:#192d43;--line:#29445d;--text:#f4f8fc;--muted:#a4b7c9;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 50%);color:var(--text);font:600 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-    main{max-width:760px;margin:auto;padding:14px 11px 30px}.top{display:flex;align-items:flex-start;justify-content:space-between;gap:9px;margin:5px 1px 13px}
-    h1{font-size:clamp(22px,6vw,30px);line-height:1.1;margin:0;font-weight:950;letter-spacing:-.035em}h2{font-size:15px;line-height:1.2;margin:0;font-weight:900}h3{font-size:12px;line-height:1.2;margin:0;font-weight:900}
-    .sub,.muted,small{color:var(--muted)}.sub{font-size:10px;margin-top:4px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 8px;font-size:9px;font-weight:950;letter-spacing:.06em;background:#0d1a29;color:var(--muted);white-space:nowrap}
-    .badge.good{color:var(--green);border-color:#287a5f}.badge.warn{color:var(--amber);border-color:#80672b}.badge.bad{color:var(--red);border-color:#843b4c}
+    :root{color-scheme:dark;--bg:#091320;--panel:#142438;--panel2:#1a3048;--line:#2c4963;--text:#f4f8fc;--muted:#a7bbce;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 51%);color:var(--text);font:650 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{max-width:760px;margin:auto;padding:14px 11px 30px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:5px 1px 13px}
+    h1{font-size:clamp(23px,6vw,31px);line-height:1.1;margin:0;font-weight:950;letter-spacing:-.035em}h2{font-size:15px;line-height:1.2;margin:0;font-weight:900}h3{font-size:11px;line-height:1.2;margin:0;font-weight:900}
+    .sub,.muted,small{color:var(--muted)}.sub{font-size:10px;margin-top:4px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 8px;font-size:9px;font-weight:950;letter-spacing:.06em;background:#0d1a29;color:var(--muted);white-space:nowrap}.badge.good{color:var(--green);border-color:#287a5f}.badge.warn{color:var(--amber);border-color:#80672b}.badge.bad{color:var(--red);border-color:#843b4c}
     .card{background:linear-gradient(150deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:9px;box-shadow:0 11px 30px #0003}
     .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}.metric{background:#0c1927;border:1px solid var(--line);border-radius:12px;padding:9px;min-width:0}.metric label{display:block;color:var(--muted);font-size:8px;font-weight:950;text-transform:uppercase;letter-spacing:.07em}.metric strong{display:block;font-size:clamp(17px,4.7vw,22px);font-weight:950;margin-top:3px;overflow-wrap:anywhere}
     .green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.blue{color:var(--blue)}.purple{color:var(--purple)}
     .head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:9px}.notice{padding:9px 10px;border-radius:11px;background:#0c1927;border:1px solid var(--line);color:#deebf6;font-size:11px;overflow-wrap:anywhere}.notice.warn{border-color:#80672b;background:#282314}.notice.good{border-color:#287a5f;background:#10261f}
-    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.side{background:#0b1826;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.side h3{color:var(--muted);letter-spacing:.08em}.price{font-size:clamp(25px,7vw,32px);font-weight:1000;margin:5px 0 1px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}.count{font-size:10px;font-weight:900;margin-top:7px}
-    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.stat{padding:7px 8px;border-radius:10px;background:#0c1927;border:1px solid var(--line);font-size:9px;min-width:0}.stat span{display:block;color:var(--muted);font-weight:800}.stat b{display:block;margin-top:3px;font-size:10px;overflow-wrap:anywhere}
-    .candles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:5px;margin-top:8px}.candle{min-width:0;border-radius:10px;padding:7px 4px;text-align:center;background:#0c1927;border:1px solid var(--line)}.candle.greenC{border-color:#287a5f;background:#10261f}.candle.redC{border-color:#843b4c;background:#2a1720}.candle .time{display:block;font-size:8px;color:var(--muted);font-weight:850}.candleMark{display:block;font-size:17px;font-weight:1000;line-height:1.1;margin:3px 0}.candle.greenC .candleMark{color:var(--green)}.candle.redC .candleMark{color:var(--red)}.candle strong{display:block;font-size:8px;font-weight:1000}.candle small{display:block;font-size:7px;color:var(--muted);overflow-wrap:anywhere;margin-top:2px}
+    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.side{background:#0b1826;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.side h3{color:var(--muted);letter-spacing:.08em}.price{font-size:clamp(25px,7vw,32px);font-weight:1000;margin:5px 0 1px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.stat{padding:8px;border-radius:10px;background:#0c1927;border:1px solid var(--line);font-size:9px;min-width:0}.stat span{display:block;color:var(--muted);font-weight:850}.stat b{display:block;margin-top:3px;font-size:11px;overflow-wrap:anywhere}
+    .progress{height:8px;background:#091521;border:1px solid var(--line);border-radius:99px;overflow:hidden;margin:10px 0 7px}.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5da9ff,#61dfad);transition:width .2s}
     .list{display:grid;gap:1px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid #284057}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-size:11px;overflow-wrap:anywhere}.rowMain small{display:block;margin-top:3px;font-size:9px;overflow-wrap:anywhere;line-height:1.4}.empty{color:var(--muted);padding:11px 0;text-align:center;font-size:11px}
     details>summary{cursor:pointer;font-weight:900;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:17px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}
-    .chart{width:100%;height:145px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:9px;text-align:center;padding:5px 2px 10px}.reset{font-size:9px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
-    @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(4,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    .chart{width:100%;height:150px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:9px;text-align:center;padding:5px 2px 10px}.reset{font-size:9px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
+    @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
   </style>
 </head>
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC candle recovery bot</h1><div class="sub">Five-minute markets · Binance BTCUSDT 1-minute WebSocket · paper only</div></div>
+    <div><h1>BTC momentum bot</h1><div class="sub">Five-minute markets · two-minute observation · paper only</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
@@ -37,36 +36,40 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Next trigger stake</label><strong id="nextStake">—</strong></div>
-    <div class="metric"><label>Recovery state</label><strong id="recoveryMode">—</strong></div>
+    <div class="metric"><label>Entry budget</label><strong>$100 all-in</strong></div>
+    <div class="metric"><label>Momentum state</label><strong id="momentumMode">—</strong></div>
   </section>
-  <div id="recoveryNote" class="notice" style="margin-bottom:9px">Recovery details loading</div>
 
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
-    <div class="quotes">
-      <div class="side"><h3>UP · ASK</h3><div id="upAsk" class="price blue">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="upCount" class="count">0 fills this window</div></div>
-      <div class="side"><h3>DOWN · ASK</h3><div id="downAsk" class="price purple">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB WebSocket</div><div id="downCount" class="count">0 fills this window</div></div>
+    <div class="progress"><i id="observeProgress"></i></div>
+    <div id="observationNote" class="notice">No entries during the first 2:00</div>
+    <div class="quotes" style="margin-top:8px">
+      <div class="side"><h3>UP · MID / ASK</h3><div id="upMid" class="price blue">—</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
+      <div class="side"><h3>DOWN · MID / ASK</h3><div id="downMid" class="price purple">—</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
     </div>
     <div class="grid">
-      <div class="stat"><span>Binance WebSocket feed</span><b id="btcFeedStatus">—</b></div>
-      <div class="stat"><span>Entry execution</span><b>Paper FOK · full depth required</b></div>
-      <div class="stat"><span>Trigger size</span><b>$100 base · $200/$500 recovery, all-in</b></div>
-      <div class="stat"><span>Trigger candles</span><b>Only candle #1 and #2 in each window</b></div>
-      <div class="stat"><span>Candle delay limit</span><b>Block triggers over 90 seconds old</b></div>
-      <div class="stat"><span>Direction</span><b>Green → UP · Red → DOWN</b></div>
-      <div class="stat"><span>Position exit</span><b>TP $0.99 · recovery credits $1/share</b></div>
-      <div class="stat"><span>Recovery target</span><b>+$100; at −$700, $500 stakes target +$200</b></div>
+      <div class="stat"><span>Lagging side</span><b id="lagging">—</b></div>
+      <div class="stat"><span>Current leader</span><b id="leading">—</b></div>
+      <div class="stat"><span>Current gap</span><b id="currentGap">—</b></div>
+      <div class="stat"><span>Projected gap</span><b id="projectedGap">—</b></div>
+      <div class="stat"><span>Forecast crossover</span><b id="crossTime">—</b></div>
+      <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
+      <div class="stat"><span>Full / recent slope</span><b id="slope">—</b></div>
+      <div class="stat"><span>Momentum persistence</span><b id="persistence">—</b></div>
+      <div class="stat"><span>Binance BTC move</span><b id="btcMove">—</b></div>
+      <div class="stat"><span>Paired first-2m samples</span><b id="sampleCount">0</b></div>
+      <div class="stat"><span>Entry execution</span><b>Paper FOK · full $100 depth</b></div>
+      <div class="stat"><span>Exit rule</span><b>Official resolution</b></div>
     </div>
-    <div class="sub" style="margin-top:10px"><b>Closed Binance 1-minute candles</b> · green ↑ · red ↓ · doji •</div>
-    <div id="candles" class="candles" aria-live="polite"><div class="empty">Waiting for Binance candles</div></div>
-    <div class="sub" id="feedNote">Live candles come from Binance’s WebSocket; triggers are blocked when the source candle is over 90 seconds old.</div>
+    <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window momentum data</div>
+    <div class="sub" id="btcFeed">Binance BTCUSDT feed: waiting</div>
     <div id="reset" class="reset"></div>
   </section>
 
   <section class="card">
-    <div class="head"><h2>Current candle signals</h2><span id="signalCount" class="badge">0</span></div>
-    <div id="signals" class="list"><div class="empty">Waiting for a newly closed 1-minute candle pattern</div></div>
+    <div class="head"><h2>Momentum evaluations</h2><span id="evalCount" class="badge">0</span></div>
+    <div id="evaluations" class="list"><div class="empty">Collecting price samples from this window</div></div>
   </section>
   <section class="card">
     <div class="head"><h2>Open positions</h2><span id="openLabel" class="badge">0</span></div>
@@ -84,23 +87,23 @@
     </svg>
   </section>
   <section class="card">
-    <details><summary>Strategy details</summary>
+    <details><summary>Momentum strategy details</summary>
       <div class="list" style="margin-top:8px">
-        <div class="row"><div class="rowMain"><b>UP trigger</b><small>At the first or second one-minute close in the five-minute window, a GREEN candle triggers UP.</small></div></div>
-        <div class="row"><div class="rowMain"><b>DOWN trigger</b><small>At the first or second one-minute close in the five-minute window, a RED candle triggers DOWN. A doji creates no trigger.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Freshness</b><small>Block a trigger if its source candle is more than 90 seconds old. Each eligible candle can trigger once; no Polymarket price filter applies.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry</b><small>Each of the first two candle signals is independent. The paper bot uses a full all-in FOK budget per trigger: $100 base, $200 while recovering a loss, and $500 after cumulative recovery loss reaches $700. The full budget must be available at the current ask levels, including modeled fees.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Take-profit</b><small>When a fresh best bid reaches $0.99, close the paper position and credit a synthetic $1 per share for strategy accounting. This does not model queue priority or guarantee a live fill.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Window close and recovery</b><small>If TP was not reached by window close, count a provisional $0 payout as a loss for next-window sizing and keep the position pending official resolution. Use $200 per trigger until cumulative recovery P&amp;L reaches +$100. If cumulative recovery P&amp;L reaches −$700, use $500 per trigger until it reaches +$200. Official settlement replaces the provisional result and recalculates the recovery tier.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Existing positions</b><small>Positions opened before this update remain in the ledger and continue to official resolution; the new TP and recovery plan applies to new entries.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Observation</b><small>Do not trade for the first 120 seconds of each five-minute window.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Lagging and leading sides</b><small>Use fresh UP/DOWN mid-prices. A lagging side has midpoint below $0.40; its leader must be above $0.60.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Momentum forecast</b><small>Fit the lagging-minus-leading midpoint slope over the first two minutes. Require the latest 30-second slope to remain positive. Discount persistence and project with a 60-second half-life; enter only when the lagging side is forecast to overtake before window close.</small></div></div>
+        <div class="row"><div class="rowMain"><b>BTC confirmation</b><small>Compare Binance BTCUSDT price from the first two minutes. A move of at least 0.01% against the candidate side blocks the entry; smaller moves are treated as neutral.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry</b><small>At most one entry per window. Buy the lagging side only while its best ask is below $0.40, using a $100 all-in paper FOK. The full visible ask depth must support the budget and modeled fees; no partial fills.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Exit</b><small>No recovery ladder, take-profit, or stop-loss. Hold the position to official market resolution.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Audit</b><small>The bot saves paired UP/DOWN book samples and the momentum calculations used for each decision.</small></div></div>
       </div>
-      <div class="notice" style="margin-top:8px">PAPER ONLY. Binance BTCUSDT is a reference feed, not the venue’s Chainlink settlement feed. The $1-per-share TP credit is synthetic; simulated fills and results are not guaranteed live outcomes.</div>
+      <div class="notice" style="margin-top:8px">PAPER ONLY. Binance BTCUSDT is a reference feed, not the venue’s Chainlink settlement feed. Forecasts and simulated fills do not guarantee live execution or profit.</div>
     </details>
   </section>
   <div class="foot">PAPER ONLY · No signing or live order submission</div>
   <section class="card">
     <div class="head"><h2>Current window audit</h2><a class="badge" href="/api/audit">All windows</a></div>
-    <div id="audit" class="list"><div class="empty">No signals or fills yet</div></div>
+    <div id="audit" class="list"><div class="empty">No momentum decisions yet</div></div>
   </section>
 </main>
 <script>
@@ -110,6 +113,8 @@
   const price=v=>n(v)==null?'—':'$'+n(v).toFixed(3);
   const time=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const gap=v=>n(v)==null?'—':`${n(v)>=0?'+':''}${(n(v)*100).toFixed(1)}¢`;
+  const reason=v=>String(v||'').replaceAll('_',' ').toLowerCase();
   function draw(points){
     const rows=(points||[]).filter(p=>n(p?.at)!=null&&n(p?.equity)!=null).sort((a,b)=>a.at-b.at);
     if(rows.length<2){$('line').setAttribute('d','');$('area').setAttribute('d','');return}
@@ -120,99 +125,82 @@
     $('line').setAttribute('d',d);$('area').setAttribute('d',`${d} L ${pts.at(-1).x} ${y1} L ${pts[0].x} ${y1} Z`);
   }
   function render(s){
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},hold=s.resetHold;
-    const recovery=s.recovery||{};
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},m=w.momentum||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
     $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
     $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
-    $('hold').hidden=!hold;
-    $('hold').textContent=hold?`${hold.reason} Saved paper ledger remains unchanged.`:'';
+    $('hold').hidden=!hold;$('hold').textContent=hold?`${hold.reason} Ledger was not changed.`:'';
     $('balance').textContent=money(a.settledBalance);$('realized').textContent=money(a.realizedPnl);
     $('realized').className=(n(a.realizedPnl)||0)>=0?'green':'red';
     $('record').textContent=`${a.wins||0} / ${a.losses||0}`;
     $('openCount').textContent=String(a.positions?.length||0);$('openLabel').textContent=String(a.positions?.length||0);
-    $('nextStake').textContent=money(recovery.nextStakeAllIn);
-    $('recoveryMode').textContent=recovery.mode==='BASE'?'BASE':recovery.escalated?'$500 · HIGH LOSS':'$200 · RECOVERY';
-    $('recoveryNote').textContent=recovery.mode==='BASE'
-      ? `Base mode · ${money(recovery.nextStakeAllIn)} all-in per trigger.`
-      : `${recovery.mode==='HIGH_LOSS_RECOVERY'?'High-loss':'Recovery'} cycle net ${money(recovery.cycleNetPnl)} · target +${money(recovery.targetNetPnl)} · ${money(recovery.remainingToTarget)} remaining · ${recovery.provisionalOutcomeCount||0} provisional result(s).`;
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
-    $('phase').textContent=!w.start?'WAITING':w.entriesOpen?'SIGNALS ACTIVE':'WINDOW CLOSED';
-    $('phase').className='badge '+(w.entriesOpen?'good':'warn');
-    for(const side of ['UP','DOWN'])$(side.toLowerCase()+'Count').textContent=`${w.entriesBySide?.[side]||0} fills this window`;
-    const feed=s.btcCandleFeed||{};
-    const candleAgeMs=n(feed.latestClosedCandleAgeMs);
-    const ageLabel=candleAgeMs==null?'no closed candle':`${(candleAgeMs/1000).toFixed(1)}s old`;
-    const triggerFresh=feed.triggerCandleFresh===true;
-    const displayFeedStatus=feed.dataFresh!==true?(feed.status||'STALE'):triggerFresh?(feed.status||'READY'):'DELAYED';
-    $('btcFeedStatus').textContent=feed.latestClosedCandle
-      ? `${displayFeedStatus} · latest ${ageLabel}`
-      : `${feed.status||'WAITING'} · no closed candle`;
-    $('btcFeedStatus').className=feed.dataFresh&&triggerFresh?'green':feed.error?'red':'amber';
-    $('feedNote').textContent=feed.error
-      ? `Binance feed: ${feed.error} · triggers require a candle no more than 90 seconds old.`
-      : `Last Binance WebSocket message ${time(feed.lastSuccessAt)} · latest candle ${ageLabel}; triggers are blocked beyond 90 seconds · Binance may differ from Polymarket’s Chainlink settlement source.`;
-    const candles=w.latestCandles||feed.latestCandles||[];
-    $('candles').innerHTML=candles.length?candles.slice(-6).map(c=>{
-      const color=String(c.color||'').toUpperCase();
-      const tone=color==='GREEN'?'greenC':color==='RED'?'redC':'';
-      const mark=color==='GREEN'?'↑':color==='RED'?'↓':'•';
-      return `<div class="candle ${tone}" title="${esc(color||'DOJI')} closed candle · O ${Number(c.open).toLocaleString()} · C ${Number(c.close).toLocaleString()}"><span class="time">${time(c.endAt)}</span><span class="candleMark" aria-hidden="true">${mark}</span><strong>${esc(color||'DOJI')}</strong><small>Closed</small></div>`;
-    }).join(''):'<div class="empty">Waiting for closed Binance candles</div>';
-    const signals=w.signals||[];
-    const pendingOrders=signals.filter(x=>x.status==='WAITING_FOR_BOOK');
-    $('signalCount').textContent=String(pendingOrders.length)+' waiting';
-    $('signals').innerHTML=signals.length?signals.slice(0,10).map(x=>{
-      const state=String(x.status||'').replaceAll('_',' ');
-      const tone=x.status==='FILLED'?'green':x.status==='WAITING_FOR_BOOK'?'amber':'muted';
-      const rem=x.status==='WAITING_FOR_BOOK'?` · until ${time(x.expiresAt)}`:'';
-      const trigger=x.candleNumber?`Window candle #${x.candleNumber} · ${x.candleColor} → ${x.side}`:`${x.side} · ${x.pattern}`;
-      return `<div class="row"><div class="rowMain"><b>${esc(trigger)}</b><small>Closed ${time(x.candleEndAt)} · ${esc(x.waitReason||state)}${rem}</small></div><span class="${tone}">${esc(state)}</span></div>`;
-    }).join(''):'<div class="empty">Waiting for a newly closed 1-minute candle pattern</div>';
+    const observing=!!w.start&&w.secondsElapsed<120;
+    $('observeProgress').style.width=`${Math.min(100,Math.max(0,(w.secondsElapsed||0)/120*100))}%`;
+    $('observationNote').textContent=observing
+      ? `Observation only · ${Math.max(0,120-(w.secondsElapsed||0))}s until momentum evaluation`
+      : 'The first 2:00 is complete · projection uses the first-two-minute samples with time decay';
+    $('phase').textContent=!w.start?'WAITING':observing?'OBSERVING':m.status==='ENTERED'?'POSITION OPEN':w.entriesOpen?'SCANNING':'WINDOW CLOSED';
+    $('phase').className='badge '+(m.status==='ENTERED'?'good':observing?'warn':w.entriesOpen?'good':'warn');
+    $('momentumMode').textContent=m.status?`${m.status.replaceAll('_',' ')}`:'OBSERVING';
+    $('upMid').textContent=price(m.upMid);$('downMid').textContent=price(m.downMid);
+    $('upQuoteMeta').textContent=`Ask ${price(s.liveQuotes?.UP?.bestAsk)} · lag below $0.40`;
+    $('downQuoteMeta').textContent=`Ask ${price(s.liveQuotes?.DOWN?.bestAsk)} · lag below $0.40`;
+    $('lagging').textContent=m.laggingSide?`${m.laggingSide} · ${price(m.laggingMid)}`:'—';
+    $('leading').textContent=m.leadingSide?`${m.leadingSide} · ${price(m.leadingMid)}`:'—';
+    $('currentGap').textContent=gap(m.currentGap);$('projectedGap').textContent=gap(m.projectedGap);
+    $('crossTime').textContent=n(m.crossoverSeconds)==null?'No crossover forecast':`${n(m.crossoverSeconds).toFixed(1)}s`;
+    $('remaining').textContent=w.secondsRemaining==null?'—':`${w.secondsRemaining}s`;
+    $('slope').textContent=`${n(m.fullSlopePerSecond)==null?'—':(m.fullSlopePerSecond*6000).toFixed(2)+'¢/min'} · ${n(m.recent30sSlopePerSecond)==null?'—':(m.recent30sSlopePerSecond*6000).toFixed(2)+'¢/min'}`;
+    $('persistence').textContent=n(m.momentumPersistence)==null?'—':`${(m.momentumPersistence*100).toFixed(0)}%`;
+    $('btcMove').textContent=n(m.btcMovePct)==null?`${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · ${feed.status||'waiting'}`:`${m.btcTrend||'NEUTRAL'} · ${m.btcMovePct>=0?'+':''}${m.btcMovePct.toFixed(3)}%`;
+    $('sampleCount').textContent=`${w.momentumSampleCount||m.sampleCount||0} · ${m.sampleSpanMs?Math.round(m.sampleSpanMs/1000)+'s span':'collecting'}`;
+    const stateColor=m.status==='QUALIFIED'?'good':m.status==='ENTERED'?'good':m.status==='NO_TRADE'?'warn':'warn';
+    $('decision').className=`notice ${stateColor}`;
+    $('decision').textContent=observing?'No trade before 2:00. Collecting paired quotes and BTC price.'
+      :`${m.status||'WAITING'} · ${reason(m.reason)||'waiting for projection'}${m.laggingSide?` · ${m.laggingSide} must overtake ${m.leadingSide}`:''}`;
+    $('btcFeed').textContent=`Binance ${feed.status||'WAITING'} · BTC ${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · last feed ${time(feed.lastSuccessAt)} · fresh CLOB quotes required`;
+    $('evalCount').textContent=`${(w.momentumEvaluations||[]).length} recent`;
+    const evaluations=w.momentumEvaluations||[];
+    $('evaluations').innerHTML=evaluations.length?evaluations.slice(0,8).map(e=>
+      `<div class="row"><div class="rowMain"><b>${esc(e.status||'')}</b><small>${time(e.evaluatedAt)} · ${esc(e.laggingSide||'No lagger')} vs ${esc(e.leadingSide||'no leader')} · ${esc(reason(e.reason))} · projected ${gap(e.projectedGap)}</small></div><span class="${e.status==='QUALIFIED'?'green':'amber'}">${n(e.crossoverSeconds)==null?'—':n(e.crossoverSeconds).toFixed(0)+'s'}</span></div>`
+    ).join(''):'<div class="empty">Collecting price samples from this window</div>';
     $('positions').innerHTML=(a.positions||[]).length?a.positions.map(p=>{
-      const pnl=n(p.unrealizedPnl),sig=p.signal||{};
-      const state=p.recoveryProvisional?'Window ended · provisional $0 payout; awaiting resolution'
-        :p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution'
-          :p.recoveryPlanId?'TP at $0.99 · $1/share synthetic credit':'Legacy position · resolution only';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(sig.pattern||'candle pattern')} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · ${state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?(p.recoveryProvisional?'Provisional loss':'Unpriced'):money(pnl)}</span></div>`;
+      const pnl=n(p.unrealizedPnl);
+      const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold until official resolution';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · $${Number(p.totalSpend||p.cost+p.entryFees).toFixed(2)} all-in · forecast cross ${n(p.momentum?.crossoverSeconds)==null?'—':Number(p.momentum.crossoverSeconds).toFixed(1)+'s'} · ${state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=`${a.totalClosed||0} resolved`;
     $('history').innerHTML=(a.history||[]).length?a.history.slice(0,10).map(p=>
-      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.exitReason||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.signal?.pattern||'')}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
+      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · forecast cross ${n(p.momentum?.crossoverSeconds)==null?'—':Number(p.momentum.crossoverSeconds).toFixed(1)+'s'}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
     ).join(''):'<div class="empty">No resolved positions yet</div>';
     $('equityLabel').textContent=money(a.equity);draw(a.equityCurve||[]);
     const r=s.ledgerReset;
-    $('reset').textContent=!r?'':r.mode==='archive_reset'?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} ledger · ${esc(r.archiveName||'archive saved')}.`:r.mode==='clear'?`Paper history permanently cleared · ${r.clearedClosed||0} closed trades and ${r.clearedOpen||0} open positions removed · fresh $${Number(r.initialCapital).toLocaleString()}.`:`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
-    $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-24).reverse().map(e=>{
-      const detail=e.type==='ENTRY'?`${Number(e.shares).toFixed(2)} shares at ${price(e.price)} · ask ${price(e.ask)} · $${Number(e.totalSpend).toFixed(2)} all-in`
-        :e.type==='TAKE_PROFIT'?`bid ${price(e.bestBid)} · synthetic $1/share · ${money(e.pnl)} net`
-          :e.type==='PROVISIONAL_WINDOW_LOSS'?`$0 provisional payout · ${money(-Number(e.lossAmount))} recovery loss`
-            :e.type==='RECOVERY_RECONCILED'?`provisional ${money(e.provisionalPnl)} → settlement ${money(e.settlementPnl)}`
-              :e.type==='CANDLE_SIGNAL'?`${esc(e.pattern)} · candle closed ${time(e.candleEndAt)}`
+    $('reset').textContent=!r?'':r.mode==='archive_reset'
+      ?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} momentum ledger · ${esc(r.archiveName||'archive saved')}.`
+      :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
+    $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(-18).reverse().map(e=>{
+      const detail=e.type==='MOMENTUM_ENTRY'
+        ?`${Number(e.shares).toFixed(2)} shares · $${Number(e.totalSpend).toFixed(2)} all-in · projected cross ${Number(e.secondsToCross).toFixed(1)}s`
+        :e.type==='MOMENTUM_EVALUATION'
+          ?`${esc(reason(e.reason))} · samples ${e.sampleCount||0} · projected gap ${gap(e.projectedGap)}`
           :e.reason||'';
       return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||'BTC')} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
-    }).join(''):'<div class="empty">No signals or fills yet</div>';
+    }).join(''):'<div class="empty">No momentum decisions yet</div>';
   }
   async function refresh(){
-    try{const r=await fetch('/api/dashboard-state',{cache:'no-store'});if(!r.ok)throw new Error('Dashboard state unavailable');render(await r.json())}
-    catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
-  }
-  let quoteBusy=false;
-  async function refreshQuotes(){
-    if(quoteBusy)return;quoteBusy=true;
     try{
-      const r=await fetch('/api/live-quotes',{cache:'no-store'});if(!r.ok)throw new Error('quotes unavailable');
-      const s=await r.json();
-      for(const side of ['UP','DOWN']){
-        const p=side.toLowerCase(),q=s.quotes?.[side];
-        if(!q||n(q.bestAsk)==null){$(p+'Ask').textContent='—';$(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'WAITING'} · waiting for fresh book`;continue}
-        $(p+'Ask').textContent=price(q.bestAsk);
-        $(p+'QuoteMeta').textContent=`CLOB ${s.websocket?.status||'—'} · ${Math.max(0,Number(s.now)-Number(q.exchangeAt))}ms old · TP at $0.99 best bid`;
-      }
-    }catch(e){$('upQuoteMeta').textContent='CLOB reconnecting';$('downQuoteMeta').textContent='CLOB reconnecting'}
-    finally{quoteBusy=false}
+      const [stateResponse,quoteResponse]=await Promise.all([
+        fetch('/api/dashboard-state',{cache:'no-store'}),
+        fetch('/api/live-quotes',{cache:'no-store'}),
+      ]);
+      if(!stateResponse.ok)throw new Error('Dashboard state unavailable');
+      const s=await stateResponse.json();
+      s.liveQuotes=quoteResponse.ok?(await quoteResponse.json()).quotes||{}:{};
+      render(s);
+    }catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }
-  refresh();setInterval(refresh,2500);refreshQuotes();setInterval(refreshQuotes,500);
+  refresh();setInterval(refresh,1000);
 </script>
 </body>
 </html>
