@@ -15,6 +15,7 @@ const SIDES = Object.freeze(['UP', 'DOWN']);
 const WINDOW_MS = 300_000;
 const OBSERVATION_MS = 30_000;
 const SAMPLE_INTERVAL_MS = 1_000;
+const SIGNAL_AVERAGE_TICKS = 5;
 const MIN_SAMPLES = 30;
 const MIN_SAMPLE_SPAN_MS = 25_000;
 const LAGGING_MID_MAX = 0.40;
@@ -34,7 +35,7 @@ const LOG2 = Math.log(2);
 
 const STRATEGY = Object.freeze({
   id: MOMENTUM_PLAN_ID,
-  version: 2,
+  version: 3,
   name: 'BTC 5m · lagging-side momentum overtake',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -42,6 +43,7 @@ const STRATEGY = Object.freeze({
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: WINDOW_MS,
   observationMs: OBSERVATION_MS,
+  signalAverageTicks: SIGNAL_AVERAGE_TICKS,
   laggingMidPriceMax: LAGGING_MID_MAX,
   leadingMidPriceMin: LEADING_MID_MIN,
   momentumHalfLifeMs: MOMENTUM_HALF_LIFE_MS,
@@ -52,7 +54,7 @@ const STRATEGY = Object.freeze({
   executionOrderType: 'PAPER_MARKET_FOK',
   btcSource: 'Binance BTCUSDT 1-minute kline WebSocket',
   tokenPriceSource: 'Polymarket CLOB UP/DOWN best bid and ask',
-  entryRule: 'Collect fresh paired UP/DOWN quote and Binance BTC samples from the start of each BTC 5-minute window. After 30 seconds of paired samples, identify a lagging token with midpoint below $0.40 and a leader above $0.60. Fit the lagging-minus-leading midpoint slope across all in-window samples available at each evaluation, require the latest 30-second slope to remain positive, discount the projected slope with a 60-second half-life, and enter only if the lagging side is forecast to overtake the current leader before window close. A meaningful Binance BTC move from window open through the current evaluation must not oppose the lagging side. At most one entry per window.',
+  entryRule: 'Collect fresh paired UP/DOWN quote and Binance BTC samples from the start of each BTC 5-minute window. After 30 seconds of paired samples, average each group of five consecutive paired UP/DOWN midpoint samples. Use the latest five-tick mean to identify a lagging token below $0.40 and a leader above $0.60, and fit the full-window and latest 30-second momentum slopes over the rolling five-tick averages. Discount the projected slope with a 60-second half-life, and enter only if the lagging side is forecast to overtake before window close. A meaningful Binance BTC move from window open through the current evaluation must not oppose the lagging side. The entry ask and depth checks still use the current live book. At most one entry per window.',
   execution: 'One $100 all-in paper market FOK per qualifying window. The lagging-side best ask must remain below $0.40 and visible ask depth must support the full budget including modeled fees. No live orders.',
   exitRule: 'No recovery ladder, take-profit, or stop-loss. Hold the paper position through the five-minute window and close it at official market resolution.',
   warning: 'PAPER ONLY. The crossover is a projection from short-window token-price momentum, not a guarantee that the market will reverse or that a live order would fill. Binance BTCUSDT is not Polymarket’s Chainlink settlement source.',
@@ -144,6 +146,23 @@ function regressionSlope(points) {
   return denominator > 0 ? numerator / denominator : null;
 }
 
+function trailingAverage(points, count) {
+  if (!Array.isArray(points) || !Number.isInteger(count) || count < 1 || points.length < count) return [];
+  return points.slice(count - 1).map((point, index) => {
+    const window = points.slice(index, index + count);
+    return {
+      at: Number(point.at),
+      value: window.reduce((sum, row) => sum + Number(row.value), 0) / count,
+    };
+  });
+}
+
+function mean(values) {
+  return values.length
+    ? values.reduce((sum, value) => sum + Number(value), 0) / values.length
+    : null;
+}
+
 function decayedTravel(slopePerSecond, remainingMs, halfLifeMs = MOMENTUM_HALF_LIFE_MS) {
   if (!(slopePerSecond > 0) || !(remainingMs > 0) || !(halfLifeMs > 0)) return 0;
   const halfLifeSeconds = halfLifeMs / 1000;
@@ -181,6 +200,7 @@ function evaluateMomentum({
     upMid,
     downMid,
     sampleCount: samples.length,
+    signalAverageTicks: SIGNAL_AVERAGE_TICKS,
     status: 'NO_TRADE',
     reason: null,
   };
@@ -192,19 +212,6 @@ function evaluateMomentum({
     return { ...base, status: 'WAITING', reason: 'FRESH_TWO_SIDED_BOOK_REQUIRED' };
   }
 
-  let laggingSide = null;
-  let leadingSide = null;
-  if (upMid < LAGGING_MID_MAX && downMid > LEADING_MID_MIN) {
-    laggingSide = 'UP';
-    leadingSide = 'DOWN';
-  } else if (downMid < LAGGING_MID_MAX && upMid > LEADING_MID_MIN) {
-    laggingSide = 'DOWN';
-    leadingSide = 'UP';
-  }
-  if (!laggingSide) {
-    return { ...base, reason: 'NO_SIDE_BELOW_0_40_WITH_OPPOSITE_ABOVE_0_60' };
-  }
-
   const training = samples
     .filter((sample) => Number(sample.at) >= Number(windowStart)
       && Number(sample.at) <= Number(now)
@@ -214,14 +221,44 @@ function evaluateMomentum({
   const sampleSpanMs = training.length
     ? Number(training.at(-1).at) - Number(training[0].at)
     : 0;
-  const shared = {
+  const recentSamples = training.slice(-SIGNAL_AVERAGE_TICKS);
+  const smoothedUpMid = recentSamples.length === SIGNAL_AVERAGE_TICKS
+    ? mean(recentSamples.map((sample) => sample.upMid))
+    : null;
+  const smoothedDownMid = recentSamples.length === SIGNAL_AVERAGE_TICKS
+    ? mean(recentSamples.map((sample) => sample.downMid))
+    : null;
+  const sampleState = {
     ...base,
-    laggingSide,
-    leadingSide,
     sampleCount: training.length,
     sampleSpanMs,
-    laggingMid: laggingSide === 'UP' ? upMid : downMid,
-    leadingMid: laggingSide === 'UP' ? downMid : upMid,
+    smoothingSampleCount: recentSamples.length,
+    smoothedUpMid,
+    smoothedDownMid,
+  };
+  if (recentSamples.length < SIGNAL_AVERAGE_TICKS) {
+    return { ...sampleState, status: 'WAITING', reason: 'INSUFFICIENT_FIVE_TICK_AVERAGE' };
+  }
+
+  let laggingSide = null;
+  let leadingSide = null;
+  if (smoothedUpMid < LAGGING_MID_MAX && smoothedDownMid > LEADING_MID_MIN) {
+    laggingSide = 'UP';
+    leadingSide = 'DOWN';
+  } else if (smoothedDownMid < LAGGING_MID_MAX && smoothedUpMid > LEADING_MID_MIN) {
+    laggingSide = 'DOWN';
+    leadingSide = 'UP';
+  }
+  if (!laggingSide) {
+    return { ...sampleState, reason: 'NO_SIDE_BELOW_0_40_WITH_OPPOSITE_ABOVE_0_60' };
+  }
+
+  const shared = {
+    ...sampleState,
+    laggingSide,
+    leadingSide,
+    laggingMid: laggingSide === 'UP' ? smoothedUpMid : smoothedDownMid,
+    leadingMid: laggingSide === 'UP' ? smoothedDownMid : smoothedUpMid,
     laggingAsk: laggingSide === 'UP' ? Number(upQuote.bestAsk) : Number(downQuote.bestAsk),
   };
   if (training.length < MIN_SAMPLES || sampleSpanMs < MIN_SAMPLE_SPAN_MS) {
@@ -233,11 +270,12 @@ function evaluateMomentum({
     at: Number(sample.at),
     value: sign * (Number(sample.upMid) - Number(sample.downMid)),
   }));
-  const fullSlope = regressionSlope(gaps);
+  const averagedGaps = trailingAverage(gaps, SIGNAL_AVERAGE_TICKS);
+  const fullSlope = regressionSlope(averagedGaps);
   const recentStart = Number(now) - 30_000;
-  const recentGaps = gaps.filter((point) => point.at >= recentStart);
+  const recentGaps = averagedGaps.filter((point) => point.at >= recentStart);
   const recentSlope = regressionSlope(recentGaps);
-  const currentGap = shared.laggingMid - shared.leadingMid;
+  const currentGap = sign * (smoothedUpMid - smoothedDownMid);
   const btcRows = training.filter((sample) => Number(sample.btcPrice) > 0);
   const btcStartPrice = btcRows[0]?.btcPrice ?? null;
   const btcEndPrice = btcRows.at(-1)?.btcPrice ?? null;
@@ -295,6 +333,7 @@ function evaluateMomentum({
 function summarizeMomentum(momentum) {
   const fields = [
     'evaluatedAt', 'status', 'reason', 'laggingSide', 'leadingSide', 'upMid', 'downMid',
+    'signalAverageTicks', 'smoothingSampleCount', 'smoothedUpMid', 'smoothedDownMid',
     'laggingMid', 'leadingMid', 'laggingAsk', 'sampleCount', 'sampleSpanMs',
     'fullSlopePerSecond', 'recent30sSlopePerSecond', 'momentumPersistence',
     'effectiveSlopePerSecond', 'halfLifeMs', 'currentGap', 'projectedGap',

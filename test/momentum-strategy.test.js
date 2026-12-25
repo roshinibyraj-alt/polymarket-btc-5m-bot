@@ -95,10 +95,11 @@ function fixture({ now = START + 130_000 } = {}) {
 
 test('strategy is a paper-only, fixed-$100 momentum overtake plan', () => {
   assert.equal(STRATEGY.id, MOMENTUM_PLAN_ID);
-  assert.equal(STRATEGY.version, 2);
+  assert.equal(STRATEGY.version, 3);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.observationMs, 30_000);
+  assert.equal(STRATEGY.signalAverageTicks, 5);
   assert.equal(STRATEGY.laggingMidPriceMax, 0.40);
   assert.equal(STRATEGY.leadingMidPriceMin, 0.60);
   assert.equal(STRATEGY.momentumHalfLifeMs, 60_000);
@@ -137,21 +138,30 @@ test('a persistent lagging-side slope projects an overtake after the 30-second w
   assert.ok(result.crossoverSeconds > 0 && result.crossoverSeconds < 170);
   assert.ok(result.projectedLaggingMid > result.projectedLeadingMid);
   assert.ok(result.momentumPersistence > 0 && result.momentumPersistence <= 1);
+  assert.equal(result.signalAverageTicks, 5);
+  assert.equal(result.smoothingSampleCount, 5);
+  const latestFive = samples.slice(-5);
+  const expectedUpMean = latestFive.reduce((sum, row) => sum + row.upMid, 0) / 5;
+  const expectedDownMean = latestFive.reduce((sum, row) => sum + row.downMid, 0) / 5;
+  assert.ok(Math.abs(result.smoothedUpMid - expectedUpMean) < 1e-12);
+  assert.ok(Math.abs(result.smoothedDownMid - expectedDownMean) < 1e-12);
 });
 
-test('30 seconds of paired samples are enough to evaluate and later samples extend the trend', () => {
+test('30 seconds of paired samples are enough to calculate smoothed momentum and later samples extend it', () => {
   const samples = momentumSamples().filter((row) => row.at <= START + 30_000);
   const result = evaluateMomentum({
     samples,
     windowStart: START,
     windowEnd: START + 300_000,
     now: START + 30_000,
-    upQuote: { bestBid: 0.375, bestAsk: 0.385 },
-    downQuote: { bestBid: 0.615, bestAsk: 0.625 },
+    upQuote: { bestBid: 0.165, bestAsk: 0.175 },
+    downQuote: { bestBid: 0.825, bestAsk: 0.835 },
   });
   assert.equal(result.sampleCount, 31);
   assert.equal(result.sampleSpanMs, 30_000);
-  assert.equal(result.status, 'QUALIFIED');
+  assert.equal(result.smoothingSampleCount, 5);
+  assert.ok(result.fullSlopePerSecond > 0);
+  assert.equal(result.reason, 'NO_OVERTAKE_BEFORE_WINDOW_CLOSE');
 
   const later = evaluateMomentum({
     samples: momentumSamples(),
@@ -165,9 +175,14 @@ test('30 seconds of paired samples are enough to evaluate and later samples exte
   assert.equal(later.sampleSpanMs, 120_000);
 });
 
-test('no entry forecast is emitted unless the current midpoint bands identify a lagger and leader', () => {
+test('the five-tick average must identify the lagger and leader price bands', () => {
+  const samples = momentumSamples();
+  for (const sample of samples.slice(-5)) {
+    sample.upMid = 0.45;
+    sample.downMid = 0.55;
+  }
   const result = evaluateMomentum({
-    samples: momentumSamples(),
+    samples,
     windowStart: START,
     windowEnd: START + 300_000,
     now: START + 130_000,
@@ -176,6 +191,24 @@ test('no entry forecast is emitted unless the current midpoint bands identify a 
   });
   assert.equal(result.status, 'NO_TRADE');
   assert.equal(result.reason, 'NO_SIDE_BELOW_0_40_WITH_OPPOSITE_ABOVE_0_60');
+});
+
+test('a single current-price spike does not override the latest five-tick average', () => {
+  const samples = momentumSamples();
+  samples.at(-1).upMid = 0.48;
+  samples.at(-1).downMid = 0.52;
+  const result = evaluateMomentum({
+    samples,
+    windowStart: START,
+    windowEnd: START + 300_000,
+    now: START + 130_000,
+    upQuote: { bestBid: 0.445, bestAsk: 0.455 },
+    downQuote: { bestBid: 0.545, bestAsk: 0.555 },
+  });
+  assert.equal(result.upMid, 0.45);
+  assert.equal(result.laggingSide, 'UP');
+  assert.ok(result.smoothedUpMid < 0.40);
+  assert.equal(result.smoothingSampleCount, 5);
 });
 
 test('latest 30-second slope must still point toward the crossover', () => {

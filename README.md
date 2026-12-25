@@ -6,8 +6,8 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 - Collect paired Polymarket UP/DOWN book quotes and Binance BTCUSDT prices throughout each five-minute window. Require fresh quotes and a fresh Binance feed.
 - Wait for 30 seconds of paired samples before evaluating entries.
-- Classify a token as lagging only when its midpoint is below `$0.40` and the opposite token midpoint is above `$0.60`.
-- Fit the lagging-minus-leading price gap across all in-window samples available at each evaluation. Require the accumulated slope and the latest 30-second slope to point toward a crossover.
+- Average each rolling group of five consecutive paired UP/DOWN midpoint ticks. Use the latest five-tick mean to classify a lagging token below `$0.40` and a leader above `$0.60`.
+- Fit the lagging-minus-leading price gap over the rolling five-tick averages across the window. Require the accumulated slope and the latest 30-second slope to point toward a crossover. Entry ask and depth checks still use the live book, not the average.
 - Scale the slope by how well the latest 30 seconds persist relative to the accumulated in-window trend. Project the remaining movement with a 60-second half-life so momentum decays instead of continuing linearly forever.
 - Use Binance BTCUSDT's return from window open through the current evaluation as a direction check. If the BTC move is at least `0.01%` against the candidate side, skip the entry; smaller moves are treated as neutral.
 - Enter at most once per window, only when the projected lagging-side gap overtakes the current leader before the five-minute close. The lagging side's best ask must still be below `$0.40`.

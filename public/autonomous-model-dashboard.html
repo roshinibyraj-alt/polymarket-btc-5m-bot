@@ -27,7 +27,7 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC momentum bot</h1><div class="sub">Five-minute markets · 30-second warm-up · paper only</div></div>
+    <div><h1>BTC momentum bot</h1><div class="sub">Five-minute markets · 30-second warm-up · 5-tick average · paper only</div></div>
     <span id="status" class="badge warn">CONNECTING</span>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
@@ -51,14 +51,14 @@
     <div class="grid">
       <div class="stat"><span>Lagging side</span><b id="lagging">—</b></div>
       <div class="stat"><span>Current leader</span><b id="leading">—</b></div>
-      <div class="stat"><span>Current gap</span><b id="currentGap">—</b></div>
+      <div class="stat"><span>5-tick average gap</span><b id="currentGap">—</b></div>
       <div class="stat"><span>Projected gap</span><b id="projectedGap">—</b></div>
       <div class="stat"><span>Forecast crossover</span><b id="crossTime">—</b></div>
       <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
       <div class="stat"><span>Full / recent slope</span><b id="slope">—</b></div>
       <div class="stat"><span>Momentum persistence</span><b id="persistence">—</b></div>
       <div class="stat"><span>Binance BTC move</span><b id="btcMove">—</b></div>
-      <div class="stat"><span>Paired first-2m samples</span><b id="sampleCount">0</b></div>
+      <div class="stat"><span>Paired window samples</span><b id="sampleCount">0</b></div>
       <div class="stat"><span>Entry execution</span><b>Paper FOK · full $100 depth</b></div>
       <div class="stat"><span>Exit rule</span><b>Official resolution</b></div>
     </div>
@@ -90,8 +90,8 @@
     <details><summary>Momentum strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Warm-up</b><small>Collect 30 seconds of fresh paired UP/DOWN quotes before evaluating entries.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Lagging and leading sides</b><small>Use fresh UP/DOWN mid-prices. A lagging side has midpoint below $0.40; its leader must be above $0.60.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Momentum forecast</b><small>After the warm-up, use all paired midpoint samples accumulated since window open. Require the latest 30-second slope to remain positive. Discount persistence and project with a 60-second half-life; enter only when the lagging side is forecast to overtake before window close.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Five-tick price average</b><small>Average each rolling group of five paired UP/DOWN midpoints. Use the latest average to identify a lagging side below $0.40 and a leader above $0.60.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Momentum forecast</b><small>Fit the accumulated and latest 30-second momentum slopes over rolling five-tick averages. Discount persistence and project with a 60-second half-life; enter only when the lagging side is forecast to overtake before window close. Entry ask and depth still use the live book.</small></div></div>
         <div class="row"><div class="rowMain"><b>BTC confirmation</b><small>Compare Binance BTCUSDT from window open through each evaluation. A move of at least 0.01% against the candidate side blocks the entry; smaller moves are treated as neutral.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry</b><small>At most one entry per window. Buy the lagging side only while its best ask is below $0.40, using a $100 all-in paper FOK. The full visible ask depth must support the budget and modeled fees; no partial fills.</small></div></div>
         <div class="row"><div class="rowMain"><b>Exit</b><small>No recovery ladder, take-profit, or stop-loss. Hold the position to official market resolution.</small></div></div>
@@ -141,13 +141,13 @@
     $('observeProgress').style.width=`${Math.min(100,Math.max(0,(w.secondsElapsed||0)/30*100))}%`;
     $('observationNote').textContent=observing
       ? `Warm-up only · ${Math.max(0,30-(w.secondsElapsed||0))}s until momentum evaluation`
-      : '30-second warm-up complete · projection uses accumulated in-window samples with time decay';
+      : '30-second warm-up complete · momentum uses five-tick averages and accumulated samples with time decay';
     $('phase').textContent=!w.start?'WAITING':observing?'OBSERVING':m.status==='ENTERED'?'POSITION OPEN':w.entriesOpen?'SCANNING':'WINDOW CLOSED';
     $('phase').className='badge '+(m.status==='ENTERED'?'good':observing?'warn':w.entriesOpen?'good':'warn');
     $('momentumMode').textContent=hold?'PAUSED · RESET HOLD':m.status?`${m.status.replaceAll('_',' ')}`:'OBSERVING';
     $('upMid').textContent=price(m.upMid);$('downMid').textContent=price(m.downMid);
-    $('upQuoteMeta').textContent=`Ask ${price(s.liveQuotes?.UP?.bestAsk)} · lag below $0.40`;
-    $('downQuoteMeta').textContent=`Ask ${price(s.liveQuotes?.DOWN?.bestAsk)} · lag below $0.40`;
+    $('upQuoteMeta').textContent=`Live ask ${price(s.liveQuotes?.UP?.bestAsk)} · 5-tick mean ${price(m.smoothedUpMid)}`;
+    $('downQuoteMeta').textContent=`Live ask ${price(s.liveQuotes?.DOWN?.bestAsk)} · 5-tick mean ${price(m.smoothedDownMid)}`;
     $('lagging').textContent=m.laggingSide?`${m.laggingSide} · ${price(m.laggingMid)}`:'—';
     $('leading').textContent=m.leadingSide?`${m.leadingSide} · ${price(m.leadingMid)}`:'—';
     $('currentGap').textContent=gap(m.currentGap);$('projectedGap').textContent=gap(m.projectedGap);
@@ -159,7 +159,7 @@
     $('sampleCount').textContent=`${w.momentumSampleCount||m.sampleCount||0} · ${m.sampleSpanMs?Math.round(m.sampleSpanMs/1000)+'s span':'collecting'}`;
     const stateColor=m.status==='QUALIFIED'?'good':m.status==='ENTERED'?'good':m.status==='NO_TRADE'?'warn':'warn';
     $('decision').className=`notice ${stateColor}`;
-    $('decision').textContent=observing?'No trade before 2:00. Collecting paired quotes and BTC price.'
+    $('decision').textContent=observing?'No trade before 0:30. Collecting paired quotes and BTC price.'
       :`${m.status||'WAITING'} · ${reason(m.reason)||'waiting for projection'}${m.laggingSide?` · ${m.laggingSide} must overtake ${m.leadingSide}`:''}`;
     $('btcFeed').textContent=`Binance ${feed.status||'WAITING'} · BTC ${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · last feed ${time(feed.lastSuccessAt)} · fresh CLOB quotes required`;
     $('evalCount').textContent=`${(w.momentumEvaluations||[]).length} recent`;
