@@ -67,24 +67,25 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   });
 });
 
-test('dashboard explains the momentum overtake strategy and excludes recovery rules', async (t) => {
+test('dashboard explains the Binance mean strategy and excludes stale forecast rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC momentum paper bot/, /30-second warm-up/, /5-tick average/,
-    /five-tick price average/i, /rolling five-tick averages/,
-    /lagging side below \$0\.40/, /leader above \$0\.60/,
-    /60-second half-life/, /\$100 all-in/, /one entry per window/,
-    /forecast to overtake/, /Binance BTCUSDT/, /official market resolution/,
-    /paired UP\/DOWN book samples/, /PAPER ONLY/, /api\/audit/,
+  for (const text of [/BTC momentum paper bot/, /30-second warm-up/, /5-tick/,
+    /latest five distinct Binance BTCUSDT spot updates/,
+    /Rising mean selects UP; falling mean selects DOWN/,
+    /best ask is below \$0\.50/, /\$100 all-in/, /one entry per window/,
+    /No recovery ladder, take-profit, or stop-loss/, /Binance BTCUSDT/, /official market resolution/,
+    /Binance tick timestamps, five-tick means/, /PAPER ONLY/, /api\/audit/,
     /api\/dashboard-state/, /api\/live-quotes/, /Ledger not loaded/,
     /prior ledger is preserved but not loaded/]) assert.match(html, text);
-  for (const text of [/TP \$0\.99/, /cumulative recovery/,
-    /Forward shadow comparison/, /api\/shadow-audit/, /hard stop/, /No trade before 2:00/,
-    /first-2m samples/]) assert.doesNotMatch(html, text);
+  for (const text of [/lagging side below \$0\.40/, /leader above \$0\.60/,
+    /60-second half-life/, /forecast to overtake/, /projected crossover/,
+    /Forward shadow comparison/, /api\/shadow-audit/, /hard stop/,
+    /No trade before 2:00/, /first-2m samples/]) assert.doesNotMatch(html, text);
   assert.match(html, /No trade before 0:30/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</section>'), 'a card is the last dashboard content');

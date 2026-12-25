@@ -85,6 +85,7 @@ class BinanceOneMinuteCandleFeed {
       latestClosedCandle,
       latestCandles: sourceCandles.slice(-6),
       currentPrice: Number.isFinite(Number(this.feed.price)) ? Number(this.feed.price) : null,
+      tickAt: Number.isFinite(Number(this.feed.tickAt)) ? Number(this.feed.tickAt) : null,
       currentCandle: normalizedCurrentCandle
         ? { ...normalizedCurrentCandle, closed: Boolean(rawCurrentCandle.closed) }
         : null,

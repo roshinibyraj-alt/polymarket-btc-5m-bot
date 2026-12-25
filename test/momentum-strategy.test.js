@@ -64,6 +64,7 @@ function fixture({ now = START + 130_000 } = {}) {
   };
   const feed = {
     lastSuccessAt: now,
+    tickAt: now,
     currentPrice: 50_100,
     currentCandle: { close: 50_100, closed: false },
     isFresh: (at) => at - feed.lastSuccessAt <= 5000,
@@ -84,6 +85,7 @@ function fixture({ now = START + 130_000 } = {}) {
   function tick(side, mid, { at = now, size = 10_000, oppositeMid = 1 - mid } = {}) {
     now = at;
     feed.lastSuccessAt = at;
+    feed.tickAt = at;
     const sampleSide = side;
     const other = sampleSide === 'UP' ? 'DOWN' : 'UP';
     bot.records['5m'].quotes[sampleSide] = makeQuote(market, sampleSide, mid, at, size);
@@ -93,19 +95,19 @@ function fixture({ now = START + 130_000 } = {}) {
   return { bot, market, feed, tick, now: () => now };
 }
 
-test('strategy is a paper-only, fixed-$100 momentum overtake plan', () => {
+test('strategy is paper-only and follows Binance five-tick mean direction', () => {
   assert.equal(STRATEGY.id, MOMENTUM_PLAN_ID);
-  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.version, 4);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.observationMs, 30_000);
   assert.equal(STRATEGY.signalAverageTicks, 5);
-  assert.equal(STRATEGY.laggingMidPriceMax, 0.40);
-  assert.equal(STRATEGY.leadingMidPriceMin, 0.60);
-  assert.equal(STRATEGY.momentumHalfLifeMs, 60_000);
+  assert.equal(STRATEGY.entryAskMax, 0.50);
   assert.equal(STRATEGY.entryBudgetAllIn, 100);
   assert.equal(STRATEGY.maxEntriesPerWindow, 1);
   assert.equal(STRATEGY.executionOrderType, 'PAPER_MARKET_FOK');
+  assert.match(STRATEGY.entryRule, /latest five distinct Binance BTCUSDT spot updates/);
+  assert.match(STRATEGY.entryRule, /Do not use Polymarket midpoint movement/);
   assert.match(STRATEGY.exitRule, /official market resolution/);
   assert.match(STRATEGY.exitRule, /No recovery ladder/);
 });
@@ -118,161 +120,97 @@ test('the first 30 seconds are observation only', () => {
   assert.equal(f.bot.snapshot().currentWindow.momentum.reason, 'FIRST_30_SECONDS');
 });
 
-test('a persistent lagging-side slope projects an overtake after the 30-second warm-up', () => {
-  const samples = momentumSamples();
-  const now = START + 130_000;
+test('Binance spot samples are collected without paired Polymarket quotes', () => {
+  const f = fixture({ now: START + 31_000 });
+  const schedule = f.bot.scheduleFor(START);
+  schedule.momentumSamples = [];
+  f.bot.consider('5m', START + 31_000);
+  assert.equal(schedule.momentumSamples.length, 1);
+  assert.equal(schedule.momentumSamples[0].btcPrice, 50_100);
+  assert.equal(schedule.momentumState.reason, 'INSUFFICIENT_TEN_BINANCE_TICKS');
+});
+
+test('rising Binance five-tick mean selects UP and ignores token-price movement', () => {
+  const samples = momentumSamples({
+    side: 'DOWN',
+    startMid: 0.90,
+    endMid: 0.70,
+    btcStart: 50_000,
+    btcEnd: 50_100,
+  });
   const result = evaluateMomentum({
     samples,
     windowStart: START,
     windowEnd: START + 300_000,
-    now,
-    upQuote: { bestBid: 0.375, bestAsk: 0.385 },
-    downQuote: { bestBid: 0.615, bestAsk: 0.625 },
+    now: START + 130_000,
+    upQuote: { bestBid: 0.475, bestAsk: 0.485 },
+    downQuote: { bestBid: 0.195, bestAsk: 0.205 },
   });
   assert.equal(result.status, 'QUALIFIED');
-  assert.equal(result.laggingSide, 'UP');
-  assert.equal(result.leadingSide, 'DOWN');
-  assert.ok(result.fullSlopePerSecond > 0);
-  assert.ok(result.recent30sSlopePerSecond > 0);
-  assert.ok(result.projectedGap > 0);
-  assert.ok(result.crossoverSeconds > 0 && result.crossoverSeconds < 170);
-  assert.ok(result.projectedLaggingMid > result.projectedLeadingMid);
-  assert.ok(result.momentumPersistence > 0 && result.momentumPersistence <= 1);
-  assert.equal(result.signalAverageTicks, 5);
-  assert.equal(result.smoothingSampleCount, 5);
-  const latestFive = samples.slice(-5);
-  const expectedUpMean = latestFive.reduce((sum, row) => sum + row.upMid, 0) / 5;
-  const expectedDownMean = latestFive.reduce((sum, row) => sum + row.downMid, 0) / 5;
-  assert.ok(Math.abs(result.smoothedUpMid - expectedUpMean) < 1e-12);
-  assert.ok(Math.abs(result.smoothedDownMid - expectedDownMean) < 1e-12);
+  assert.equal(result.btcTrend, 'UP');
+  assert.equal(result.candidateSide, 'UP');
+  assert.ok(result.btcMeanDelta > 0);
+  assert.equal(result.laggingAsk, 0.485);
 });
 
-test('30 seconds of paired samples are enough to calculate smoothed momentum and later samples extend it', () => {
-  const samples = momentumSamples().filter((row) => row.at <= START + 30_000);
+test('falling Binance five-tick mean selects DOWN when DOWN ask is below $0.50', () => {
   const result = evaluateMomentum({
-    samples,
-    windowStart: START,
-    windowEnd: START + 300_000,
-    now: START + 30_000,
-    upQuote: { bestBid: 0.165, bestAsk: 0.175 },
-    downQuote: { bestBid: 0.825, bestAsk: 0.835 },
-  });
-  assert.equal(result.sampleCount, 31);
-  assert.equal(result.sampleSpanMs, 30_000);
-  assert.equal(result.smoothingSampleCount, 5);
-  assert.ok(result.fullSlopePerSecond > 0);
-  assert.equal(result.reason, 'NO_OVERTAKE_BEFORE_WINDOW_CLOSE');
-
-  const later = evaluateMomentum({
-    samples: momentumSamples(),
+    samples: momentumSamples({ btcStart: 50_100, btcEnd: 50_000 }),
     windowStart: START,
     windowEnd: START + 300_000,
     now: START + 130_000,
-    upQuote: { bestBid: 0.375, bestAsk: 0.385 },
-    downQuote: { bestBid: 0.615, bestAsk: 0.625 },
+    upQuote: { bestBid: 0.795, bestAsk: 0.805 },
+    downQuote: { bestBid: 0.185, bestAsk: 0.195 },
   });
-  assert.equal(later.sampleCount, 121);
-  assert.equal(later.sampleSpanMs, 120_000);
+  assert.equal(result.status, 'QUALIFIED');
+  assert.equal(result.btcTrend, 'DOWN');
+  assert.equal(result.candidateSide, 'DOWN');
 });
 
-test('the five-tick average must identify the lagger and leader price bands', () => {
-  const samples = momentumSamples();
-  for (const sample of samples.slice(-5)) {
-    sample.upMid = 0.45;
-    sample.downMid = 0.55;
-  }
+test('Binance direction side must be below $0.50 even if the other side is cheap', () => {
   const result = evaluateMomentum({
-    samples,
+    samples: momentumSamples({ btcStart: 50_000, btcEnd: 50_100 }),
     windowStart: START,
     windowEnd: START + 300_000,
     now: START + 130_000,
-    upQuote: { bestBid: 0.445, bestAsk: 0.455 },
-    downQuote: { bestBid: 0.545, bestAsk: 0.555 },
+    upQuote: { bestBid: 0.505, bestAsk: 0.515 },
+    downQuote: { bestBid: 0.185, bestAsk: 0.195 },
   });
   assert.equal(result.status, 'NO_TRADE');
-  assert.equal(result.reason, 'NO_SIDE_BELOW_0_40_WITH_OPPOSITE_ABOVE_0_60');
+  assert.equal(result.reason, 'BINANCE_DIRECTION_SIDE_NOT_BELOW_0_50');
+  assert.equal(result.candidateSide, 'UP');
 });
 
-test('a single current-price spike does not override the latest five-tick average', () => {
+test('a flat Binance mean does not choose either side', () => {
   const samples = momentumSamples();
-  samples.at(-1).upMid = 0.48;
-  samples.at(-1).downMid = 0.52;
-  const result = evaluateMomentum({
-    samples,
-    windowStart: START,
-    windowEnd: START + 300_000,
-    now: START + 130_000,
-    upQuote: { bestBid: 0.445, bestAsk: 0.455 },
-    downQuote: { bestBid: 0.545, bestAsk: 0.555 },
-  });
-  assert.equal(result.upMid, 0.45);
-  assert.equal(result.laggingSide, 'UP');
-  assert.ok(result.smoothedUpMid < 0.40);
-  assert.equal(result.smoothingSampleCount, 5);
-});
-
-test('latest 30-second slope must still point toward the crossover', () => {
-  const samples = momentumSamples();
-  for (const sample of samples.filter((row) => row.at >= START + 90_000)) {
-    const retreat = ((sample.at - (START + 90_000)) / 30_000) * 0.12;
-    sample.upMid -= retreat;
-    sample.downMid = 1 - sample.upMid;
-  }
-  const result = evaluateMomentum({
-    samples,
-    windowStart: START,
-    windowEnd: START + 300_000,
-    now: START + 130_000,
-    upQuote: { bestBid: 0.325, bestAsk: 0.335 },
-    downQuote: { bestBid: 0.665, bestAsk: 0.675 },
-  });
-  assert.equal(result.status, 'NO_TRADE');
-  assert.equal(result.reason, 'LATEST_30_SECOND_TREND_NOT_PERSISTING');
-});
-
-test('a meaningful Binance move against the lagging side blocks the entry', () => {
-  const samples = momentumSamples({ btcStart: 50_100, btcEnd: 50_000 });
+  for (const sample of samples) sample.btcPrice = 50_000;
   const result = evaluateMomentum({
     samples,
     windowStart: START,
     windowEnd: START + 300_000,
     now: START + 130_000,
     upQuote: { bestBid: 0.375, bestAsk: 0.385 },
-    downQuote: { bestBid: 0.615, bestAsk: 0.625 },
+    downQuote: { bestBid: 0.375, bestAsk: 0.385 },
   });
   assert.equal(result.status, 'NO_TRADE');
-  assert.equal(result.reason, 'BINANCE_BTC_TREND_OPPOSES_LAGGING_SIDE');
+  assert.equal(result.reason, 'BINANCE_FIVE_TICK_MEAN_FLAT');
+  assert.equal(result.candidateSide, null);
 });
 
-test('the projection must cross before the actual window close', () => {
-  const samples = momentumSamples();
-  samples.push(
-    {
-      ...samples.at(-1),
-      at: START + 269_000,
-      upMid: 0.38,
-      downMid: 0.62,
-    },
-    {
-      ...samples.at(-1),
-      at: START + 299_000,
-      upMid: 0.381,
-      downMid: 0.619,
-    },
-  );
+test('the trigger waits for ten distinct Binance ticks to form two five-tick means', () => {
   const result = evaluateMomentum({
-    samples,
+    samples: momentumSamples().slice(0, 9),
     windowStart: START,
     windowEnd: START + 300_000,
-    now: START + 299_000,
+    now: START + 130_000,
     upQuote: { bestBid: 0.375, bestAsk: 0.385 },
     downQuote: { bestBid: 0.615, bestAsk: 0.625 },
   });
-  assert.equal(result.status, 'NO_TRADE');
-  assert.equal(result.reason, 'NO_OVERTAKE_BEFORE_WINDOW_CLOSE');
+  assert.equal(result.status, 'WAITING');
+  assert.equal(result.reason, 'INSUFFICIENT_TEN_BINANCE_TICKS');
 });
 
-test('a full-$100 FOK enters once on a qualifying lagging-side forecast', () => {
+test('a full-$100 FOK enters once on a Binance mean trigger', () => {
   const f = fixture();
   f.tick('UP', 0.38, { oppositeMid: 0.62 });
   const account = f.bot.accounts['5m'];
@@ -284,6 +222,8 @@ test('a full-$100 FOK enters once on a qualifying lagging-side forecast', () => 
   assert.equal(position.entryTick.orderType, 'PAPER_MARKET_FOK');
   assert.equal(position.momentumPlanId, MOMENTUM_PLAN_ID);
   assert.equal(position.momentum.laggingSide, 'UP');
+  assert.equal(position.momentum.btcTrend, 'UP');
+  assert.ok(position.momentum.btcMeanDelta > 0);
   assert.equal(f.bot.snapshot().currentWindow.momentum.status, 'ENTERED');
   assert.equal(f.bot.scheduleFor(START).entryUsed, true);
 
@@ -292,11 +232,11 @@ test('a full-$100 FOK enters once on a qualifying lagging-side forecast', () => 
   assert.deepEqual(f.bot.snapshot().currentWindow.entriesBySide, { UP: 1, DOWN: 0 });
 });
 
-test('an ask at or above $0.40 is not bought even if the projection qualifies', () => {
+test('an ask at $0.50 or higher is not bought', () => {
   const f = fixture();
-  f.tick('UP', 0.395, { oppositeMid: 0.605 });
+  f.tick('UP', 0.495, { oppositeMid: 0.505 });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.snapshot().currentWindow.momentum.reason, 'LAGGING_SIDE_ASK_NOT_BELOW_0_40');
+  assert.equal(f.bot.snapshot().currentWindow.momentum.reason, 'BINANCE_DIRECTION_SIDE_NOT_BELOW_0_50');
 });
 
 test('insufficient ask depth waits without a partial paper fill', () => {
@@ -322,7 +262,7 @@ test('window-close positions wait for official resolution without a TP or recove
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
 });
 
-test('snapshot and audit preserve quote samples and projection evidence', () => {
+test('snapshot and audit preserve spot ticks, means, and decision evidence', () => {
   const f = fixture();
   f.tick('UP', 0.38, { oppositeMid: 0.62 });
   const state = f.bot.snapshot();
@@ -335,7 +275,7 @@ test('snapshot and audit preserve quote samples and projection evidence', () => 
   assert.equal(audit.strategyId, STRATEGY.id);
   assert.equal(audit.windows[0].momentumSamples.length, 122);
   assert.equal(audit.windows[0].audit.at(-1).type, 'MOMENTUM_ENTRY');
-  assert.ok(audit.windows[0].audit.at(-1).momentum.projectedGap > 0);
+  assert.ok(audit.windows[0].audit.at(-1).momentum.btcMeanDelta > 0);
 });
 
 test('ledger snapshot has no recovery fields', () => {

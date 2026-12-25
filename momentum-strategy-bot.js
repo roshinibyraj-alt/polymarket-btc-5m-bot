@@ -16,13 +16,8 @@ const WINDOW_MS = 300_000;
 const OBSERVATION_MS = 30_000;
 const SAMPLE_INTERVAL_MS = 1_000;
 const SIGNAL_AVERAGE_TICKS = 5;
-const MIN_SAMPLES = 30;
-const MIN_SAMPLE_SPAN_MS = 25_000;
-const LAGGING_MID_MAX = 0.40;
-const LEADING_MID_MIN = 0.60;
-const ENTRY_ASK_MAX = 0.40;
-const MOMENTUM_HALF_LIFE_MS = 60_000;
-const BTC_NEUTRAL_MOVE_PCT = 0.01;
+const REQUIRED_BINANCE_TICKS = SIGNAL_AVERAGE_TICKS * 2;
+const ENTRY_ASK_MAX = 0.50;
 const MAX_QUOTE_AGE_MS = 3_000;
 const MAX_BTC_MESSAGE_AGE_MS = 15_000;
 const MAX_AUDIT_WINDOWS = 288;
@@ -31,12 +26,11 @@ const MAX_MOMENTUM_EVALUATIONS = 120;
 const BASE_STAKE_ALL_IN = 100;
 const EPS = 1e-7;
 const PRICE_EPS = 1e-9;
-const LOG2 = Math.log(2);
 
 const STRATEGY = Object.freeze({
   id: MOMENTUM_PLAN_ID,
-  version: 3,
-  name: 'BTC 5m · lagging-side momentum overtake',
+  version: 4,
+  name: 'BTC 5m · Binance spot mean direction',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
@@ -44,20 +38,18 @@ const STRATEGY = Object.freeze({
   windowDurationMs: WINDOW_MS,
   observationMs: OBSERVATION_MS,
   signalAverageTicks: SIGNAL_AVERAGE_TICKS,
-  laggingMidPriceMax: LAGGING_MID_MAX,
-  leadingMidPriceMin: LEADING_MID_MIN,
-  momentumHalfLifeMs: MOMENTUM_HALF_LIFE_MS,
+  entryAskMax: ENTRY_ASK_MAX,
   entryBudgetAllIn: BASE_STAKE_ALL_IN,
   maxEntriesPerWindow: 1,
   maxQuoteAgeMs: MAX_QUOTE_AGE_MS,
   maxBtcMessageAgeMs: MAX_BTC_MESSAGE_AGE_MS,
   executionOrderType: 'PAPER_MARKET_FOK',
-  btcSource: 'Binance BTCUSDT 1-minute kline WebSocket',
-  tokenPriceSource: 'Polymarket CLOB UP/DOWN best bid and ask',
-  entryRule: 'Collect fresh paired UP/DOWN quote and Binance BTC samples from the start of each BTC 5-minute window. After 30 seconds of paired samples, average each group of five consecutive paired UP/DOWN midpoint samples. Use the latest five-tick mean to identify a lagging token below $0.40 and a leader above $0.60, and fit the full-window and latest 30-second momentum slopes over the rolling five-tick averages. Discount the projected slope with a 60-second half-life, and enter only if the lagging side is forecast to overtake before window close. A meaningful Binance BTC move from window open through the current evaluation must not oppose the lagging side. The entry ask and depth checks still use the current live book. At most one entry per window.',
-  execution: 'One $100 all-in paper market FOK per qualifying window. The lagging-side best ask must remain below $0.40 and visible ask depth must support the full budget including modeled fees. No live orders.',
+  btcSource: 'Binance BTCUSDT live 1-minute kline WebSocket spot updates',
+  tokenPriceSource: 'Polymarket CLOB best ask and depth for eligibility and paper execution only',
+  entryRule: 'After a 30-second window warm-up, compare the mean of the latest five distinct Binance BTCUSDT spot updates with the mean of the preceding five. If the latest mean is higher, the candidate is UP; if lower, the candidate is DOWN; if equal, do not enter. Buy that candidate only when its current live Polymarket best ask is below $0.50. Do not use Polymarket midpoint movement, token-price slopes, projections, or candle colors as signal filters. At most one entry per window.',
+  execution: 'One $100 all-in paper market FOK per qualifying window. The Binance-selected side must have a fresh best ask below $0.50 and visible ask depth must support the full budget including modeled fees. No live orders.',
   exitRule: 'No recovery ladder, take-profit, or stop-loss. Hold the paper position through the five-minute window and close it at official market resolution.',
-  warning: 'PAPER ONLY. The crossover is a projection from short-window token-price momentum, not a guarantee that the market will reverse or that a live order would fill. Binance BTCUSDT is not Polymarket’s Chainlink settlement source.',
+  warning: 'PAPER ONLY. Binance BTCUSDT spot direction is not Polymarket’s Chainlink settlement source. Simulated fills do not guarantee live execution or profit.',
 });
 
 function emptyAccount() {
@@ -131,53 +123,10 @@ function midpoint(q) {
   return (bid + ask) / 2;
 }
 
-function regressionSlope(points) {
-  if (!Array.isArray(points) || points.length < 2) return null;
-  const origin = Number(points[0].at);
-  const rows = points.map((point) => ({
-    x: (Number(point.at) - origin) / 1000,
-    y: Number(point.value),
-  })).filter((point) => Number.isFinite(point.x) && Number.isFinite(point.y));
-  if (rows.length < 2) return null;
-  const meanX = rows.reduce((sum, point) => sum + point.x, 0) / rows.length;
-  const meanY = rows.reduce((sum, point) => sum + point.y, 0) / rows.length;
-  const numerator = rows.reduce((sum, point) => sum + (point.x - meanX) * (point.y - meanY), 0);
-  const denominator = rows.reduce((sum, point) => sum + ((point.x - meanX) ** 2), 0);
-  return denominator > 0 ? numerator / denominator : null;
-}
-
-function trailingAverage(points, count) {
-  if (!Array.isArray(points) || !Number.isInteger(count) || count < 1 || points.length < count) return [];
-  return points.slice(count - 1).map((point, index) => {
-    const window = points.slice(index, index + count);
-    return {
-      at: Number(point.at),
-      value: window.reduce((sum, row) => sum + Number(row.value), 0) / count,
-    };
-  });
-}
-
 function mean(values) {
   return values.length
     ? values.reduce((sum, value) => sum + Number(value), 0) / values.length
     : null;
-}
-
-function decayedTravel(slopePerSecond, remainingMs, halfLifeMs = MOMENTUM_HALF_LIFE_MS) {
-  if (!(slopePerSecond > 0) || !(remainingMs > 0) || !(halfLifeMs > 0)) return 0;
-  const halfLifeSeconds = halfLifeMs / 1000;
-  const remainingSeconds = remainingMs / 1000;
-  return slopePerSecond * halfLifeSeconds / LOG2
-    * (1 - Math.exp(-LOG2 * remainingSeconds / halfLifeSeconds));
-}
-
-function secondsToCrossover(gap, slopePerSecond, halfLifeMs = MOMENTUM_HALF_LIFE_MS) {
-  if (!(gap < 0) || !(slopePerSecond > 0) || !(halfLifeMs > 0)) return null;
-  const halfLifeSeconds = halfLifeMs / 1000;
-  const fraction = 1 - (-gap * LOG2) / (slopePerSecond * halfLifeSeconds);
-  if (!(fraction > 0 && fraction < 1)) return null;
-  const seconds = -(halfLifeSeconds / LOG2) * Math.log(fraction);
-  return Number.isFinite(seconds) ? seconds : null;
 }
 
 function evaluateMomentum({
@@ -201,6 +150,7 @@ function evaluateMomentum({
     downMid,
     sampleCount: samples.length,
     signalAverageTicks: SIGNAL_AVERAGE_TICKS,
+    btcSource: btcSnapshot.source || STRATEGY.btcSource,
     status: 'NO_TRADE',
     reason: null,
   };
@@ -208,137 +158,88 @@ function evaluateMomentum({
     return { ...base, status: 'OBSERVING', reason: 'FIRST_30_SECONDS' };
   }
   if (remainingMs <= 0) return { ...base, reason: 'WINDOW_CLOSED' };
-  if (upMid == null || downMid == null) {
-    return { ...base, status: 'WAITING', reason: 'FRESH_TWO_SIDED_BOOK_REQUIRED' };
-  }
-
   const training = samples
     .filter((sample) => Number(sample.at) >= Number(windowStart)
       && Number(sample.at) <= Number(now)
-      && Number.isFinite(Number(sample.upMid))
-      && Number.isFinite(Number(sample.downMid)))
-    .sort((a, b) => Number(a.at) - Number(b.at));
-  const sampleSpanMs = training.length
-    ? Number(training.at(-1).at) - Number(training[0].at)
+      && Number.isFinite(Number(sample.btcPrice)) && Number(sample.btcPrice) > 0
+      && Number.isFinite(Number(sample.btcAt)) && Number(sample.btcAt) > 0
+      && Number(sample.btcAt) >= Number(windowStart)
+      && Number(sample.btcAt) <= Number(now))
+    .sort((a, b) => Number(a.btcAt) - Number(b.btcAt));
+  const distinct = [];
+  for (const sample of training) {
+    if (distinct.at(-1)?.btcAt === Number(sample.btcAt)) continue;
+    distinct.push({ ...sample, btcAt: Number(sample.btcAt), btcPrice: Number(sample.btcPrice) });
+  }
+  const latestTicks = distinct.slice(-SIGNAL_AVERAGE_TICKS);
+  const priorTicks = distinct.slice(-REQUIRED_BINANCE_TICKS, -SIGNAL_AVERAGE_TICKS);
+  const btcCurrentMean = latestTicks.length === SIGNAL_AVERAGE_TICKS
+    ? mean(latestTicks.map((sample) => sample.btcPrice))
+    : null;
+  const btcPreviousMean = priorTicks.length === SIGNAL_AVERAGE_TICKS
+    ? mean(priorTicks.map((sample) => sample.btcPrice))
+    : null;
+  const sampleSpanMs = distinct.length > 1
+    ? distinct.at(-1).btcAt - distinct[0].btcAt
     : 0;
-  const recentSamples = training.slice(-SIGNAL_AVERAGE_TICKS);
-  const smoothedUpMid = recentSamples.length === SIGNAL_AVERAGE_TICKS
-    ? mean(recentSamples.map((sample) => sample.upMid))
-    : null;
-  const smoothedDownMid = recentSamples.length === SIGNAL_AVERAGE_TICKS
-    ? mean(recentSamples.map((sample) => sample.downMid))
-    : null;
   const sampleState = {
     ...base,
-    sampleCount: training.length,
+    sampleCount: distinct.length,
+    binanceSampleCount: latestTicks.length,
+    binanceComparisonSampleCount: priorTicks.length,
     sampleSpanMs,
-    smoothingSampleCount: recentSamples.length,
-    smoothedUpMid,
-    smoothedDownMid,
+    btcCurrentMean,
+    btcPreviousMean,
+    btcMeanDelta: btcCurrentMean != null && btcPreviousMean != null
+      ? btcCurrentMean - btcPreviousMean
+      : null,
+    btcCurrentPrice: Number(btcSnapshot.currentPrice) || distinct.at(-1)?.btcPrice || null,
   };
-  if (recentSamples.length < SIGNAL_AVERAGE_TICKS) {
-    return { ...sampleState, status: 'WAITING', reason: 'INSUFFICIENT_FIVE_TICK_AVERAGE' };
+  if (distinct.length < REQUIRED_BINANCE_TICKS) {
+    return { ...sampleState, status: 'WAITING', reason: 'INSUFFICIENT_TEN_BINANCE_TICKS' };
   }
 
-  let laggingSide = null;
-  let leadingSide = null;
-  if (smoothedUpMid < LAGGING_MID_MAX && smoothedDownMid > LEADING_MID_MIN) {
-    laggingSide = 'UP';
-    leadingSide = 'DOWN';
-  } else if (smoothedDownMid < LAGGING_MID_MAX && smoothedUpMid > LEADING_MID_MIN) {
-    laggingSide = 'DOWN';
-    leadingSide = 'UP';
-  }
-  if (!laggingSide) {
-    return { ...sampleState, reason: 'NO_SIDE_BELOW_0_40_WITH_OPPOSITE_ABOVE_0_60' };
-  }
-
+  const btcTrend = sampleState.btcMeanDelta > 0
+    ? 'UP'
+    : sampleState.btcMeanDelta < 0 ? 'DOWN' : 'NEUTRAL';
+  const side = btcTrend === 'NEUTRAL' ? null : btcTrend;
+  const candidateQuote = side === 'UP' ? upQuote : side === 'DOWN' ? downQuote : null;
+  const sideMid = midpoint(candidateQuote);
+  const sideAsk = Number(candidateQuote?.bestAsk);
   const shared = {
     ...sampleState,
-    laggingSide,
-    leadingSide,
-    laggingMid: laggingSide === 'UP' ? smoothedUpMid : smoothedDownMid,
-    leadingMid: laggingSide === 'UP' ? smoothedDownMid : smoothedUpMid,
-    laggingAsk: laggingSide === 'UP' ? Number(upQuote.bestAsk) : Number(downQuote.bestAsk),
+    btcTrend,
+    trend: btcTrend,
+    laggingSide: side,
+    candidateSide: side,
+    leadingSide: side === 'UP' ? 'DOWN' : side === 'DOWN' ? 'UP' : null,
+    laggingMid: sideMid,
+    leadingMid: midpoint(side === 'UP' ? downQuote : side === 'DOWN' ? upQuote : null),
+    laggingAsk: Number.isFinite(sideAsk) ? sideAsk : null,
   };
-  if (training.length < MIN_SAMPLES || sampleSpanMs < MIN_SAMPLE_SPAN_MS) {
-    return { ...shared, status: 'WAITING', reason: 'INSUFFICIENT_30S_MOMENTUM_SAMPLES' };
+  if (btcTrend === 'NEUTRAL') {
+    return { ...shared, reason: 'BINANCE_FIVE_TICK_MEAN_FLAT' };
   }
-
-  const sign = laggingSide === 'UP' ? 1 : -1;
-  const gaps = training.map((sample) => ({
-    at: Number(sample.at),
-    value: sign * (Number(sample.upMid) - Number(sample.downMid)),
-  }));
-  const averagedGaps = trailingAverage(gaps, SIGNAL_AVERAGE_TICKS);
-  const fullSlope = regressionSlope(averagedGaps);
-  const recentStart = Number(now) - 30_000;
-  const recentGaps = averagedGaps.filter((point) => point.at >= recentStart);
-  const recentSlope = regressionSlope(recentGaps);
-  const currentGap = sign * (smoothedUpMid - smoothedDownMid);
-  const btcRows = training.filter((sample) => Number(sample.btcPrice) > 0);
-  const btcStartPrice = btcRows[0]?.btcPrice ?? null;
-  const btcEndPrice = btcRows.at(-1)?.btcPrice ?? null;
-  const btcMovePct = btcStartPrice && btcEndPrice
-    ? ((Number(btcEndPrice) - Number(btcStartPrice)) / Number(btcStartPrice)) * 100
-    : null;
-  const btcTrend = btcMovePct == null || Math.abs(btcMovePct) < BTC_NEUTRAL_MOVE_PCT
-    ? 'NEUTRAL'
-    : btcMovePct > 0 ? 'UP' : 'DOWN';
-  const btcSupportsLaggingSide = btcTrend === 'NEUTRAL' || btcTrend === laggingSide;
-  const persistence = fullSlope > 0 && recentSlope > 0
-    ? Math.max(0, Math.min(1, recentSlope / fullSlope))
-    : 0;
-  const effectiveSlope = fullSlope > 0 ? fullSlope * persistence : 0;
-  const projectedGapChange = decayedTravel(effectiveSlope, remainingMs);
-  const projectedGap = currentGap + projectedGapChange;
-  const crossoverSeconds = secondsToCrossover(currentGap, effectiveSlope);
-  const projectedLaggingMid = shared.laggingMid + projectedGapChange / 2;
-  const projectedLeadingMid = shared.leadingMid - projectedGapChange / 2;
-  const eligible = fullSlope > 0 && recentSlope > 0
-    && btcSupportsLaggingSide
-    && currentGap < 0
-    && projectedGap > 0
-    && crossoverSeconds != null
-    && crossoverSeconds < remainingMs / 1000;
-  let reason = 'PROJECTED_OVERTAKE';
-  if (!(fullSlope > 0)) reason = 'ACCUMULATED_WINDOW_TREND_NOT_CATCHING_UP';
-  else if (!(recentSlope > 0)) reason = 'LATEST_30_SECOND_TREND_NOT_PERSISTING';
-  else if (!btcSupportsLaggingSide) reason = 'BINANCE_BTC_TREND_OPPOSES_LAGGING_SIDE';
-  else if (!(currentGap < 0)) reason = 'SIDE_ALREADY_OVERTAKEN';
-  else if (!(projectedGap > 0) || crossoverSeconds == null) reason = 'NO_OVERTAKE_BEFORE_WINDOW_CLOSE';
+  if (!candidateQuote || !Number.isFinite(sideAsk)) {
+    return { ...shared, status: 'WAITING', reason: 'FRESH_CANDIDATE_SIDE_BOOK_REQUIRED' };
+  }
+  if (!(sideAsk < ENTRY_ASK_MAX)) {
+    return { ...shared, reason: 'BINANCE_DIRECTION_SIDE_NOT_BELOW_0_50' };
+  }
   return {
     ...shared,
-    status: eligible ? 'QUALIFIED' : 'NO_TRADE',
-    reason,
-    fullSlopePerSecond: fullSlope,
-    recent30sSlopePerSecond: recentSlope,
-    momentumPersistence: persistence,
-    effectiveSlopePerSecond: effectiveSlope,
-    halfLifeMs: MOMENTUM_HALF_LIFE_MS,
-    projectedGapChange,
-    currentGap,
-    projectedGap,
-    projectedLaggingMid,
-    projectedLeadingMid,
-    crossoverSeconds,
-    btcStartPrice,
-    btcEndPrice,
-    btcMovePct,
-    btcTrend,
-    btcSupportsLaggingSide,
+    status: 'QUALIFIED',
+    reason: 'BINANCE_MEAN_DIRECTION_AND_SIDE_PRICE_MATCH',
   };
 }
 
 function summarizeMomentum(momentum) {
   const fields = [
-    'evaluatedAt', 'status', 'reason', 'laggingSide', 'leadingSide', 'upMid', 'downMid',
-    'signalAverageTicks', 'smoothingSampleCount', 'smoothedUpMid', 'smoothedDownMid',
-    'laggingMid', 'leadingMid', 'laggingAsk', 'sampleCount', 'sampleSpanMs',
-    'fullSlopePerSecond', 'recent30sSlopePerSecond', 'momentumPersistence',
-    'effectiveSlopePerSecond', 'halfLifeMs', 'currentGap', 'projectedGap',
-    'projectedLaggingMid', 'projectedLeadingMid', 'crossoverSeconds', 'remainingMs',
-    'btcStartPrice', 'btcEndPrice', 'btcMovePct', 'btcTrend', 'btcSupportsLaggingSide',
+    'evaluatedAt', 'status', 'reason', 'candidateSide', 'laggingSide', 'leadingSide',
+    'upMid', 'downMid', 'signalAverageTicks', 'binanceSampleCount',
+    'binanceComparisonSampleCount', 'btcCurrentMean', 'btcPreviousMean', 'btcMeanDelta',
+    'btcCurrentPrice', 'laggingMid', 'leadingMid', 'laggingAsk', 'sampleCount',
+    'sampleSpanMs', 'remainingMs', 'btcTrend', 'btcSource',
   ];
   return Object.fromEntries(fields
     .filter((key) => momentum[key] !== undefined)
@@ -412,7 +313,7 @@ class MomentumStrategyBot extends CalibratedBot {
 
   auditMessage(entry) {
     if (entry.type === 'MOMENTUM_ENTRY') {
-      return `${entry.side} entered after projected momentum overtake in ${entry.secondsToCross?.toFixed?.(1) || '—'} seconds.`;
+      return `${entry.side} entered on the Binance BTC five-tick mean direction.`;
     }
     if (entry.type === 'RESOLUTION') {
       return `${entry.side} resolved ${entry.winner}; paper P&L ${Number(entry.pnl) >= 0 ? '+' : ''}$${Number(entry.pnl).toFixed(2)}.`;
@@ -475,28 +376,28 @@ class MomentumStrategyBot extends CalibratedBot {
     const record = this.records['5m'];
     const up = record.quotes.UP;
     const down = record.quotes.DOWN;
-    if (!this.isFresh(up, market, 'UP', now) || !this.isFresh(down, market, 'DOWN', now)) return;
-    const upMid = midpoint(up);
-    const downMid = midpoint(down);
-    if (upMid == null || downMid == null) return;
+    const btc = this.candleFeed?.snapshot?.() || {};
+    const btcAt = Number(btc.tickAt || btc.lastSuccessAt || btc.updatedAt);
+    const btcPrice = Number(btc.currentPrice || btc.currentCandle?.close);
+    if (!(btcPrice > 0) || !(btcAt > 0)) return;
     const previous = schedule.momentumSamples.at(-1);
     if (previous && now - Number(previous.at) < SAMPLE_INTERVAL_MS) return;
-    const btc = this.candleFeed?.snapshot?.() || {};
-    const btcAt = Number(btc.lastSuccessAt || btc.updatedAt);
-    const btcPrice = Number(btc.currentPrice || btc.currentCandle?.close);
+    if (previous && btcAt <= Number(previous.btcAt)) return;
+    const freshUp = this.isFresh(up, market, 'UP', now) ? up : null;
+    const freshDown = this.isFresh(down, market, 'DOWN', now) ? down : null;
     const sample = {
       at: now,
-      upMid,
-      downMid,
-      upBid: Number(up.bestBid),
-      upAsk: Number(up.bestAsk),
-      downBid: Number(down.bestBid),
-      downAsk: Number(down.bestAsk),
-      upExchangeAt: Number(up.exchangeAt),
-      downExchangeAt: Number(down.exchangeAt),
-      btcPrice: Number.isFinite(btcPrice) && btcPrice > 0 ? btcPrice : null,
-      btcAt: Number.isFinite(btcAt) ? btcAt : null,
-      btcSource: btc.source || 'Binance BTCUSDT 1-minute kline WebSocket',
+      upMid: midpoint(freshUp),
+      downMid: midpoint(freshDown),
+      upBid: freshUp?.bestBid == null ? null : Number(freshUp.bestBid),
+      upAsk: freshUp?.bestAsk == null ? null : Number(freshUp.bestAsk),
+      downBid: freshDown?.bestBid == null ? null : Number(freshDown.bestBid),
+      downAsk: freshDown?.bestAsk == null ? null : Number(freshDown.bestAsk),
+      upExchangeAt: freshUp ? Number(freshUp.exchangeAt) : null,
+      downExchangeAt: freshDown ? Number(freshDown.exchangeAt) : null,
+      btcPrice,
+      btcAt,
+      btcSource: btc.source || STRATEGY.btcSource,
     };
     schedule.momentumSamples.push(sample);
     schedule.momentumSamples = schedule.momentumSamples.slice(-MAX_MOMENTUM_SAMPLES);
@@ -519,9 +420,11 @@ class MomentumStrategyBot extends CalibratedBot {
       reason: momentum.reason,
       status: momentum.status,
       sampleCount: momentum.sampleCount,
-      currentGap: momentum.currentGap,
-      projectedGap: momentum.projectedGap,
-      crossoverSeconds: momentum.crossoverSeconds,
+      btcTrend: momentum.btcTrend,
+      btcCurrentMean: momentum.btcCurrentMean,
+      btcPreviousMean: momentum.btcPreviousMean,
+      btcMeanDelta: momentum.btcMeanDelta,
+      laggingAsk: momentum.laggingAsk,
     });
   }
 
@@ -620,8 +523,8 @@ class MomentumStrategyBot extends CalibratedBot {
       return;
     }
     if (q.bestAsk == null || Number(q.bestAsk) >= ENTRY_ASK_MAX) {
-      schedule.momentumState = { ...momentum, status: 'NO_TRADE', reason: 'LAGGING_SIDE_ASK_NOT_BELOW_0_40' };
-      record.status = 'Lagging-side ask is no longer below $0.40';
+      schedule.momentumState = { ...momentum, status: 'NO_TRADE', reason: 'BINANCE_DIRECTION_SIDE_NOT_BELOW_0_50' };
+      record.status = 'Binance-selected side ask is not below $0.50';
       return;
     }
     const account = this.accounts['5m'];
@@ -706,7 +609,7 @@ class MomentumStrategyBot extends CalibratedBot {
     account.positions.unshift(position);
     schedule.entryUsed = true;
     schedule.entryCountsBySide[side] += 1;
-    schedule.momentumState = { ...momentum, status: 'ENTERED', reason: 'PROJECTED_OVERTAKE_FILLED' };
+    schedule.momentumState = { ...momentum, status: 'ENTERED', reason: 'BINANCE_MEAN_TRIGGER_FILLED' };
     this.audit(market.start, {
       type: 'MOMENTUM_ENTRY',
       at: now,
@@ -718,12 +621,15 @@ class MomentumStrategyBot extends CalibratedBot {
       fee: plan.fees,
       totalSpend: plan.totalSpend,
       budget: BASE_STAKE_ALL_IN,
-      secondsToCross: momentum.crossoverSeconds,
+      btcTrend: momentum.btcTrend,
+      btcCurrentMean: momentum.btcCurrentMean,
+      btcPreviousMean: momentum.btcPreviousMean,
+      btcMeanDelta: momentum.btcMeanDelta,
       momentum: summarizeMomentum(momentum),
       fills: plan.fills,
       lotId: position.id,
     });
-    this.log(`${side}: paper FOK filled ${plan.shares.toFixed(4)} shares for $${plan.totalSpend.toFixed(2)} all-in after projected lagging-side crossover in ${Number(momentum.crossoverSeconds).toFixed(1)} seconds.`);
+    this.log(`${side}: paper FOK filled ${plan.shares.toFixed(4)} shares for $${plan.totalSpend.toFixed(2)} all-in on Binance BTC five-tick mean ${momentum.btcTrend.toLowerCase()}.`);
   }
 
   async settle(now) {
@@ -889,19 +795,14 @@ MomentumStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 MomentumStrategyBot.CONFIRMED_RESET_COUNTS = CONFIRMED_RESET_COUNTS;
 MomentumStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 MomentumStrategyBot.OBSERVATION_MS = OBSERVATION_MS;
-MomentumStrategyBot.LAGGING_MID_MAX = LAGGING_MID_MAX;
-MomentumStrategyBot.LEADING_MID_MIN = LEADING_MID_MIN;
 MomentumStrategyBot.ENTRY_ASK_MAX = ENTRY_ASK_MAX;
-MomentumStrategyBot.MOMENTUM_HALF_LIFE_MS = MOMENTUM_HALF_LIFE_MS;
+MomentumStrategyBot.REQUIRED_BINANCE_TICKS = REQUIRED_BINANCE_TICKS;
 MomentumStrategyBot.MOMENTUM_PLAN_ID = MOMENTUM_PLAN_ID;
 MomentumStrategyBot.quote = quote;
 MomentumStrategyBot.feeSchedule = feeSchedule;
 MomentumStrategyBot.takerFee = takerFee;
 MomentumStrategyBot.planAllInBuy = planAllInBuy;
 MomentumStrategyBot.midpoint = midpoint;
-MomentumStrategyBot.regressionSlope = regressionSlope;
-MomentumStrategyBot.decayedTravel = decayedTravel;
-MomentumStrategyBot.secondsToCrossover = secondsToCrossover;
 MomentumStrategyBot.evaluateMomentum = evaluateMomentum;
 MomentumStrategyBot.summarizeMomentum = summarizeMomentum;
 
