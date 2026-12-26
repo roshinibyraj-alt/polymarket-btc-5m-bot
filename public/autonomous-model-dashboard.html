@@ -111,7 +111,7 @@
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
       <div class="stat"><span>Entry execution</span><b>Paper FOK · exactly 300</b></div>
-      <div class="stat"><span>Flip exit</span><b id="exitRule">Sell on opposite marker</b></div>
+      <div class="stat"><span>Flip exit</span><b id="exitRule">Sell only for positive net P&amp;L</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
     <div class="sub" id="btcFeed">Binance BTCUSDT feed: waiting</div>
@@ -280,11 +280,11 @@
     const hasDirection=st.direction==='UP'||st.direction==='DOWN';
     $('observeProgress').style.width=`${Math.min(100,Math.max(0,(w.secondsElapsed||0)/300*100))}%`;
     $('observationNote').textContent=w.intraWindowFlip
-      ? `Signal flipped to ${w.flipSignal||'opposite direction'} at ${time(w.flipAt)} · no new side entry until next window`
+      ? `Signal flipped to ${w.flipSignal||'opposite direction'} at ${time(w.flipAt)} · sell only when full exit is net profitable`
       :!w.entriesOpen&&Number(w.secondsRemaining)>0
         ?`This window is already underway · next entry window opens ${time(w.end)}`
         :'Window open · buy 300 shares on the latest completed 30-second Supertrend direction';
-    $('phase').textContent=!w.start?'WAITING':w.intraWindowFlip?'FLIP · EXIT':w.entriesOpen?(openInWindow?'POSITION OPEN':'READY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
+    $('phase').textContent=!w.start?'WAITING':w.intraWindowFlip?'FLIP · PROFIT CHECK':w.entriesOpen?(openInWindow?'POSITION OPEN':'READY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.intraWindowFlip?'warn':w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?`${st.signal|| (st.direction==='UP'?'BUY':'SELL')} · ${st.direction}`:'WAITING FOR ATR';
     $('upMid').textContent=quotePair(quotes.UP,sameWindow);$('downMid').textContent=quotePair(quotes.DOWN,sameWindow);
@@ -307,13 +307,13 @@
     $('indicatorMeta').textContent=`${st.timeframe||'30s'} · ATR ${st.atrLength||10} · factor ${st.factor||3} · active trading signal · ${st.feedFresh?'live Binance feed':'feed stale'}`;
     $('signalBadge').textContent=hasDirection?(st.direction==='UP'?'BUY · UP':'SELL · DOWN'):'WAITING';
     $('signalBadge').className='badge '+(st.direction==='UP'?'good':st.direction==='DOWN'?'bad':'warn');
-    $('exitRule').textContent=w.exitPending?'Flip exit pending · retrying':'Sell on opposite marker';
+    $('exitRule').textContent=w.exitPending?'Waiting to verify full exit':'Sell only for positive net P&L';
     drawSupertrend(st.candles||[]);
     const stateColor=w.intraWindowFlip?'warn':hasDirection?'good':'warn';
     $('decision').className=`notice ${stateColor}`;
     $('decision').textContent=w.intraWindowFlip
-      ? `${w.flipSignal||'Opposite signal'} printed · selling the current position and waiting until the next five-minute window.`
-      : w.entryPositionId?`Position open · ${w.activeSignal==='UP'?'BUY / UP':'SELL / DOWN'} remains active; the bot will exit if Supertrend flips.`
+      ? `${w.flipSignal||'Opposite signal'} printed · hold unless a full exit has positive net P&L after fees; no opposite-side entry this window.`
+      : w.entryPositionId?`Position open · ${w.activeSignal==='UP'?'BUY / UP':'SELL / DOWN'} remains active; a flip closes only at positive net P&L.`
         :w.status||'Waiting for a fresh Supertrend signal and executable 300-share book.';
     $('quickWindowTitle').textContent=w.title||'Finding current BTC window';
     $('quickClock').textContent=w.start
@@ -337,7 +337,7 @@
       ?`<div class="empty">The saved ledger is preserved but not loaded: ${hold.activeOpen??hold.previousOpen??0} open position(s). Paper processing is paused.</div>`
       :(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl);
-      const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold until official resolution';
+      const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold for profitable flip or resolution';
       return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} / ${Number(p.initialShares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.supertrend?.signal||'signal')} · ATR ${btcMoney(p.supertrend?.atr)} · ${p.exitPending?'flip exit pending · retrying':state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=hold?`${hold.activeClosed??hold.previousClosed??0} preserved`:`${a.totalClosed||0} resolved`;

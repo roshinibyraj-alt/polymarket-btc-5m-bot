@@ -128,17 +128,17 @@ const read = async (directory) => JSON.parse(await fs.readFile(path.join(directo
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
 test('active Supertrend strategy retains its original reset marker', () => {
-  assert.equal(STRATEGY.id, 'btc5m-binance-30s-supertrend-v5');
+  assert.equal(STRATEGY.id, 'btc5m-binance-30s-supertrend-v6');
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v3');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
   assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
 });
 
-test('30-second strategy migration preserves an existing v4 ledger and reset marker', () => withDirectory(async (directory, boot) => {
-  const oldStrategyId = 'btc5m-binance-1m-supertrend-v4';
+test('profitable-flip strategy migration preserves the deployed v5 ledger and reset marker', () => withDirectory(async (directory, boot) => {
+  const oldStrategyId = 'btc5m-binance-30s-supertrend-v5';
   const trade = {
-    id: 'v4-open-position',
+    id: 'v5-open-position',
     strategyId: oldStrategyId,
     side: 'UP',
     status: 'OPEN',
@@ -151,13 +151,13 @@ test('30-second strategy migration preserves an existing v4 ledger and reset mar
   };
   await write(directory, {
     strategyId: oldStrategyId,
-    strategyVersion: 4,
+    strategyVersion: 5,
     historyResetRequestId: CLEAR_APPROVAL,
     accounts: { '5m': {
       initialCapital: 10_000,
       cash: 9_865,
       positions: [trade],
-      history: [{ ...trade, id: 'v4-closed-position', status: 'RESOLVED' }],
+      history: [{ ...trade, id: 'v5-closed-position', status: 'RESOLVED' }],
       equityCurve: [{ at: 1, equity: 10_000 }],
     } },
     threeMinuteShadowAccount: {
@@ -181,16 +181,16 @@ test('30-second strategy migration preserves an existing v4 ledger and reset mar
   const bot = await boot();
   assert.equal(bot.resetHold, null);
   assert.equal(bot.accounts['5m'].cash, 9_865);
-  assert.equal(bot.accounts['5m'].positions[0].id, 'v4-open-position');
-  assert.equal(bot.accounts['5m'].history[0].id, 'v4-closed-position');
+  assert.equal(bot.accounts['5m'].positions[0].id, 'v5-open-position');
+  assert.equal(bot.accounts['5m'].history[0].id, 'v5-closed-position');
   assert.equal(bot.historyResetRequestId, CLEAR_APPROVAL);
 
   const saved = await read(directory);
   assert.equal(saved.strategyId, STRATEGY.id);
   assert.equal(saved.historyResetRequestId, CLEAR_APPROVAL);
   assert.equal(saved.accounts['5m'].cash, 9_865);
-  assert.equal(saved.accounts['5m'].positions[0].id, 'v4-open-position');
-  assert.equal(saved.accounts['5m'].history[0].id, 'v4-closed-position');
+  assert.equal(saved.accounts['5m'].positions[0].id, 'v5-open-position');
+  assert.equal(saved.accounts['5m'].history[0].id, 'v5-closed-position');
   assert.equal(saved.ledgerReset.requestId, CLEAR_APPROVAL);
 }));
 

@@ -6,8 +6,8 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 - The active signal uses completed, UTC-aligned Binance BTCUSDT 30-second candles aggregated from 30 closed one-second bars, with TradingView-style Supertrend, ATR length `10`, and factor `3`.
 - At each new five-minute Polymarket window, buy exactly `300` shares on the active 30-second Supertrend side (`BUY` → UP; `SELL` → DOWN). Require a fresh matching CLOB book and enough visible ask depth for the full 300-share paper FOK.
-- When the opposite 30-second Supertrend marker prints inside a window, immediately sell available bids for that window's position. Retry any unsold remainder as fresh bid updates arrive. Do not enter the newly indicated side until the next five-minute window.
-- Hold any shares not sold on a flip until official market resolution. No recovery sizing is used.
+- When the opposite 30-second Supertrend marker prints inside a window, estimate the full exit using visible bids and fees. Sell only if the complete position can close for positive net P&L; otherwise keep holding and recheck on later fresh quotes while the opposite signal remains active. Do not enter the newly indicated side until the next five-minute window.
+- A signal that returns to the held side does not sell the position. Positions that never reach a profitable full exit remain open until official market resolution. No recovery sizing is used.
 - After deployment or restart, wait for the next full five-minute window instead of entering a window already in progress.
 
 ## Signals and audit

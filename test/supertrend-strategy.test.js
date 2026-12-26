@@ -49,6 +49,22 @@ function appendThirtySecondDrop(candles) {
   });
 }
 
+function appendThirtySecondRise(candles) {
+  const open = candles.at(-1).close;
+  const startAt = candles.at(-1).endAt;
+  const close = 200;
+  candles.push({
+    startAt,
+    endAt: startAt + CANDLE_MS,
+    open,
+    high: Math.max(open, close) + 0.4,
+    low: Math.min(open, close) - 0.4,
+    close,
+    volume: 10,
+    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+  });
+}
+
 function quoteFor(market, side, now, { bid = 0.44, ask = 0.45, size = 1_000 } = {}) {
   return {
     tokenId: market.tokens[side],
@@ -118,7 +134,7 @@ test('strategy metadata is paper-only with the active 30s ATR 10, factor 3 indic
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 5);
+  assert.equal(STRATEGY.version, 6);
   assert.equal(STRATEGY.chartTimeframe, '30s');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
@@ -165,7 +181,7 @@ test('waits for full visible depth instead of partially buying fewer than 300 sh
   assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
 });
 
-test('a SELL marker closes UP at available bids and blocks a same-window DOWN entry', () => {
+test('a profitable SELL flip closes UP at available bids and blocks a same-window DOWN entry', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   const position = f.bot.accounts['5m'].positions[0];
@@ -173,13 +189,14 @@ test('a SELL marker closes UP at available bids and blocks a same-window DOWN en
   const printed = calculateSupertrend(f.feed.candles).at(-1);
   assert.equal(printed.marker, 'SELL');
   f.tick(WINDOW_START + CANDLE_MS + 1_000, {
-    upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
+    upQuote: { bid: 0.50, ask: 0.51, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
   assert.equal(f.bot.accounts['5m'].history[0].id, position.id);
-  assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_ON_SUPERTREND_FLIP');
-  assert.equal(f.bot.accounts['5m'].history[0].sales[0].price, 0.42);
+  assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_ON_PROFITABLE_SUPERTREND_FLIP');
+  assert.equal(f.bot.accounts['5m'].history[0].sales[0].price, 0.50);
+  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
   const schedule = f.bot.windowSchedules[String(WINDOW_START)];
   assert.equal(schedule.flipSignal, 'SELL');
   assert.equal(schedule.entryCount, 1);
@@ -192,25 +209,63 @@ test('a SELL marker closes UP at available bids and blocks a same-window DOWN en
   assert.equal(f.bot.accounts['5m'].positions.length, 0, 'must wait until the next 5m window');
 });
 
-test('a flip exit retries only the unsold remainder when displayed bid depth is partial', () => {
+test('an unprofitable signal reversal holds the position and later exits only after net profit', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
+  const position = f.bot.accounts['5m'].positions[0];
+
   appendThirtySecondDrop(f.feed.candles);
   f.tick(WINDOW_START + CANDLE_MS + 1_000, {
-    upQuote: { bid: 0.42, ask: 0.43, size: 100 },
+    upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
   });
-  const [position] = f.bot.accounts['5m'].positions;
-  assert.equal(position.shares, 200);
-  assert.equal(position.status, 'EXIT_PENDING_SUPERTREND_FLIP');
-  assert.equal(position.exitPending, true);
-  assert.ok(f.bot.snapshot().currentWindow.audit.some((event) => event.type === 'SUPERTREND_FLIP_EXIT_PARTIAL'));
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(position.shares, 300);
+  assert.equal(position.status, 'OPEN');
+  assert.equal(position.exitPending, false);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.match(f.bot.records['5m'].status, /holding UP.*net.*−\$9\.00 after fees/);
 
-  f.tick(WINDOW_START + CANDLE_MS + 2_000, {
-    upQuote: { bid: 0.41, ask: 0.42, size: 300 },
+  appendThirtySecondRise(f.feed.candles);
+  assert.equal(calculateSupertrend(f.feed.candles).at(-1).marker, 'BUY');
+  f.tick(WINDOW_START + 2 * CANDLE_MS + 1_000, {
+    upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1, 'a return to the held side must not sell');
+
+  appendThirtySecondDrop(f.feed.candles);
+  assert.equal(calculateSupertrend(f.feed.candles).at(-1).marker, 'SELL');
+  f.tick(WINDOW_START + 3 * CANDLE_MS + 1_000, {
+    upQuote: { bid: 0.50, ask: 0.51, size: 300 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].history.length, 1);
-  assert.equal(f.bot.accounts['5m'].history[0].sales.reduce((sum, sale) => sum + sale.shares, 0), 300);
+  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0);
+});
+
+test('flip exit remains blocked until fees are covered and full bid depth is available', () => {
+  const f = fixture();
+  f.market.feesEnabled = true;
+  f.market.feeSchedule = { rate: 0.05, exponent: 1 };
+  f.tick(WINDOW_START + 1_000);
+  appendThirtySecondDrop(f.feed.candles);
+
+  f.tick(WINDOW_START + CANDLE_MS + 1_000, {
+    upQuote: { bid: 0.47, ask: 0.48, size: 1_000 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1, 'the apparent price gain does not cover entry and exit fees');
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
+
+  f.tick(WINDOW_START + CANDLE_MS + 2_000, {
+    upQuote: { bid: 0.48, ask: 0.49, size: 100 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300, 'do not sell only a portion when full depth is unavailable');
+
+  f.tick(WINDOW_START + CANDLE_MS + 3_000, {
+    upQuote: { bid: 0.48, ask: 0.49, size: 300 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 1);
+  assert.ok(f.bot.accounts['5m'].history[0].pnl > 0, 'the completed exit is net profitable after fees');
 });
 
 test('does not enter a window that was already underway when the bot activated', () => {
@@ -229,9 +284,9 @@ test('a preserved open position remains eligible for flip management after a mid
   f.tick(WINDOW_START + CANDLE_MS + 1_000, {
     upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
   });
-  assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.equal(f.bot.accounts['5m'].history.length, 1);
-  assert.equal(f.bot.accounts['5m'].history[0].status, 'CLOSED_ON_SUPERTREND_FLIP');
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(f.bot.accounts['5m'].positions[0].status, 'OPEN');
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].entryCount, 1);
 });
 
