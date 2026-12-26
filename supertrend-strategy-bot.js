@@ -15,13 +15,18 @@ const PREVIOUS_STRATEGY_ID = 'btc5m-lagging-side-momentum-overtake-v1';
 const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 202, open: 0 });
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const LEGACY_ONE_MINUTE_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v1';
-const PREVIOUS_SUPERTREND_STRATEGY_ID = 'btc5m-binance-3m-supertrend-v2';
-const STRATEGY_ID = 'btc5m-binance-1m-supertrend-v3';
+const LEGACY_THREE_MINUTE_STRATEGY_ID = 'btc5m-binance-3m-supertrend-v2';
+const PREVIOUS_SUPERTREND_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v3';
+const STRATEGY_ID = 'btc5m-binance-1m-supertrend-v4';
 const COMPATIBLE_SUPERTREND_STRATEGY_IDS = Object.freeze([
   STRATEGY_ID,
   PREVIOUS_SUPERTREND_STRATEGY_ID,
   LEGACY_ONE_MINUTE_STRATEGY_ID,
+  LEGACY_THREE_MINUTE_STRATEGY_ID,
 ]);
+const SHADOW_STRATEGY_ID = 'btc5m-binance-3m-supertrend-shadow-v1';
+const SHADOW_LEDGER_VERSION = 1;
+const SHADOW_STARTING_CAPITAL = 10_000;
 const WINDOW_MS = 300_000;
 const MAX_QUOTE_AGE_MS = 3_000;
 const MAX_CANDLE_AGE_MS = 15_000;
@@ -32,7 +37,7 @@ const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 3,
+  version: 4,
   name: 'BTC 5m · Binance 1m Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -54,13 +59,20 @@ const STRATEGY = Object.freeze({
   entryRule: 'At each 5-minute market open, buy exactly 300 shares of the direction from the latest completed Binance BTCUSDT 1-minute Supertrend candle (BUY means UP; SELL means DOWN). Require fresh quotes and full visible ask depth.',
   flipRule: 'If a completed 1-minute candle prints the opposite Supertrend signal during the 5-minute window, immediately sell the open position using available bids and do not open the new direction until the next 5-minute window.',
   exitRule: 'Hold an unsold remainder to official market resolution. A flip exit may sell partial depth immediately and retries against later fresh bid updates until the remaining shares are sold.',
+  shadow: Object.freeze({
+    id: SHADOW_STRATEGY_ID,
+    timeframe: '3m',
+    startingCapital: SHADOW_STARTING_CAPITAL,
+    targetShares: TARGET_SHARES,
+    liveOrdersEnabled: false,
+  }),
   warning: 'PAPER ONLY. Supertrend signals can whipsaw, Binance is not the Polymarket Chainlink settlement source, and paper results do not guarantee profit.',
 });
 
-function emptyAccount() {
+function emptyAccount(initialCapital = STARTING_CAPITAL) {
   return {
-    initialCapital: STARTING_CAPITAL,
-    cash: STARTING_CAPITAL,
+    initialCapital,
+    cash: initialCapital,
     positions: [],
     history: [],
     equityCurve: [],
@@ -129,6 +141,14 @@ class SupertrendStrategyBot extends CalibratedBot {
     this.lastProcessedCandleEndAt = null;
     this.lastProcessedShadowCandleEndAt = null;
     this.threeMinuteShadowSignals = [];
+    this.threeMinuteShadowAccount = emptyAccount(SHADOW_STARTING_CAPITAL);
+    this.shadowLedgerStartedAt = this.startedAt;
+    this.shadowSchedules = {};
+    this.shadowTradeSequence = 0;
+    this.shadowLedgerVersion = SHADOW_LEDGER_VERSION;
+    this.shadowHold = null;
+    this.shadowStatus = 'WAITING FOR FIRST ELIGIBLE WINDOW';
+    this.resetShadowTickState(null);
     this.resetTickState(null);
   }
 
@@ -150,6 +170,10 @@ class SupertrendStrategyBot extends CalibratedBot {
 
   resetTickState(windowStart) {
     this.tickState = { windowStart, depth: {} };
+  }
+
+  resetShadowTickState(windowStart) {
+    this.shadowTickState = { windowStart, depth: {} };
   }
 
   scheduleFor(windowStart) {
@@ -182,6 +206,42 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.audit ||= [];
     schedule.initialized = Boolean(schedule.initialized);
     return schedule;
+  }
+
+  shadowScheduleFor(windowStart) {
+    const key = String(windowStart);
+    if (!this.shadowSchedules[key]) {
+      this.shadowSchedules[key] = {
+        windowStart: Number(windowStart),
+        windowEnd: Number(windowStart) + WINDOW_MS,
+        entryPositionId: null,
+        initialSignal: null,
+        initialSignalAt: null,
+        initialized: false,
+        intraWindowFlip: false,
+        flipAt: null,
+        flipSignal: null,
+        exitPending: false,
+        entryAttempted: false,
+        audit: [],
+      };
+      const keys = Object.keys(this.shadowSchedules).sort((a, b) => Number(b) - Number(a));
+      for (const old of keys.slice(MAX_AUDIT_WINDOWS)) delete this.shadowSchedules[old];
+    }
+    const schedule = this.shadowSchedules[key];
+    schedule.windowEnd ||= Number(windowStart) + WINDOW_MS;
+    schedule.intraWindowFlip = Boolean(schedule.intraWindowFlip);
+    schedule.exitPending = Boolean(schedule.exitPending);
+    schedule.audit ||= [];
+    schedule.initialized = Boolean(schedule.initialized);
+    return schedule;
+  }
+
+  shadowAudit(windowStart, event) {
+    const schedule = this.shadowScheduleFor(windowStart);
+    schedule.audit.push(event);
+    schedule.audit = schedule.audit.slice(-200);
+    this.dirty = true;
   }
 
   audit(windowStart, event) {
@@ -266,7 +326,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       : Number(candle.endAt) > this.lastProcessedShadowCandleEndAt);
     for (const candle of unseen) {
       if (candle.marker) {
-        this.threeMinuteShadowSignals.push({
+        const event = {
           type: 'SUPERTREND_SHADOW_SIGNAL',
           timeframe: '3m',
           signal: candle.marker,
@@ -290,8 +350,19 @@ class SupertrendStrategyBot extends CalibratedBot {
           source: candle.source,
           feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
           decisionAt: Number(now),
-        });
+        };
+        this.threeMinuteShadowSignals.push(event);
         this.threeMinuteShadowSignals = this.threeMinuteShadowSignals.slice(-MAX_EVENTS);
+        const windowStart = this.signalWindowStart(candle);
+        const schedule = this.shadowScheduleFor(windowStart);
+        schedule.audit.push(event);
+        schedule.audit = schedule.audit.slice(-200);
+        if (Number(candle.endAt) > windowStart && Number(candle.endAt) < schedule.windowEnd) {
+          schedule.intraWindowFlip = true;
+          schedule.flipAt ||= Number(candle.endAt);
+          schedule.flipSignal ||= candle.marker;
+          schedule.exitPending = true;
+        }
       }
       this.lastProcessedShadowCandleEndAt = Math.max(
         Number(this.lastProcessedShadowCandleEndAt) || 0,
@@ -299,6 +370,307 @@ class SupertrendStrategyBot extends CalibratedBot {
       );
     }
     if (unseen.length) this.dirty = true;
+  }
+
+  setShadowWindowInitialSignal(schedule, rows) {
+    if (schedule.initialized) return;
+    const candle = rows.filter((item) => Number(item.endAt) <= schedule.windowStart && item.trend).at(-1);
+    schedule.initialSignal = candle?.trend || null;
+    schedule.initialSignalAt = candle ? Number(candle.endAt) : null;
+    schedule.initialized = true;
+  }
+
+  syncShadowDepth(side, q) {
+    const depth = this.shadowTickState.depth[side] || { asks: {}, bids: {} };
+    for (const book of ['asks', 'bids']) {
+      const next = {};
+      for (const level of q[book] || []) {
+        const old = depth[book][level.price];
+        next[level.price] = {
+          seen: level.size,
+          available: old
+            ? Math.min(level.size, old.available + Math.max(0, level.size - old.seen))
+            : level.size,
+        };
+      }
+      depth[book] = next;
+    }
+    this.shadowTickState.depth[side] = depth;
+  }
+
+  considerThreeMinuteShadow(market, now, rows) {
+    if (this.shadowHold || !this.threeMinuteShadowAccount) {
+      this.shadowStatus = this.shadowHold?.reason || 'SHADOW LEDGER UNAVAILABLE';
+      return;
+    }
+    if (this.shadowTickState.windowStart !== Number(market.start)) {
+      this.resetShadowTickState(Number(market.start));
+    }
+    const schedule = this.shadowScheduleFor(market.start);
+    for (const side of ['UP', 'DOWN']) {
+      const q = this.records['5m'].quotes[side];
+      if (this.isFresh(q, market, side, now)) this.syncShadowDepth(side, q);
+    }
+    this.setShadowWindowInitialSignal(schedule, rows);
+    const latest = rows.at(-1) || null;
+    const position = this.threeMinuteShadowAccount.positions.find((item) =>
+      Number(item.windowStart) === Number(market.start));
+    if (position) position.mark = this.mark(position, this.records['5m'].quotes[position.side], now);
+
+    if (position && latest && Number(latest.endAt) > Number(market.start)
+      && latest.trend !== position.side) {
+      schedule.intraWindowFlip = true;
+      schedule.flipAt ||= Number(latest.endAt);
+      schedule.flipSignal ||= latest.trend === 'UP' ? 'BUY' : 'SELL';
+      schedule.exitPending = true;
+    }
+    if (schedule.intraWindowFlip) {
+      if (position) this.tryThreeMinuteShadowFlipExit(position, market, now, schedule);
+      else if (schedule.entryPositionId || this.threeMinuteShadowAccount.history.some((item) =>
+        Number(item.windowStart) === Number(market.start))) {
+        this.shadowStatus = 'Shadow position closed on the flip; next entry waits for the next window.';
+      } else {
+        this.shadowStatus = 'Signal flipped before entry; waiting for next window.';
+      }
+      return;
+    }
+    if (position) {
+      this.shadowStatus = `Holding ${position.side} · 300-share shadow position`;
+      return;
+    }
+    if (schedule.entryPositionId || this.threeMinuteShadowAccount.history.some((item) =>
+      Number(item.windowStart) === Number(market.start))) {
+      this.shadowStatus = 'This window shadow entry is already closed.';
+      return;
+    }
+    if (Number(market.start) < this.firstEligibleWindowStart) {
+      this.shadowStatus = 'Waiting for the next full window to start shadow trading.';
+      return;
+    }
+    if (!schedule.initialSignal) {
+      this.shadowStatus = 'No 3-minute signal at this window open.';
+      return;
+    }
+    if (!latest || !latest.trend || !this.feedFresh(now)) {
+      this.shadowStatus = 'Waiting for fresh completed 3-minute candles.';
+      return;
+    }
+    if (latest.trend !== schedule.initialSignal && Number(latest.endAt) > Number(market.start)) {
+      schedule.intraWindowFlip = true;
+      schedule.flipAt ||= Number(latest.endAt);
+      schedule.flipSignal ||= latest.trend === 'UP' ? 'BUY' : 'SELL';
+      this.shadowStatus = '3-minute direction changed before entry; waiting for next window.';
+      return;
+    }
+    const side = schedule.initialSignal;
+    const q = this.records['5m'].quotes[side];
+    if (!this.isFresh(q, market, side, now)) {
+      this.shadowStatus = `Waiting for fresh ${side} quotes to simulate shadow entry.`;
+      return;
+    }
+    this.tryThreeMinuteShadowEntry(market, side, latest, now, schedule);
+    schedule.entryAttempted = true;
+  }
+
+  tryThreeMinuteShadowEntry(market, side, indicator, now, schedule) {
+    const account = this.threeMinuteShadowAccount;
+    const q = this.records['5m'].quotes[side];
+    const fees = feeSchedule(market);
+    if (!fees) {
+      this.shadowStatus = 'Waiting for the market fee schedule for shadow entry.';
+      return;
+    }
+    const plan = planFixedShareBuy({
+      quote: q,
+      availableDepth: this.shadowTickState.depth[side]?.asks,
+      shares: TARGET_SHARES,
+      fees,
+    });
+    if (!plan) {
+      this.shadowStatus = `Waiting for full visible ask depth for ${TARGET_SHARES} shadow shares.`;
+      return;
+    }
+    if (plan.totalSpend > account.cash + EPS) {
+      this.shadowStatus = 'Insufficient shadow cash for the full 300-share entry.';
+      return;
+    }
+    for (const fill of plan.fills) this.shadowTickState.depth[side].asks[fill.price].available -= fill.shares;
+    const position = {
+      id: `btc-supertrend-shadow-${market.start}-${side}-${++this.shadowTradeSequence}`,
+      strategyId: SHADOW_STRATEGY_ID,
+      strategyVersion: 1,
+      timeframe: '5m',
+      signalTimeframe: '3m',
+      simulationOnly: true,
+      marketId: market.id,
+      marketSlug: market.slug,
+      title: market.title,
+      tokenId: market.tokens[side],
+      side,
+      windowStart: Number(market.start),
+      windowEnd: Number(market.end),
+      status: 'OPEN',
+      shares: plan.shares,
+      initialShares: plan.shares,
+      cost: plan.cost,
+      initialCost: plan.cost,
+      entryPrice: plan.entryPrice,
+      targetShares: TARGET_SHARES,
+      totalSpend: plan.totalSpend,
+      feeRate: fees.rate,
+      feeExponent: fees.exponent,
+      entryFees: plan.fees,
+      exitFees: 0,
+      fees: plan.fees,
+      proceeds: 0,
+      payout: 0,
+      fills: plan.fills,
+      sales: [],
+      supertrend: {
+        signal: side === 'UP' ? 'BUY' : 'SELL',
+        direction: side,
+        timeframe: '3m',
+        candleStartAt: Number(indicator.startAt),
+        candleEndAt: Number(indicator.endAt),
+        closed: true,
+        open: Number(indicator.open),
+        high: Number(indicator.high),
+        low: Number(indicator.low),
+        close: Number(indicator.close),
+        atr: Number(indicator.atr),
+        atrLength: DEFAULT_ATR_LENGTH,
+        factor: DEFAULT_FACTOR,
+        line: Number(indicator.supertrend),
+        source: indicator.source,
+        sourceBars: (indicator.sourceBars || []).map((bar) => ({ ...bar, closed: true })),
+        feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
+        decisionAt: Number(now),
+      },
+      entryTick: {
+        at: now,
+        side,
+        bestAsk: q.bestAsk,
+        bestBid: q.bestBid,
+        exchangeAt: q.exchangeAt,
+        feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
+        orderType: 'SHADOW_PAPER_MARKET_FOK',
+        actualOrderPlaced: false,
+      },
+      openedAt: now,
+      mark: null,
+    };
+    account.cash = Math.max(0, account.cash - plan.totalSpend);
+    position.mark = this.mark(position, q, now);
+    account.positions.unshift(position);
+    schedule.entryPositionId = position.id;
+    schedule.entryAttempted = true;
+    this.shadowStatus = `Simulated 300 ${side} shares · no order placed.`;
+    this.shadowAudit(market.start, {
+      type: 'SHADOW_ENTRY',
+      timeframe: '3m',
+      at: now,
+      side,
+      shares: TARGET_SHARES,
+      entryPrice: plan.entryPrice,
+      totalSpend: plan.totalSpend,
+      fees: plan.fees,
+      fills: plan.fills,
+      signal: side === 'UP' ? 'BUY' : 'SELL',
+      signalCandle: position.supertrend,
+      lotId: position.id,
+      actualOrderPlaced: false,
+    });
+  }
+
+  tryThreeMinuteShadowFlipExit(position, market, now, schedule) {
+    const q = this.records['5m'].quotes[position.side];
+    if (!this.isFresh(q, market, position.side, now)) {
+      schedule.exitPending = true;
+      position.exitPending = true;
+      position.status = 'SHADOW_EXIT_PENDING_SUPERTREND_FLIP';
+      this.shadowStatus = `Flip exit waiting for fresh ${position.side} bids.`;
+      return;
+    }
+    const availableDepth = this.shadowTickState.depth[position.side]?.bids || {};
+    const fills = [];
+    for (const level of q.bids || []) {
+      const depth = availableDepth[level.price];
+      const available = Number(depth?.available) || 0;
+      if (available <= EPS || position.shares <= EPS) continue;
+      const shares = Math.min(position.shares, available);
+      const fee = takerFee(shares, level.price, {
+        rate: Number(position.feeRate) || 0,
+        exponent: Number(position.feeExponent) || 1,
+      });
+      const proceeds = shares * level.price - fee;
+      position.shares -= shares;
+      depth.available -= shares;
+      position.exitFees = Number((position.exitFees + fee).toFixed(5));
+      position.fees = Number((position.fees + fee).toFixed(5));
+      position.proceeds = Number((position.proceeds + proceeds).toFixed(8));
+      this.threeMinuteShadowAccount.cash += proceeds;
+      fills.push({ price: level.price, shares, fee, proceeds, at: now });
+    }
+    if (fills.length) {
+      position.sales.push(...fills);
+      position.exitTriggeredAt ||= schedule.flipAt || now;
+      position.exitReason = 'SUPERTREND_FLIP';
+      position.mark = this.mark(position, q, now);
+      this.dirty = true;
+    }
+    if (position.shares <= EPS) {
+      position.shares = 0;
+      position.closedAt = now;
+      position.pnl = position.proceeds - position.cost - position.entryFees;
+      position.payout = position.proceeds;
+      position.exitPrice = (position.proceeds + position.exitFees) / position.initialShares;
+      position.status = 'CLOSED_ON_SUPERTREND_FLIP';
+      position.shares = position.initialShares;
+      position.mark = null;
+      const account = this.threeMinuteShadowAccount;
+      account.positions = account.positions.filter((item) => item.id !== position.id);
+      account.history.unshift(position);
+      schedule.exitPending = false;
+      schedule.positionClosedAt = now;
+      this.shadowStatus = `3-minute flip closed ${position.side} · ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`;
+      this.shadowAudit(market.start, {
+        type: 'SHADOW_FLIP_EXIT',
+        timeframe: '3m',
+        at: now,
+        side: position.side,
+        sharesSold: position.initialShares,
+        signal: schedule.flipSignal,
+        flipAt: schedule.flipAt,
+        proceeds: position.proceeds,
+        exitFees: position.exitFees,
+        pnl: position.pnl,
+        fills,
+        lotId: position.id,
+        actualOrderPlaced: false,
+      });
+      return;
+    }
+    schedule.exitPending = true;
+    position.exitPending = true;
+    position.status = 'SHADOW_EXIT_PENDING_SUPERTREND_FLIP';
+    this.shadowStatus = `Flip sold ${position.initialShares - position.shares} shares; retrying the remaining ${position.shares.toFixed(2)}.`;
+    if (fills.length) {
+      this.shadowAudit(market.start, {
+        type: 'SHADOW_FLIP_EXIT_PARTIAL',
+        timeframe: '3m',
+        at: now,
+        side: position.side,
+        sharesSold: fills.reduce((sum, fill) => sum + fill.shares, 0),
+        remainingShares: position.shares,
+        signal: schedule.flipSignal,
+        flipAt: schedule.flipAt,
+        proceeds: position.proceeds,
+        exitFees: position.exitFees,
+        fills,
+        lotId: position.id,
+        actualOrderPlaced: false,
+      });
+    }
   }
 
   recordSignal(candle, decisionAt = this.now()) {
@@ -387,6 +759,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     }
     if (this.tickState.windowStart !== Number(market.start)) {
       this.resetTickState(Number(market.start));
+      this.resetShadowTickState(Number(market.start));
     }
     const schedule = this.scheduleFor(market.start);
     const elapsedMs = now - Number(market.start);
@@ -396,8 +769,10 @@ class SupertrendStrategyBot extends CalibratedBot {
     }
 
     const rows = this.indicatorRows(now);
+    const shadowRows = this.threeMinuteShadowRows(now);
     this.processNewSignals(rows, now);
-    this.processThreeMinuteShadowSignals(this.threeMinuteShadowRows(now), now);
+    this.processThreeMinuteShadowSignals(shadowRows, now);
+    this.considerThreeMinuteShadow(market, now, shadowRows);
     this.setWindowInitialSignal(schedule, rows);
     const latest = rows.at(-1) || null;
     const activeSignal = latest?.trend || null;
@@ -678,6 +1053,87 @@ class SupertrendStrategyBot extends CalibratedBot {
     }
   }
 
+  shadowAccountSnapshot(now) {
+    const account = this.threeMinuteShadowAccount;
+    if (this.shadowHold || !account || !Array.isArray(account.positions)) {
+      return {
+        status: 'ERROR',
+        error: this.shadowHold?.reason || 'The shadow ledger is unavailable.',
+        initialCapital: SHADOW_STARTING_CAPITAL,
+        positions: [],
+        history: [],
+      };
+    }
+    let knownPositionValue = 0;
+    let valuationComplete = true;
+    const positions = account.positions.map((position) => {
+      const mark = now < Number(position.windowEnd) && position.mark
+        && now - Number(position.mark.at) <= 5_000 ? position.mark : null;
+      if (mark?.value == null) valuationComplete = false;
+      else knownPositionValue += Number(mark.value);
+      const unrealizedPnl = mark?.value == null
+        ? null
+        : Number(mark.value) + Number(position.proceeds || 0)
+          - Number(position.cost) - Number(position.entryFees || 0);
+      return {
+        ...position,
+        status: now >= Number(position.windowEnd) ? 'AWAITING_RESOLUTION' : position.status,
+        mark,
+        unrealizedPnl,
+      };
+    });
+    const realizedPnl = account.history.reduce((sum, position) => sum + Number(position.pnl || 0), 0);
+    const fees = [...account.positions, ...account.history]
+      .reduce((sum, position) => sum + Number(position.fees || 0), 0);
+    return {
+      status: this.shadowStatus,
+      initialCapital: account.initialCapital,
+      cash: account.cash,
+      settledBalance: account.initialCapital + realizedPnl,
+      realizedPnl,
+      equity: valuationComplete ? account.cash + knownPositionValue : null,
+      knownPositionValue,
+      valuationComplete,
+      unrealizedPnl: valuationComplete
+        ? positions.reduce((sum, position) => sum + Number(position.unrealizedPnl || 0), 0)
+        : null,
+      fees,
+      wins: account.history.filter((position) => Number(position.pnl) > 0).length,
+      losses: account.history.filter((position) => Number(position.pnl) < 0).length,
+      positions,
+      history: account.history.slice(0, 100),
+      totalClosed: account.history.length,
+      equityCurve: account.equityCurve.slice(-2_000),
+      startedAt: this.shadowLedgerStartedAt,
+      ledgerVersion: this.shadowLedgerVersion,
+      simulationOnly: true,
+      liveOrdersPlaced: false,
+    };
+  }
+
+  async tick() {
+    const previousSampleAt = this.lastSample;
+    await super.tick();
+    if (this.lastSample === previousSampleAt || this.shadowHold || !this.threeMinuteShadowAccount) return;
+    const now = this.now();
+    const snapshot = this.shadowAccountSnapshot(now);
+    this.threeMinuteShadowAccount.equityCurve.push({
+      at: now,
+      equity: snapshot.equity,
+      settledBalance: snapshot.settledBalance,
+    });
+    this.threeMinuteShadowAccount.equityCurve =
+      this.threeMinuteShadowAccount.equityCurve.slice(-6_000);
+    this.dirty = true;
+    try {
+      await this.flushLedger();
+      this.dirty = false;
+    } catch (error) {
+      this.dirty = true;
+      this.shadowStatus = `Shadow save failed: ${error.message}`;
+    }
+  }
+
   async settle(now) {
     await super.settle(now);
     for (const lot of this.accounts['5m'].history) {
@@ -693,6 +1149,51 @@ class SupertrendStrategyBot extends CalibratedBot {
         pnl: lot.pnl,
         reason: 'MARKET_RESOLUTION',
       });
+    }
+    if (this.shadowHold || !this.threeMinuteShadowAccount
+      || now - (this.lastShadowSettlement || 0) < 10_000) return;
+    this.lastShadowSettlement = now;
+    for (const position of [...this.threeMinuteShadowAccount.positions]) {
+      if (now < Number(position.windowEnd)) continue;
+      position.status = 'AWAITING_RESOLUTION';
+      position.mark = null;
+      try {
+        const market = await this.data.getMarket(position.marketId);
+        if (String(market?.id) !== String(position.marketId)) {
+          throw new Error('Shadow resolution market mismatch');
+        }
+        const winner = this.data.resolvedWinner(market);
+        if (!winner) continue;
+        const settlementPayout = winner === position.side ? position.shares : 0;
+        position.closedAt = this.now();
+        position.winner = winner;
+        position.settlementPrice = winner === position.side ? 1 : 0;
+        position.payout = Number(position.proceeds || 0) + settlementPayout;
+        position.pnl = position.payout - position.cost - position.entryFees;
+        position.exitPrice = (position.payout + Number(position.exitFees || 0))
+          / Number(position.initialShares || position.shares);
+        position.status = 'RESOLVED';
+        position.resolution = { winner, payout: settlementPayout, checkedAt: position.closedAt };
+        position.shares = position.initialShares || position.shares;
+        this.threeMinuteShadowAccount.cash += settlementPayout;
+        this.threeMinuteShadowAccount.positions = this.threeMinuteShadowAccount.positions
+          .filter((item) => item.id !== position.id);
+        this.threeMinuteShadowAccount.history.unshift(position);
+        this.shadowAudit(position.windowStart, {
+          type: 'SHADOW_RESOLUTION',
+          timeframe: '3m',
+          at: position.closedAt,
+          side: position.side,
+          lotId: position.id,
+          winner,
+          payout: settlementPayout,
+          pnl: position.pnl,
+          actualOrderPlaced: false,
+        });
+        this.shadowStatus = `Resolved ${position.side} ${winner === position.side ? 'WIN' : 'LOSS'} · ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`;
+      } catch (error) {
+        this.shadowStatus = `Waiting for official shadow settlement: ${error.message}`;
+      }
     }
   }
 
@@ -729,10 +1230,54 @@ class SupertrendStrategyBot extends CalibratedBot {
     this.threeMinuteShadowSignals = Array.isArray(saved.threeMinuteShadowSignals)
       ? saved.threeMinuteShadowSignals.slice(-MAX_EVENTS)
       : [];
+    if (saved.shadowLedgerVersion == null) {
+      this.threeMinuteShadowAccount = emptyAccount(SHADOW_STARTING_CAPITAL);
+      this.shadowLedgerStartedAt = this.now();
+      this.shadowSchedules = {};
+      this.shadowTradeSequence = 0;
+      this.shadowLedgerVersion = SHADOW_LEDGER_VERSION;
+      this.shadowHold = null;
+      this.shadowStatus = 'Waiting for the next full window to begin the $10,000 shadow ledger.';
+      this.dirty = true;
+      this.log('Started a separate $10,000 3-minute shadow ledger; the active paper account was preserved.');
+    } else {
+      const shadowAccount = saved.threeMinuteShadowAccount;
+      const validShadowAccount = saved.shadowLedgerVersion === SHADOW_LEDGER_VERSION
+        && shadowAccount
+        && Number(shadowAccount.initialCapital) === SHADOW_STARTING_CAPITAL
+        && Number.isFinite(Number(shadowAccount.cash)) && Number(shadowAccount.cash) >= -EPS
+        && Array.isArray(shadowAccount.positions)
+        && Array.isArray(shadowAccount.history)
+        && Array.isArray(shadowAccount.equityCurve)
+        && saved.shadowSchedules && typeof saved.shadowSchedules === 'object'
+        && !Array.isArray(saved.shadowSchedules);
+      this.threeMinuteShadowAccount = shadowAccount;
+      this.shadowLedgerStartedAt = Number(saved.shadowLedgerStartedAt) || this.startedAt;
+      this.shadowSchedules = saved.shadowSchedules;
+      this.shadowTradeSequence = Number(saved.shadowTradeSequence) || 0;
+      this.shadowLedgerVersion = saved.shadowLedgerVersion;
+      if (!validShadowAccount) {
+        this.shadowHold = { reason: 'Shadow ledger validation failed; shadow data was preserved without modification.' };
+        this.shadowStatus = 'SHADOW LEDGER HOLD · active 1-minute bot unaffected';
+      } else {
+        this.shadowHold = null;
+        this.shadowStatus = 'Restored independent $10,000 shadow ledger.';
+        for (const trade of [...shadowAccount.positions, ...shadowAccount.history]) {
+          if (trade?.strategyId !== SHADOW_STRATEGY_ID || !['UP', 'DOWN'].includes(trade.side)
+            || !(Number(trade.initialShares) > 0) || !Number.isFinite(Number(trade.cost))
+            || !Number.isFinite(Number(trade.entryFees))) {
+            this.shadowHold = { reason: 'A shadow trade record failed validation; shadow data was preserved.' };
+            this.shadowStatus = 'SHADOW LEDGER HOLD · active 1-minute bot unaffected';
+            break;
+          }
+        }
+      }
+    }
     if (migratingTimeframe) {
       this.dirty = true;
-      this.log('Updated the existing paper ledger to active 1-minute Supertrend with a 3-minute shadow without resetting cash, trades, or positions.');
+      this.log('Updated the existing paper ledger to version 4 without resetting active cash, trades, positions, or the reset marker.');
     }
+    this.resetShadowTickState(null);
     this.resetTickState(null);
   }
 
@@ -769,6 +1314,11 @@ class SupertrendStrategyBot extends CalibratedBot {
       lastProcessedCandleEndAt: this.lastProcessedCandleEndAt,
       lastProcessedShadowCandleEndAt: this.lastProcessedShadowCandleEndAt,
       threeMinuteShadowSignals: this.threeMinuteShadowSignals,
+      shadowLedgerVersion: this.shadowLedgerVersion,
+      shadowLedgerStartedAt: this.shadowLedgerStartedAt,
+      threeMinuteShadowAccount: this.threeMinuteShadowAccount,
+      shadowSchedules: this.shadowSchedules,
+      shadowTradeSequence: this.shadowTradeSequence,
       ledgerReset: this.ledgerReset,
       savedAt: this.now(),
     }));
@@ -790,6 +1340,9 @@ class SupertrendStrategyBot extends CalibratedBot {
       windows: Object.values(this.windowSchedules)
         .sort((a, b) => b.windowStart - a.windowStart),
       threeMinuteShadowSignals: this.threeMinuteShadowSignals.slice(-MAX_EVENTS),
+      threeMinuteShadowWindows: Object.values(this.shadowSchedules)
+        .sort((a, b) => b.windowStart - a.windowStart),
+      threeMinuteShadowAccount: this.shadowAccountSnapshot(this.now()),
     };
   }
 
@@ -888,7 +1441,9 @@ class SupertrendStrategyBot extends CalibratedBot {
       affectsTrading: false,
     }));
     const schedule = market ? this.windowSchedules[String(market.start)] : null;
+    const shadowSchedule = market ? this.shadowSchedules[String(market.start)] : null;
     const elapsedMs = market ? Math.max(0, now - Number(market.start)) : 0;
+    const shadowAccount = this.shadowAccountSnapshot(now);
     const feed = {
       status: 'UNAVAILABLE',
       source: STRATEGY.btcSource,
@@ -923,8 +1478,10 @@ class SupertrendStrategyBot extends CalibratedBot {
         feedFresh: this.feedFresh(now),
       },
       threeMinuteShadow: {
-        mode: 'SHADOW ONLY',
+        mode: 'SHADOW PAPER',
         affectsTrading: false,
+        affectsActiveTrading: false,
+        updatesShadowAccount: true,
         indicator: STRATEGY.indicator,
         timeframe: '3m',
         atrLength: DEFAULT_ATR_LENGTH,
@@ -938,6 +1495,23 @@ class SupertrendStrategyBot extends CalibratedBot {
         signals: shadowSignals,
         persistedSignalCount: this.threeMinuteShadowSignals.length,
         feedFresh: this.feedFresh(now),
+        account: shadowAccount,
+        currentWindow: market ? {
+          start: Number(market.start),
+          end: Number(market.end),
+          status: this.shadowStatus,
+          signalAtOpen: shadowSchedule?.initialSignal || null,
+          entryPositionId: shadowSchedule?.entryPositionId || null,
+          entryAttempted: Boolean(shadowSchedule?.entryAttempted),
+          flipAt: shadowSchedule?.flipAt || null,
+          flipSignal: shadowSchedule?.flipSignal || null,
+          exitPending: Boolean(shadowSchedule?.exitPending),
+          audit: shadowSchedule?.audit?.slice(-50).reverse() || [],
+        } : {
+          status: this.shadowStatus,
+          entryPositionId: null,
+          audit: [],
+        },
       },
       currentWindow: market ? {
         title: market.title,
@@ -975,11 +1549,14 @@ SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID = PREVIOUS_SUPERTREND_STRATEGY_ID;
 SupertrendStrategyBot.LEGACY_ONE_MINUTE_STRATEGY_ID = LEGACY_ONE_MINUTE_STRATEGY_ID;
+SupertrendStrategyBot.LEGACY_THREE_MINUTE_STRATEGY_ID = LEGACY_THREE_MINUTE_STRATEGY_ID;
 SupertrendStrategyBot.CONFIRMED_RESET_COUNTS = CONFIRMED_RESET_COUNTS;
 SupertrendStrategyBot.RESET_MODE = 'permanent_clear';
 SupertrendStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 SupertrendStrategyBot.TARGET_SHARES = TARGET_SHARES;
 SupertrendStrategyBot.WINDOW_MS = WINDOW_MS;
+SupertrendStrategyBot.SHADOW_STARTING_CAPITAL = SHADOW_STARTING_CAPITAL;
+SupertrendStrategyBot.SHADOW_STRATEGY_ID = SHADOW_STRATEGY_ID;
 SupertrendStrategyBot.planFixedShareBuy = planFixedShareBuy;
 SupertrendStrategyBot.feeSchedule = feeSchedule;
 SupertrendStrategyBot.takerFee = takerFee;

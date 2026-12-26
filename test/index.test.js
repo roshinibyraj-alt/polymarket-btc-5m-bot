@@ -72,14 +72,14 @@ const read = async (directory) => JSON.parse(await fs.readFile(path.join(directo
 const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAPER_LEDGER_FILENAME), JSON.stringify(ledger));
 
 test('Supertrend reset is scoped to the confirmed previous ledger', () => {
-  assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v3');
+  assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v4');
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v1');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
   assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
 });
 
-test('1-minute active upgrade preserves the paper ledger and stores separate 3-minute shadow data', () => withDirectory(async (directory, boot) => {
+test('1-minute active upgrade preserves the paper ledger and starts a separate $10,000 shadow account', () => withDirectory(async (directory, boot) => {
   const oldStrategyId = SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID;
   const saved = {
     strategyId: oldStrategyId,
@@ -127,6 +127,11 @@ test('1-minute active upgrade preserves the paper ledger and stores separate 3-m
   assert.equal(bot.accounts['5m'].cash, 9_700);
   assert.equal(bot.accounts['5m'].positions.length, 1);
   assert.equal(bot.accounts['5m'].history.length, 1);
+  assert.equal(bot.threeMinuteShadowAccount.initialCapital, 10_000);
+  assert.equal(bot.threeMinuteShadowAccount.cash, 10_000);
+  assert.equal(bot.threeMinuteShadowAccount.positions.length, 0);
+  assert.equal(bot.threeMinuteShadowAccount.history.length, 0);
+  assert.equal(bot.shadowLedgerVersion, 1);
   const shadowSignal = {
     type: 'SUPERTREND_SHADOW_SIGNAL',
     signal: 'SELL',
@@ -150,6 +155,9 @@ test('1-minute active upgrade preserves the paper ledger and stores separate 3-m
   assert.equal(migrated.accounts['5m'].cash, 9_700);
   assert.equal(migrated.accounts['5m'].positions[0].id, 'open-before-timeframe-upgrade');
   assert.equal(migrated.accounts['5m'].history[0].id, 'closed-before-timeframe-upgrade');
+  assert.equal(migrated.threeMinuteShadowAccount.initialCapital, 10_000);
+  assert.equal(migrated.threeMinuteShadowAccount.cash, 10_000);
+  assert.equal(migrated.shadowLedgerVersion, 1);
   assert.equal(migrated.ledgerReset.requestId, CLEAR_APPROVAL);
   assert.equal(migrated.ledgerReset.clearedClosed, 202);
   assert.equal(migrated.threeMinuteShadowSignals[0].candleEndAt, shadowSignal.candleEndAt);
@@ -158,6 +166,55 @@ test('1-minute active upgrade preserves the paper ledger and stores separate 3-m
   const restored = await boot();
   assert.equal(restored.threeMinuteShadowSignals[0].candleEndAt, shadowSignal.candleEndAt);
   assert.equal(restored.accounts['5m'].positions[0].id, 'open-before-timeframe-upgrade');
+}));
+
+test('shadow cash, positions, results, and equity survive restart independently', () => withDirectory(async (directory, boot) => {
+  const bot = await boot();
+  const closed = {
+    id: 'shadow-closed-1',
+    strategyId: SupertrendStrategyBot.SHADOW_STRATEGY_ID,
+    side: 'UP',
+    status: 'RESOLVED',
+    initialShares: 300,
+    shares: 300,
+    cost: 135,
+    entryFees: 1,
+    fees: 2,
+    pnl: 20,
+    closedAt: 100,
+  };
+  const open = {
+    id: 'shadow-open-2',
+    strategyId: SupertrendStrategyBot.SHADOW_STRATEGY_ID,
+    side: 'DOWN',
+    status: 'OPEN',
+    initialShares: 300,
+    shares: 300,
+    cost: 120,
+    entryFees: 1,
+    fees: 1,
+    windowStart: 1_800_000_000_000,
+    windowEnd: 1_800_000_300_000,
+    mark: { at: 200, value: 150, bid: 0.5 },
+  };
+  bot.threeMinuteShadowAccount.cash = 9_845;
+  bot.threeMinuteShadowAccount.positions = [open];
+  bot.threeMinuteShadowAccount.history = [closed];
+  bot.threeMinuteShadowAccount.equityCurve = [{ at: 200, equity: 10_015, settledBalance: 10_020 }];
+  bot.shadowSchedules = { '1800000000000': { windowStart: 1_800_000_000_000, audit: [] } };
+  bot.dirty = true;
+  await bot.flushLedger();
+  bot.stop();
+  while (bot.busy) await delay();
+  await bot.saveChain;
+
+  const restored = await boot();
+  assert.equal(restored.accounts['5m'].cash, 10_000);
+  assert.equal(restored.threeMinuteShadowAccount.cash, 9_845);
+  assert.equal(restored.threeMinuteShadowAccount.positions[0].id, open.id);
+  assert.equal(restored.threeMinuteShadowAccount.history[0].id, closed.id);
+  assert.equal(restored.threeMinuteShadowAccount.equityCurve[0].equity, 10_015);
+  assert.ok(restored.shadowSchedules['1800000000000']);
 }));
 
 test('previous strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {

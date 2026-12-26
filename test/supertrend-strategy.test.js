@@ -109,7 +109,7 @@ test('strategy metadata is paper-only with the active 1m ATR 10, factor 3 indica
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.version, 4);
   assert.equal(STRATEGY.chartTimeframe, '1m');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
@@ -223,6 +223,8 @@ test('dashboard state exposes active 1m signals and separate 3m shadow markers',
   assert.equal(snapshot.supertrend.signals.find((signal) => signal.signal === 'BUY').closed, true);
   assert.equal(snapshot.threeMinuteShadow.timeframe, '3m');
   assert.equal(snapshot.threeMinuteShadow.affectsTrading, false);
+  assert.equal(snapshot.threeMinuteShadow.account.initialCapital, 10_000);
+  assert.equal(snapshot.threeMinuteShadow.account.liveOrdersPlaced, false);
   assert.ok(snapshot.threeMinuteShadow.candles.length > 0);
   assert.ok(snapshot.threeMinuteShadow.signals.some((signal) => signal.signal === 'BUY'));
   assert.equal(snapshot.threeMinuteShadow.signals.find((signal) => signal.signal === 'BUY').sourceBars.length, 3);
@@ -269,4 +271,72 @@ test('3m shadow signals are recorded without changing active positions or the wi
   assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.equal(schedule.audit.length, auditCount);
   assert.equal(schedule.intraWindowFlip, false);
+});
+
+test('3m shadow simulation starts at $10,000 and cannot debit or open positions in the active account', () => {
+  const f = fixture();
+  const active = f.bot.accounts['5m'];
+  const rows = f.bot.threeMinuteShadowRows(WINDOW_START + 1_000);
+  f.bot.considerThreeMinuteShadow(f.market, WINDOW_START + 1_000, rows);
+
+  assert.equal(f.bot.threeMinuteShadowAccount.initialCapital, 10_000);
+  assert.equal(f.bot.threeMinuteShadowAccount.positions.length, 1);
+  assert.equal(f.bot.threeMinuteShadowAccount.positions[0].side, 'UP');
+  assert.equal(f.bot.threeMinuteShadowAccount.positions[0].shares, 300);
+  assert.equal(f.bot.threeMinuteShadowAccount.positions[0].simulationOnly, true);
+  assert.equal(f.bot.threeMinuteShadowAccount.positions[0].entryTick.actualOrderPlaced, false);
+  assert.equal(f.bot.threeMinuteShadowAccount.cash, 9_865);
+  assert.equal(active.cash, 10_000);
+  assert.equal(active.positions.length, 0);
+  assert.ok(f.bot.shadowSchedules[String(WINDOW_START)].audit.some((event) => event.type === 'SHADOW_ENTRY'));
+
+  const shadowView = f.bot.snapshot().threeMinuteShadow.account;
+  assert.equal(shadowView.initialCapital, 10_000);
+  assert.equal(shadowView.liveOrdersPlaced, false);
+  assert.equal(shadowView.positions.length, 1);
+});
+
+test('3m shadow flip exit books fee-aware simulated proceeds without touching active history', () => {
+  const f = fixture();
+  const rows = f.bot.threeMinuteShadowRows(WINDOW_START + 1_000);
+  f.bot.considerThreeMinuteShadow(f.market, WINDOW_START + 1_000, rows);
+  const schedule = f.bot.shadowSchedules[String(WINDOW_START)];
+  schedule.intraWindowFlip = true;
+  schedule.flipAt = WINDOW_START + CANDLE_MS;
+  schedule.flipSignal = 'SELL';
+  f.tick(WINDOW_START + CANDLE_MS + 1_000, {
+    upQuote: { bid: 0.42, ask: 0.43, size: 1_000 },
+  });
+
+  const account = f.bot.threeMinuteShadowAccount;
+  assert.equal(account.positions.length, 0);
+  assert.equal(account.history.length, 1);
+  assert.equal(account.history[0].status, 'CLOSED_ON_SUPERTREND_FLIP');
+  assert.equal(account.history[0].pnl, -9);
+  assert.equal(account.cash, 9_991);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.ok(schedule.audit.some((event) => event.type === 'SHADOW_FLIP_EXIT'));
+});
+
+test('3m shadow resolution credits only its own account and records the net result once', async () => {
+  const f = fixture();
+  const rows = f.bot.threeMinuteShadowRows(WINDOW_START + 1_000);
+  f.bot.considerThreeMinuteShadow(f.market, WINDOW_START + 1_000, rows);
+  f.bot.data = { getMarket: async () => f.market, resolvedWinner: () => 'UP' };
+  const resolvedAt = f.market.end + 1_000;
+  f.setNow(resolvedAt);
+  await f.bot.settle(resolvedAt);
+  await f.bot.settle(resolvedAt + 1);
+
+  const account = f.bot.threeMinuteShadowAccount;
+  assert.equal(account.positions.length, 0);
+  assert.equal(account.history.length, 1);
+  assert.equal(account.history[0].status, 'RESOLVED');
+  assert.equal(account.history[0].pnl, 165);
+  assert.equal(account.cash, 10_165);
+  assert.equal(account.history[0].winner, 'UP');
+  assert.equal(f.bot.accounts['5m'].cash, 10_000);
+  assert.equal(f.bot.accounts['5m'].history.length, 0);
+  assert.equal(f.bot.snapshot().threeMinuteShadow.account.settledBalance, 10_165);
 });

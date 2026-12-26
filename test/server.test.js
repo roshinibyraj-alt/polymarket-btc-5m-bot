@@ -78,7 +78,7 @@ test('dashboard plots Supertrend candles and detailed BUY/SELL markers', async (
   const html = await response.text();
   assert.equal(response.status, 200);
   for (const text of [/BTC Supertrend paper bot/, /active 1-minute Supertrend/,
-    /3-minute Supertrend shadow/, /SHADOW · NO ORDERS/, /shadowChart/, /supertrendChart/, /Printed BUY \/ SELL markers/,
+    /3-minute Supertrend shadow/, /SHADOW PAPER/, /shadowChart/, /shadowEquityChart/, /shadowCapital/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 3-minute candles/, /BUY means UP; SELL means DOWN/,
     /exactly 300/, /next five-minute window/, /three exact 1-minute source bars/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
