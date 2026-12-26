@@ -6,31 +6,71 @@
   <meta name="theme-color" content="#091320">
   <title>BTC Supertrend paper bot</title>
   <style>
-    :root{color-scheme:dark;--bg:#091320;--panel:#142438;--panel2:#1a3048;--line:#2c4963;--text:#f4f8fc;--muted:#a7bbce;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff}
-    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 51%);color:var(--text);font:650 14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-    main{max-width:760px;margin:auto;padding:14px 11px 30px}.top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin:5px 1px 13px}
-    h1{font-size:clamp(23px,6vw,31px);line-height:1.1;margin:0;font-weight:950;letter-spacing:-.035em}h2{font-size:15px;line-height:1.2;margin:0;font-weight:900}h3{font-size:11px;line-height:1.2;margin:0;font-weight:900}
-    .sub,.muted,small{color:var(--muted)}.sub{font-size:10px;margin-top:4px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:5px 8px;font-size:9px;font-weight:950;letter-spacing:.06em;background:#0d1a29;color:var(--muted);white-space:nowrap}.badge.good{color:var(--green);border-color:#287a5f}.badge.warn{color:var(--amber);border-color:#80672b}.badge.bad{color:var(--red);border-color:#843b4c}
+    :root{color-scheme:dark;--bg:#091320;--panel:#142438;--panel2:#1a3048;--line:#2c4963;--text:#f4f8fc;--muted:#a7bbce;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff;--active:#38d9bc;--shadow:#ba97ff}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 51%);color:var(--text);font:650 15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+    main{max-width:760px;margin:auto;padding:12px 10px 28px}.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:5px 1px 12px}
+    h1{font-size:clamp(23px,6vw,30px);line-height:1.1;margin:0;font-weight:950;letter-spacing:-.035em}h2{font-size:16px;line-height:1.2;margin:0;font-weight:900}h3{font-size:12px;line-height:1.2;margin:0;font-weight:900}
+    .sub,.muted,small{color:var(--muted)}.sub{font-size:11px;margin-top:4px}.topBadges{display:flex;flex-direction:column;align-items:flex-end;gap:5px}.badge{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:99px;padding:6px 9px;font-size:10px;font-weight:950;letter-spacing:.05em;background:#0d1a29;color:var(--muted);white-space:nowrap}.badge.good{color:var(--green);border-color:#287a5f}.badge.warn{color:var(--amber);border-color:#80672b}.badge.bad{color:var(--red);border-color:#843b4c}
     .card{background:linear-gradient(150deg,var(--panel2),var(--panel));border:1px solid var(--line);border-radius:16px;padding:12px;margin-bottom:9px;box-shadow:0 11px 30px #0003}
-    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}.metric{background:#0c1927;border:1px solid var(--line);border-radius:12px;padding:9px;min-width:0}.metric label{display:block;color:var(--muted);font-size:8px;font-weight:950;text-transform:uppercase;letter-spacing:.07em}.metric strong{display:block;font-size:clamp(17px,4.7vw,22px);font-weight:950;margin-top:3px;overflow-wrap:anywhere}
+    .metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:9px}.metric{background:#0c1927;border:1px solid var(--line);border-radius:12px;padding:9px;min-width:0}.metric label{display:block;color:var(--muted);font-size:9px;font-weight:950;text-transform:uppercase;letter-spacing:.06em}.metric strong{display:block;font-size:clamp(17px,4.7vw,22px);font-weight:950;margin-top:3px;overflow-wrap:anywhere}
     .green{color:var(--green)}.red{color:var(--red)}.amber{color:var(--amber)}.blue{color:var(--blue)}.purple{color:var(--purple)}
-    .head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:9px}.notice{padding:9px 10px;border-radius:11px;background:#0c1927;border:1px solid var(--line);color:#deebf6;font-size:11px;overflow-wrap:anywhere}.notice.warn{border-color:#80672b;background:#282314}.notice.good{border-color:#287a5f;background:#10261f}
-    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.side{background:#0b1826;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.side h3{color:var(--muted);letter-spacing:.08em}.price{font-size:clamp(25px,7vw,32px);font-weight:1000;margin:5px 0 1px}.detail{font-size:10px;color:var(--muted);overflow-wrap:anywhere}
-    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.stat{padding:8px;border-radius:10px;background:#0c1927;border:1px solid var(--line);font-size:9px;min-width:0}.stat span{display:block;color:var(--muted);font-weight:850}.stat b{display:block;margin-top:3px;font-size:11px;overflow-wrap:anywhere}
+    .head{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:9px}.notice{padding:10px 11px;border-radius:11px;background:#0c1927;border:1px solid var(--line);color:#deebf6;font-size:12px;overflow-wrap:anywhere}.notice.warn{border-color:#80672b;background:#282314}.notice.good{border-color:#287a5f;background:#10261f}
+    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.side{background:#0b1826;border:1px solid var(--line);border-radius:12px;padding:10px;min-width:0}.side h3{color:var(--muted);letter-spacing:.06em}.price{font-size:clamp(22px,6vw,30px);font-weight:1000;margin:5px 0 1px}.detail{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px}.stat{padding:8px;border-radius:10px;background:#0c1927;border:1px solid var(--line);font-size:10px;min-width:0}.stat span{display:block;color:var(--muted);font-weight:850}.stat b{display:block;margin-top:3px;font-size:12px;overflow-wrap:anywhere}
     .progress{height:8px;background:#091521;border:1px solid var(--line);border-radius:99px;overflow:hidden;margin:10px 0 7px}.progress i{display:block;height:100%;width:0;background:linear-gradient(90deg,#5da9ff,#61dfad);transition:width .2s}
-    .list{display:grid;gap:1px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid #284057}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-size:11px;overflow-wrap:anywhere}.rowMain small{display:block;margin-top:3px;font-size:9px;overflow-wrap:anywhere;line-height:1.4}.empty{color:var(--muted);padding:11px 0;text-align:center;font-size:11px}
-    details>summary{cursor:pointer;font-weight:900;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:17px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}
-    .chart{width:100%;height:150px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:9px;text-align:center;padding:5px 2px 10px}.reset{font-size:9px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
-    @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+    .list{display:grid;gap:1px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid #284057}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-size:12px;overflow-wrap:anywhere}.rowMain small{display:block;margin-top:3px;font-size:10px;overflow-wrap:anywhere;line-height:1.4}.empty{color:var(--muted);padding:11px 0;text-align:center;font-size:12px}
+    details>summary{cursor:pointer;font-weight:900;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:19px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}
+    .chart{width:100%;height:150px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:10px;text-align:center;padding:5px 2px 10px}.reset{font-size:10px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
+    .accountShell{padding:9px;border-color:#36536d}.accountTabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:8px}.accountTab{min-height:48px;border:1px solid #45617b;border-radius:12px;background:#0b1826;color:#c7d6e4;font:950 14px/1.15 system-ui,sans-serif;letter-spacing:.04em;cursor:pointer}.accountTab span{display:block;margin-top:4px;font-size:11px;font-weight:750;letter-spacing:0;color:var(--muted)}.accountTab[aria-pressed="true"][data-view="active"]{border-color:var(--active);background:#102a2b;color:#baffed;box-shadow:inset 0 0 0 1px #38d9bc55}.accountTab[aria-pressed="true"][data-view="shadow"]{border-color:var(--shadow);background:#241d36;color:#e2d3ff;box-shadow:inset 0 0 0 1px #ba97ff55}
+    .accountSummary{padding:13px;border:1px solid #31556b;border-radius:13px;background:linear-gradient(145deg,#123032,#102033)}.accountSummary[data-view="shadow"]{border-color:#56477c;background:linear-gradient(145deg,#2a2140,#17243a)}.accountHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.accountTitle{font-size:12px;font-weight:1000;letter-spacing:.07em}.accountSubtitle{font-size:11px;color:var(--muted);margin-top:4px}.accountSignalRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 9px}.accountSignal label,.summaryMetric label{display:block;color:var(--muted);font-size:10px;font-weight:950;text-transform:uppercase;letter-spacing:.06em}.accountSignal strong{display:block;font-size:clamp(23px,6vw,30px);font-weight:1000;line-height:1.1;margin-top:4px}.positionCount{text-align:right;white-space:nowrap}.positionCount strong{display:block;font-size:18px;margin-top:4px}.summaryMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.summaryMetric{min-width:0;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.accountSummary[data-view="shadow"] .summaryMetric{border-color:#52466d}.summaryMetric strong{display:block;margin-top:3px;font-size:clamp(17px,4.7vw,22px);font-weight:1000;overflow-wrap:anywhere}.summaryRecord{font-size:11px;color:var(--muted);margin-top:9px}.summaryPositions{margin-top:8px;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.accountSummary[data-view="shadow"] .summaryPositions{border-color:#52466d}.summaryPosition{display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px}.summaryPosition+.summaryPosition{border-top:1px solid #ffffff18}.summaryPosition b{font-weight:950}.summaryPosition span{color:var(--muted);text-align:right}.windowQuick .windowLine{display:flex;justify-content:space-between;align-items:center;gap:8px}.windowQuick h2{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:62vw}.windowQuick .quickClock{font-size:12px;color:var(--muted);margin-top:4px}.quickQuotes{margin-top:9px}.quickQuotes .side{padding:9px}.quickQuotes .price{font-size:clamp(20px,5vw,26px)}.quickQuotes .detail{font-size:10px}.advanced{margin-top:10px}.advanced>summary{padding:14px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(150deg,var(--panel2),var(--panel));font-size:14px}.advanced[open]>summary{border-radius:14px 14px 0 0;margin-bottom:8px}.advancedBody>.card{margin-bottom:9px}.advanced .foot{margin-top:5px}
+    @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.accountShell{padding:11px}.accountSummary{padding:17px}.summaryMetrics{grid-template-columns:repeat(4,minmax(0,1fr))}.windowQuick h2{max-width:480px}}
   </style>
 </head>
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC Supertrend bot</h1><div class="sub">Five-minute markets · active 1-minute Supertrend · 3-minute shadow · ATR 10 × 3 · paper only</div></div>
-    <span id="status" class="badge warn">CONNECTING</span>
+    <div><h1>BTC paper bot</h1><div class="sub">5-minute BTC windows · choose an account below</div></div>
+    <div class="topBadges"><span id="modeBadge" class="badge good">PAPER ONLY</span><span id="status" class="badge warn">CONNECTING</span></div>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
+  <section class="card accountShell" aria-label="Choose account view">
+    <div class="accountTabs" role="group" aria-label="Account view">
+      <button type="button" id="accountTabActive" class="accountTab" data-view="active" aria-pressed="true">ACTIVE<span>1-minute strategy</span></button>
+      <button type="button" id="accountTabShadow" class="accountTab" data-view="shadow" aria-pressed="false">SHADOW<span>3-minute simulation only</span></button>
+    </div>
+    <div id="accountSummary" class="accountSummary" data-view="active">
+      <div class="accountHeading">
+        <div><div id="summaryTitle" class="accountTitle">ACTIVE ACCOUNT · 1m</div><div id="summarySubtitle" class="accountSubtitle">Paper only · real orders disabled</div></div>
+        <span id="summaryStatus" class="badge warn">LOADING</span>
+      </div>
+      <div class="accountSignalRow">
+        <div class="accountSignal"><label>SUPERTREND SIGNAL</label><strong id="summarySignal">—</strong></div>
+        <div class="accountSignal positionCount"><label>OPEN POSITIONS</label><strong id="summaryPositionCount">0</strong></div>
+      </div>
+      <div class="summaryMetrics">
+        <div class="summaryMetric"><label>Current equity</label><strong id="summaryEquity">—</strong></div>
+        <div class="summaryMetric"><label>Available cash</label><strong id="summaryCash">—</strong></div>
+        <div class="summaryMetric"><label>Realized net</label><strong id="summaryRealized">—</strong></div>
+        <div class="summaryMetric"><label>Open P&amp;L</label><strong id="summaryOpenPnl">—</strong></div>
+      </div>
+      <div id="summaryRecord" class="summaryRecord">0 closed trades · 0 wins · 0 losses</div>
+      <div id="summaryPositions" class="summaryPositions"><div class="empty">No open positions</div></div>
+    </div>
+  </section>
+  <section class="card windowQuick">
+    <div class="windowLine">
+      <div><div class="accountTitle">CURRENT 5-MINUTE WINDOW</div><h2 id="quickWindowTitle">Finding current BTC window</h2><div id="quickClock" class="quickClock">Waiting for window data</div></div>
+      <span id="quickPhase" class="badge warn">WAITING</span>
+    </div>
+    <div class="quotes quickQuotes">
+      <div class="side"><h3>UP · BID / ASK</h3><div id="quickUpQuote" class="price blue">— / —</div><div id="quickUpMeta" class="detail">Waiting for CLOB book</div></div>
+      <div class="side"><h3>DOWN · BID / ASK</h3><div id="quickDownQuote" class="price purple">— / —</div><div id="quickDownMeta" class="detail">Waiting for CLOB book</div></div>
+    </div>
+    <div id="quickDecision" class="notice" style="margin-top:8px">Waiting for the active account state.</div>
+  </section>
+  <details class="advanced">
+    <summary>Charts, history &amp; detailed diagnostics</summary>
+    <div class="advancedBody">
   <section class="metrics">
     <div class="metric"><label>Settled balance</label><strong id="balance">—</strong></div>
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
@@ -171,6 +211,8 @@
     <div class="head"><h2>Current window audit</h2><a class="badge" href="/api/audit">All windows</a></div>
     <div id="audit" class="list"><div class="empty">No Supertrend events in this window</div></div>
   </section>
+    </div>
+  </details>
 </main>
 <script>
   const $=id=>document.getElementById(id);
@@ -237,7 +279,60 @@
     if(ageMs==null)return 'Quote timestamp unavailable';
     return `${ageMs<=3000?'Live':'STALE'} · updated ${Math.floor(ageMs/1000)}s ago`;
   }
+  let accountView='active',latestSnapshot=null;
+  function selectAccountView(view){
+    accountView=view==='shadow'?'shadow':'active';
+    $('accountTabActive').setAttribute('aria-pressed',String(accountView==='active'));
+    $('accountTabShadow').setAttribute('aria-pressed',String(accountView==='shadow'));
+    $('accountSummary').dataset.view=accountView;
+    if(latestSnapshot)renderAccountSummary(latestSnapshot);
+  }
+  function renderAccountSummary(s){
+    const shadowView=accountView==='shadow',hold=s.resetHold;
+    const account=shadowView?s.threeMinuteShadow?.account||{}:s.accounts?.['5m']||{};
+    const indicator=shadowView?s.threeMinuteShadow||{}:s.supertrend||{};
+    const positions=hold
+      ?(shadowView?hold.shadowOpenPositions:hold.activeOpenPositions)||[]
+      :(account.positions||[]);
+    const direction=indicator.direction==='UP'||indicator.direction==='DOWN'?indicator.direction:null;
+    $('accountSummary').dataset.view=accountView;
+    $('summaryTitle').textContent=shadowView?'SHADOW ACCOUNT · 3m':'ACTIVE ACCOUNT · 1m';
+    $('summarySubtitle').textContent=hold?'Saved ledger preserved · paper processing paused'
+      :shadowView?'Independent simulation · no real orders':'Active strategy · real orders disabled';
+    $('summaryStatus').textContent=hold?'RESET HOLD'
+      :shadowView?(account.status==='ERROR'?'LEDGER ERROR':'SIMULATION ONLY')
+        :(positions.length?'PAPER · POSITION OPEN':'PAPER ONLY');
+    $('summaryStatus').className=`badge ${hold||account.status==='ERROR'?'warn':positions.length?'good':'good'}`;
+    $('summarySignal').textContent=hold?'PAUSED':direction
+      ?`${indicator.signal|| (direction==='UP'?'BUY':'SELL')} · ${direction}`:'WAITING';
+    $('summarySignal').className=direction==='UP'?'green':direction==='DOWN'?'red':'';
+    $('summaryPositionCount').textContent=hold
+      ?String(shadowView?hold.shadowOpen??positions.length:hold.activeOpen??positions.length)
+      :String(positions.length);
+    const equity=hold?'Ledger not loaded'
+      :account.equity==null&&account.valuationComplete===false?'Mark pending':money(account.equity);
+    const openPnl=hold?'Not loaded'
+      :account.unrealizedPnl==null&&positions.length?'Unpriced':money(account.unrealizedPnl);
+    $('summaryEquity').textContent=equity;
+    $('summaryCash').textContent=hold?'Ledger not loaded':money(account.cash);
+    $('summaryRealized').textContent=hold?'Not loaded':money(account.realizedPnl);
+    $('summaryOpenPnl').textContent=openPnl;
+    $('summaryRealized').className=hold?'amber':(n(account.realizedPnl)||0)>=0?'green':'red';
+    $('summaryOpenPnl').className=hold||account.unrealizedPnl==null?'amber':Number(account.unrealizedPnl)>=0?'green':'red';
+    $('summaryRecord').textContent=hold
+      ?`${shadowView?hold.shadowClosed??0:hold.activeClosed??hold.previousClosed??0} saved closed trades · not loaded`
+      :`${account.totalClosed||0} closed · ${account.wins||0} wins · ${account.losses||0} losses`;
+    $('summaryPositions').innerHTML=positions.length?positions.slice(0,2).map(p=>{
+      if(hold)return `<div class="summaryPosition"><b>${esc(p.side||'Position')} · ${Number(p.shares||p.remainingShares||0).toFixed(0)} shares</b><span>Saved · not loaded</span></div>`;
+      const pnl=n(p.unrealizedPnl),mark=p.mark?.bid;
+      const details=[`Entry ${price(p.entryPrice)}`,mark==null?'mark pending':`bid ${price(mark)}`].join(' · ');
+      return `<div class="summaryPosition"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares</b><span>${details} · ${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+    }).join(''):`<div class="empty">${hold?'No saved open positions':'No open positions'}</div>`;
+    if(positions.length>2)$('summaryPositions').insertAdjacentHTML('beforeend',`<div class="summaryRecord">+ ${positions.length-2} more positions in details</div>`);
+  }
   function render(s){
+    latestSnapshot=s;
+    renderAccountSummary(s);
     const a=s.accounts?.['5m']||{},w=s.currentWindow||{},st=s.supertrend||{},shadow=s.threeMinuteShadow||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
     const live=s.liveQuotes||{},quotes=live.quotes||{};
     const sameWindow=!!w.start&&Number(live.windowStart)===Number(w.start);
@@ -245,13 +340,15 @@
       &&['OPEN','AWAITING_RESOLUTION'].includes(p.status));
     $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
     $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
+    $('modeBadge').textContent=s.strategy?.liveTradingEnabled?'LIVE ORDERS':'PAPER ONLY';
+    $('modeBadge').className=`badge ${s.strategy?.liveTradingEnabled?'bad':'good'}`;
     $('hold').hidden=!hold;$('hold').textContent=hold?`${hold.reason} Ledger was not changed.`:'';
     $('balance').textContent=hold?'Ledger not loaded':money(a.settledBalance);
     $('realized').textContent=hold?'Ledger not loaded':money(a.realizedPnl);
     $('realized').className=hold?'amber':(n(a.realizedPnl)||0)>=0?'green':'red';
-    $('record').textContent=hold?`${hold.previousClosed} preserved`:`${a.wins||0} / ${a.losses||0}`;
-    $('openCount').textContent=hold?`${hold.previousOpen} preserved`:String(a.positions?.length||0);
-    $('openLabel').textContent=hold?`${hold.previousOpen} preserved`:String(a.positions?.length||0);
+    $('record').textContent=hold?`${hold.activeClosed??hold.previousClosed??0} preserved`:`${a.wins||0} / ${a.losses||0}`;
+    $('openCount').textContent=hold?`${hold.activeOpen??hold.previousOpen??0} preserved`:String(a.positions?.length||0);
+    $('openLabel').textContent=hold?`${hold.activeOpen??hold.previousOpen??0} preserved`:String(a.positions?.length||0);
     $('windowTitle').textContent=w.title||'Finding current BTC window';
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
     const hasDirection=st.direction==='UP'||st.direction==='DOWN';
@@ -354,6 +451,18 @@
       ? `${w.flipSignal||'Opposite signal'} printed · selling the current position and waiting until the next five-minute window.`
       : w.entryPositionId?`Position open · ${w.activeSignal==='UP'?'BUY / UP':'SELL / DOWN'} remains active; the bot will exit if Supertrend flips.`
         :w.status||'Waiting for a fresh Supertrend signal and executable 300-share book.';
+    $('quickWindowTitle').textContent=w.title||'Finding current BTC window';
+    $('quickClock').textContent=w.start
+      ?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s remaining`
+      :'Waiting for window data';
+    $('quickPhase').textContent=$('phase').textContent;
+    $('quickPhase').className=$('phase').className;
+    $('quickUpQuote').textContent=quotePair(quotes.UP,sameWindow);
+    $('quickDownQuote').textContent=quotePair(quotes.DOWN,sameWindow);
+    $('quickUpMeta').textContent=quoteMeta(quotes.UP,sameWindow,n(live.now)||n(s.now)||Date.now());
+    $('quickDownMeta').textContent=quoteMeta(quotes.DOWN,sameWindow,n(live.now)||n(s.now)||Date.now());
+    $('quickDecision').className=`notice ${stateColor}`;
+    $('quickDecision').textContent=$('decision').textContent;
     $('btcFeed').textContent=`Binance ${feed.status||'WAITING'} · BTC ${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · latest feed ${time(feed.lastSuccessAt)} · quotes must be fresh`;
     const signalRows=st.signals||[];
     $('evalCount').textContent=`${signalRows.length} recent`;
@@ -361,26 +470,26 @@
       `<div class="row"><div class="rowMain"><b class="${e.signal==='BUY'?'green':'red'}">${esc(e.signal)} · ${esc(e.direction)} · ${time(e.at)}</b><small>1m OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · bands ${price(e.lowerBand)} / ${price(e.upperBand)} · closed ${e.closed?'yes':'unknown'} · ${esc(e.source||'Binance')}</small><small>Decision ${time(e.decisionAt)} · feed snapshot ${time(e.feedUpdatedAt)}</small></div></div>`
     ).join(''):'<div class="empty">No BUY/SELL flips in the visible candle history</div>';
     $('positions').innerHTML=hold
-      ?`<div class="empty">The prior ledger is preserved but not loaded: ${hold.previousOpen} open position(s). No reset or new paper trading has run.</div>`
+      ?`<div class="empty">The saved ledger is preserved but not loaded: ${hold.activeOpen??hold.previousOpen??0} open position(s). Paper processing is paused.</div>`
       :(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl);
       const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold until official resolution';
       return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} / ${Number(p.initialShares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.supertrend?.signal||'signal')} · ATR ${btcMoney(p.supertrend?.atr)} · ${p.exitPending?'flip exit pending · retrying':state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
-    $('tradeCount').textContent=hold?`${hold.previousClosed} preserved`:`${a.totalClosed||0} resolved`;
+    $('tradeCount').textContent=hold?`${hold.activeClosed??hold.previousClosed??0} preserved`:`${a.totalClosed||0} resolved`;
     $('history').innerHTML=hold
-      ?`<div class="empty">The prior ledger is preserved but not loaded: ${hold.previousClosed} closed trades.</div>`
+      ?`<div class="empty">The saved ledger is preserved but not loaded: ${hold.activeClosed??hold.previousClosed??0} closed trades.</div>`
       :(a.history||[]).length?a.history.slice(0,10).map(p=>
       `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · ${esc(p.supertrend?.signal||p.exitReason||'Supertrend')}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
     ).join(''):'<div class="empty">No resolved positions yet</div>';
     $('equityLabel').textContent=hold?'Not loaded':money(a.equity);draw(hold?[]:a.equityCurve||[]);
     const r=s.ledgerReset;
     $('reset').textContent=hold
-      ?`Reset blocked. The persisted prior ledger remains unchanged: ${hold.previousClosed} closed, ${hold.previousOpen} open.`
+      ?`Reset blocked. The saved active ledger remains unchanged: ${hold.activeClosed??hold.previousClosed??0} closed, ${hold.activeOpen??hold.previousOpen??0} open; shadow: ${hold.shadowClosed??0} closed, ${hold.shadowOpen??0} open.`
       :!r?'':r.mode==='archive_reset'
       ?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} Supertrend ledger · ${esc(r.archiveName||'archive saved')}.`
       :r.mode==='permanent_clear'
-      ?`Permanently cleared ${r.clearedClosed||0} closed trades and ${r.clearedOpen||0} open positions · fresh $${Number(r.initialCapital).toLocaleString()} Supertrend paper ledger.`
+      ?`Permanently cleared active ${r.clearedClosed||0} closed / ${r.clearedOpen||0} open and shadow ${r.clearedShadowClosed||0} closed / ${r.clearedShadowOpen||0} open · fresh $${Number(r.initialCapital).toLocaleString()} accounts.`
       :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
     $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(0,18).map(e=>{
       const eventTimeframe=e.timeframe||(String(e.source||'').includes('_AGGREGATED_TO_3M')||e.signalSourceBars?.length===3?'3m':'1m');
@@ -406,6 +515,8 @@
       render(s);
     }catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }
+  $('accountTabActive').addEventListener('click',()=>selectAccountView('active'));
+  $('accountTabShadow').addEventListener('click',()=>selectAccountView('shadow'));
   refresh();setInterval(refresh,1000);
 </script>
 </body>

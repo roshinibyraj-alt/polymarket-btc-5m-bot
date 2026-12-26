@@ -77,12 +77,12 @@ test('dashboard plots Supertrend candles and detailed BUY/SELL markers', async (
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC Supertrend paper bot/, /active 1-minute Supertrend/,
-    /3-minute Supertrend shadow/, /SHADOW PAPER/, /shadowChart/, /shadowEquityChart/, /shadowCapital/, /Printed BUY \/ SELL markers/,
+  for (const text of [/BTC paper bot/, /ACTIVE ACCOUNT · 1m/,
+    /3-minute Supertrend shadow/, /SHADOW ACCOUNT · 3m/, /shadowChart/, /shadowEquityChart/, /shadowCapital/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 3-minute candles/, /BUY means UP; SELL means DOWN/,
     /exactly 300/, /next five-minute window/, /three exact 1-minute source bars/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
-    /api\/live-quotes/, /Ledger not loaded/, /prior ledger is preserved but not loaded/]) {
+    /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
     assert.match(html, text);
   }
   for (const text of [/30-second warm-up/, /five-tick mean/, /below \$0\.50/,
@@ -94,7 +94,7 @@ test('dashboard plots Supertrend candles and detailed BUY/SELL markers', async (
   assert.match(html, /quotePair\(quotes\.DOWN,sameWindow\)/);
   assert.match(html, /Signal flipped to/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
-  assert.ok(main.trimEnd().endsWith('</section>'), 'a card is the last dashboard content');
+  assert.ok(main.trimEnd().endsWith('</details>'), 'the detailed dashboard is a collapsible last section');
   assert.match(main.slice(main.lastIndexOf('<section')), /Current window audit[\s\S]*id="audit"/);
   assert.doesNotMatch(html, /Coinbase|five-tick|same-color candle trigger|recovery tier|resting buy limit|LIMIT_PLACED/i);
   assert.doesNotThrow(() => new (require('node:vm').Script)(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
@@ -113,7 +113,10 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
     hidden: false,
     style: {},
     attributes: {},
+    dataset: {},
+    listeners: {},
     setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener(name, handler) { this.listeners[name] = handler; },
   }]));
   const missingIds = [];
   const document = {
@@ -170,6 +173,12 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       mode: 'SHADOW ONLY', affectsTrading: false, direction: 'DOWN', signal: 'SELL',
       line: 103, atr: 1.3, timeframe: '3m', atrLength: 10, factor: 3, feedFresh: true,
       latestClosedCandle: shadowCandles[1], candles: shadowCandles, persistedSignalCount: 1,
+      account: {
+        initialCapital: 10_000, cash: 9_800, equity: 9_900, realizedPnl: -100,
+        unrealizedPnl: -20, wins: 1, losses: 1, totalClosed: 2,
+        positions: [{ side: 'DOWN', shares: 100, entryPrice: 0.55, mark: { bid: 0.35 }, unrealizedPnl: -20 }],
+        history: [], equityCurve: [],
+      },
       signals: [{
         signal: 'SELL', direction: 'DOWN', at: now - 180_000, open: 101, high: 103, low: 99,
         close: 100, atr: 1.2, supertrend: 104, lowerBand: 99, upperBand: 104,
@@ -177,7 +186,10 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       }],
     },
     btcCandleFeed: { status: 'READY', currentPrice: 100_000, lastSuccessAt: now, latestClosedCandleAgeMs: 0 },
-    ledgerReset: { mode: 'permanent_clear', clearedClosed: 202, clearedOpen: 0, initialCapital: 10_000 },
+    ledgerReset: {
+      mode: 'permanent_clear', clearedClosed: 202, clearedOpen: 0,
+      clearedShadowClosed: 0, clearedShadowOpen: 0, initialCapital: 10_000,
+    },
   };
   let quoteState = {
     now,
@@ -201,6 +213,12 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(missingIds, []);
   assert.equal(elements.get('signalMode').textContent, 'BUY · UP');
+  assert.equal(elements.get('summaryTitle').textContent, 'ACTIVE ACCOUNT · 1m');
+  assert.equal(elements.get('summarySignal').textContent, 'BUY · UP');
+  elements.get('accountTabShadow').listeners.click();
+  assert.equal(elements.get('summaryTitle').textContent, 'SHADOW ACCOUNT · 3m');
+  assert.equal(elements.get('summaryStatus').textContent, 'SIMULATION ONLY');
+  assert.match(elements.get('summaryPositions').innerHTML, /DOWN · 100 shares/);
   assert.equal(elements.get('activeSignal').textContent, 'BUY → UP');
   assert.equal(elements.get('upMid').textContent, '$0.950 / $0.960');
   assert.equal(elements.get('downMid').textContent, '$0.040 / $0.050');
@@ -212,7 +230,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.match(elements.get('shadowDirection').textContent, /SELL · DOWN/);
   assert.match(elements.get('shadowMarkers').innerHTML, /source 1m bars/);
   assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
-  assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed trades and 0 open positions/);
+  assert.match(elements.get('reset').textContent, /Permanently cleared active 202 closed \/ 0 open and shadow 0 closed \/ 0 open/);
   quoteState = {
     ...quoteState,
     now: now + 1_000,
