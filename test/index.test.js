@@ -50,18 +50,16 @@ const currentSupertrendLedger = () => ({
   accounts: { '5m': {
     initialCapital: 10_000,
     cash: 6_720.972366838002,
-    positions: [{
-      id: CONFIRMED_SUPERTREND_RESET_COUNTS.activeOpenPositions[0].id,
+    positions: CONFIRMED_SUPERTREND_RESET_COUNTS.activeOpenPositions.map((position, index) => ({
+      ...position,
       strategyId: STRATEGY.id,
-      side: 'DOWN',
       status: 'OPEN',
-      initialShares: 300,
-      shares: 300,
+      initialShares: position.shares,
       cost: 180,
       entryFees: 3.6,
-      windowStart: 1_798_244_400_000,
-      windowEnd: 1_798_244_700_000,
-    }],
+      windowStart: 1_798_244_400_000 + index * 300_000,
+      windowEnd: 1_798_244_700_000 + index * 300_000,
+    })),
     history: Array.from({ length: CONFIRMED_SUPERTREND_RESET_COUNTS.activeClosed },
       (_, index) => ({ id: `active-closed-${index + 1}` })),
     equityCurve: [{ at: 1, equity: 9_500 }],
@@ -69,18 +67,16 @@ const currentSupertrendLedger = () => ({
   threeMinuteShadowAccount: {
     initialCapital: 10_000,
     cash: 9_676.45238,
-    positions: [{
-      id: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpenPositions[0].id,
+    positions: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpenPositions.map((position, index) => ({
+      ...position,
       strategyId: SupertrendStrategyBot.SHADOW_STRATEGY_ID,
-      side: 'DOWN',
       status: 'OPEN',
-      initialShares: 300,
-      shares: 300,
+      initialShares: position.shares,
       cost: 180,
       entryFees: 3.6,
-      windowStart: 1_798_244_400_000,
-      windowEnd: 1_798_244_700_000,
-    }],
+      windowStart: 1_798_244_400_000 + index * 300_000,
+      windowEnd: 1_798_244_700_000 + index * 300_000,
+    })),
     history: [{ id: 'shadow-closed-1' }],
     equityCurve: [{ at: 1, equity: 9_900 }],
   },
@@ -125,7 +121,7 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('Supertrend reset is scoped to the confirmed previous ledger', () => {
   assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v4');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v2');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v3');
   assert.equal(PREVIOUS_SUPERTREND_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261226-v1');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
@@ -139,11 +135,17 @@ test('Supertrend reset is scoped to the confirmed previous ledger', () => {
     shadowOpenPositions: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpenPositions,
   }, {
     activeClosed: 123,
-    activeOpen: 1,
-    activeOpenPositions: [{ id: 'btc-supertrend-1798244400000-DOWN-124', side: 'DOWN', shares: 300 }],
+    activeOpen: 2,
+    activeOpenPositions: [
+      { id: 'btc-supertrend-1798244400000-DOWN-124', side: 'DOWN', shares: 300 },
+      { id: 'btc-supertrend-1798244700000-DOWN-125', side: 'DOWN', shares: 300 },
+    ],
     shadowClosed: 1,
-    shadowOpen: 1,
-    shadowOpenPositions: [{ id: 'btc-supertrend-shadow-1798244400000-DOWN-2', side: 'DOWN', shares: 300 }],
+    shadowOpen: 2,
+    shadowOpenPositions: [
+      { id: 'btc-supertrend-shadow-1798244400000-DOWN-2', side: 'DOWN', shares: 300 },
+      { id: 'btc-supertrend-shadow-1798244700000-DOWN-3', side: 'DOWN', shares: 300 },
+    ],
   });
 });
 
@@ -400,9 +402,9 @@ test('approved permanent reset clears both confirmed Supertrend ledgers', () => 
   }
   assert.equal(saved.ledgerReset.resetScope, 'active_and_shadow');
   assert.equal(saved.ledgerReset.clearedClosed, 123);
-  assert.equal(saved.ledgerReset.clearedOpen, 1);
+  assert.equal(saved.ledgerReset.clearedOpen, 2);
   assert.equal(saved.ledgerReset.clearedShadowClosed, 1);
-  assert.equal(saved.ledgerReset.clearedShadowOpen, 1);
+  assert.equal(saved.ledgerReset.clearedShadowOpen, 2);
   assert.equal(saved.ledgerReset.permanentClear, true);
   assert.equal(saved.ledgerReset.clearPending, false);
   assert.ok(saved.ledgerReset.clearCompletedAt);

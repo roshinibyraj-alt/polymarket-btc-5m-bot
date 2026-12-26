@@ -9,21 +9,23 @@ const {
 } = require('./supertrend-indicator');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v2';
+const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v3';
 const PREVIOUS_SUPERTREND_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v1';
 const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-momentum-overtake-reset-20261225-v1';
 const PREVIOUS_STRATEGY_ID = 'btc5m-lagging-side-momentum-overtake-v1';
 const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 202, open: 0 });
 const CONFIRMED_SUPERTREND_RESET_COUNTS = Object.freeze({
   activeClosed: 123,
-  activeOpen: 1,
+  activeOpen: 2,
   activeOpenPositions: Object.freeze([
     Object.freeze({ id: 'btc-supertrend-1798244400000-DOWN-124', side: 'DOWN', shares: 300 }),
+    Object.freeze({ id: 'btc-supertrend-1798244700000-DOWN-125', side: 'DOWN', shares: 300 }),
   ]),
   shadowClosed: 1,
-  shadowOpen: 1,
+  shadowOpen: 2,
   shadowOpenPositions: Object.freeze([
     Object.freeze({ id: 'btc-supertrend-shadow-1798244400000-DOWN-2', side: 'DOWN', shares: 300 }),
+    Object.freeze({ id: 'btc-supertrend-shadow-1798244700000-DOWN-3', side: 'DOWN', shares: 300 }),
   ]),
 });
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
