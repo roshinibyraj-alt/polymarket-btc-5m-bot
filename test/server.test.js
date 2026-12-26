@@ -77,7 +77,7 @@ test('dashboard plots Supertrend candles and detailed BUY/SELL markers', async (
   const response = await fetch(`http://127.0.0.1:${server.address().port}/`);
   const html = await response.text();
   assert.equal(response.status, 200);
-  for (const text of [/BTC paper bot/, /ACTIVE ACCOUNT · 1m/,
+  for (const text of [/BTC paper bot/, /ACTIVE ACCOUNT · 30s/,
     /3-minute Supertrend shadow/, /SHADOW ACCOUNT · 3m/, /shadowChart/, /shadowEquityChart/, /shadowCapital/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 3-minute candles/, /BUY means UP; SELL means DOWN/,
     /exactly 300/, /next five-minute window/, /three exact 1-minute source bars/,
@@ -128,8 +128,8 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   };
   const now = Date.now();
   const candles = [
-    { startAt: now - 60_000, endAt: now, open: 100, high: 101, low: 99, close: 100.5, atr: 1, supertrend: 98, trend: 'UP', marker: 'BUY', source: 'BINANCE_BTCUSDT_1M_WEBSOCKET' },
-    { startAt: now, endAt: now + 60_000, open: 100.5, high: 102, low: 100, close: 101.5, atr: 1.1, supertrend: 98.2, trend: 'UP', marker: null, source: 'BINANCE_BTCUSDT_1M_WEBSOCKET' },
+    { startAt: now - 30_000, endAt: now, open: 100, high: 101, low: 99, close: 100.5, atr: 1, supertrend: 98, trend: 'UP', marker: 'BUY', source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S' },
+    { startAt: now, endAt: now + 30_000, open: 100.5, high: 102, low: 100, close: 101.5, atr: 1.1, supertrend: 98.2, trend: 'UP', marker: null, source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S' },
   ];
   const shadowCandles = [
     { startAt: now - 360_000, endAt: now - 180_000, open: 101, high: 103, low: 99, close: 100, atr: 1.2, supertrend: 104, trend: 'DOWN', marker: 'SELL', source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M', sourceBars: [{ startAt: now - 360_000, open: 101, high: 102, low: 99, close: 100 }, { startAt: now - 300_000, open: 100, high: 103, low: 99, close: 102 }, { startAt: now - 240_000, open: 102, high: 103, low: 100, close: 100 }] },
@@ -160,13 +160,13 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       intraWindowFlip: false,
     },
     supertrend: {
-      direction: 'UP', signal: 'BUY', line: 98.2, atr: 1.1, timeframe: '1m',
+      direction: 'UP', signal: 'BUY', line: 98.2, atr: 1.1, timeframe: '30s',
       atrLength: 10, factor: 3, feedFresh: true,
       latestClosedCandle: candles[1], candles,
       signals: [{
         signal: 'BUY', direction: 'UP', at: now, open: 100, high: 101, low: 99,
         close: 100.5, atr: 1, supertrend: 98, lowerBand: 98, upperBand: 102,
-        closed: true, decisionAt: now, feedUpdatedAt: now, source: 'BINANCE_BTCUSDT_1M_WEBSOCKET',
+        timeframe: '30s', closed: true, decisionAt: now, feedUpdatedAt: now, source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
       }],
     },
     threeMinuteShadow: {
@@ -213,7 +213,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(missingIds, []);
   assert.equal(elements.get('signalMode').textContent, 'BUY · UP');
-  assert.equal(elements.get('summaryTitle').textContent, 'ACTIVE ACCOUNT · 1m');
+  assert.equal(elements.get('summaryTitle').textContent, 'ACTIVE ACCOUNT · 30s');
   assert.equal(elements.get('summarySignal').textContent, 'BUY · UP');
   elements.get('accountTabShadow').listeners.click();
   assert.equal(elements.get('summaryTitle').textContent, 'SHADOW ACCOUNT · 3m');
@@ -224,7 +224,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.equal(elements.get('downMid').textContent, '$0.040 / $0.050');
   assert.match(elements.get('upQuoteMeta').textContent, /Live/);
   assert.match(elements.get('supertrendChart').innerHTML, /BUY/);
-  assert.match(elements.get('evaluations').innerHTML, /1m OHLC/);
+  assert.match(elements.get('evaluations').innerHTML, /30s OHLC/);
   assert.match(elements.get('evaluations').innerHTML, /Decision/);
   assert.match(elements.get('shadowChart').innerHTML, /SELL/);
   assert.match(elements.get('shadowDirection').textContent, /SELL · DOWN/);

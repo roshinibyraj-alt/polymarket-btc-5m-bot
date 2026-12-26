@@ -5,6 +5,7 @@ const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const SupertrendStrategyBot = require('./supertrend-strategy-bot');
 const BinanceOneMinuteCandleFeed = require('./binance-1m-candle-feed');
+const BinanceThirtySecondCandleFeed = require('./binance-30s-candle-feed');
 const startServer = require('./server');
 
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
@@ -366,6 +367,7 @@ async function startApplication({
   bot = null,
   marketData = null,
   candleFeed = null,
+  shadowCandleFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
@@ -384,11 +386,14 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedCandleFeed = candleFeed || (listen ? new BinanceOneMinuteCandleFeed() : null);
+  const resolvedCandleFeed = candleFeed || (listen ? new BinanceThirtySecondCandleFeed() : null);
+  const resolvedShadowCandleFeed = shadowCandleFeed
+    || (listen ? new BinanceOneMinuteCandleFeed() : resolvedCandleFeed);
   const resolvedBot = bot || new SupertrendStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
     candleFeed: resolvedCandleFeed,
+    shadowCandleFeed: resolvedShadowCandleFeed,
   });
   const approval = String(env.PAPER_RESET_APPROVAL || '').trim();
   await initializeLedger(resolvedBot, resolvedStore, stateDir, approval);

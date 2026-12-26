@@ -14,10 +14,11 @@ const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
 
 test('mobile dashboard clearly separates active and shadow account views', () => {
   assert.match(html, /BTC paper bot/);
-  assert.match(html, /ACTIVE ACCOUNT · 1m/);
+  assert.match(html, /ACTIVE ACCOUNT · 30s/);
   assert.match(html, /SHADOW ACCOUNT · 3m/);
   assert.match(html, /aria-label="Account view"/);
   assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /30-second strategy/);
   assert.match(html, /3-minute simulation only/);
   assert.match(html, /id="summaryEquity"/);
   assert.match(html, /id="summaryPositions"/);

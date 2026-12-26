@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
+  aggregateSecondCandlesTo30s,
   aggregateMinuteCandlesTo3m,
   calculateSupertrend,
 } = require('../supertrend-indicator');
@@ -114,4 +115,47 @@ test('aggregates only complete UTC-aligned 3-minute candles and retains all sour
   });
   assert.equal(aggregated[1].sourceBars.length, 3);
   assert.equal(aggregated[1].endAt, START + 360_000);
+});
+
+test('aggregates 30 complete Binance one-second candles into each UTC-aligned 30-second bar', () => {
+  const seconds = Array.from({ length: 60 }, (_, index) => ({
+    startAt: START + index * 1_000,
+    endAt: START + (index + 1) * 1_000,
+    open: 100 + index,
+    high: 101 + index,
+    low: 99 + index,
+    close: 100.5 + index,
+    volume: index + 1,
+    source: 'BINANCE_BTCUSDT_1S_WEBSOCKET',
+  }));
+  const bars = aggregateSecondCandlesTo30s(seconds);
+  assert.equal(bars.length, 2);
+  assert.deepEqual(bars[0], {
+    startAt: START,
+    endAt: START + 30_000,
+    open: 100,
+    high: 130,
+    low: 99,
+    close: 129.5,
+    volume: 465,
+    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+    sourceBars: seconds.slice(0, 30),
+  });
+  assert.equal(bars[1].sourceBars.length, 30);
+});
+
+test('30-second aggregation drops incomplete bars and does not bridge missing candle gaps', () => {
+  const seconds = Array.from({ length: 60 }, (_, index) => ({
+    startAt: START + index * 1_000,
+    endAt: START + (index + 1) * 1_000,
+    open: 100,
+    high: 101,
+    low: 99,
+    close: 100,
+    volume: 1,
+    source: 'BINANCE_BTCUSDT_1S_HISTORY',
+  })).filter((candle) => candle.startAt !== START + 5_000);
+  const bars = aggregateSecondCandlesTo30s(seconds);
+  assert.equal(bars.length, 1);
+  assert.equal(bars[0].startAt, START + 30_000);
 });

@@ -2,6 +2,8 @@
 
 const DEFAULT_ATR_LENGTH = 10;
 const DEFAULT_FACTOR = 3;
+const ONE_SECOND_MS = 1_000;
+const THIRTY_SECOND_MS = 30 * ONE_SECOND_MS;
 const ONE_MINUTE_MS = 60_000;
 const THREE_MINUTE_MS = 3 * ONE_MINUTE_MS;
 
@@ -84,6 +86,54 @@ function aggregateMinuteCandlesTo3m(candles) {
     });
   }
   return aggregated;
+}
+
+function aggregateSecondCandlesTo30s(candles) {
+  const groups = new Map();
+  for (const candle of normalizeCandles(candles)) {
+    if (candle.endAt !== candle.startAt + ONE_SECOND_MS) continue;
+    const startAt = Math.floor(candle.startAt / THIRTY_SECOND_MS) * THIRTY_SECOND_MS;
+    const group = groups.get(startAt) || [];
+    group.push(candle);
+    groups.set(startAt, group);
+  }
+
+  const aggregated = [];
+  for (const [startAt, group] of [...groups.entries()].sort(([a], [b]) => a - b)) {
+    group.sort((a, b) => a.startAt - b.startAt);
+    if (group.length !== THIRTY_SECOND_MS / ONE_SECOND_MS
+      || group.some((candle, index) => candle.startAt !== startAt + index * ONE_SECOND_MS
+        || candle.endAt !== startAt + (index + 1) * ONE_SECOND_MS)) continue;
+    const sourceBars = group.map((candle) => ({
+      startAt: candle.startAt,
+      endAt: candle.endAt,
+      open: candle.open,
+      high: candle.high,
+      low: candle.low,
+      close: candle.close,
+      volume: candle.volume,
+      source: candle.source,
+    }));
+    aggregated.push({
+      startAt,
+      endAt: startAt + THIRTY_SECOND_MS,
+      open: group[0].open,
+      high: Math.max(...group.map((candle) => candle.high)),
+      low: Math.min(...group.map((candle) => candle.low)),
+      close: group.at(-1).close,
+      volume: group.reduce((sum, candle) => sum + candle.volume, 0),
+      source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+      sourceBars,
+    });
+  }
+
+  const trailing = [];
+  for (let index = aggregated.length - 1; index >= 0; index -= 1) {
+    const candle = aggregated[index];
+    if (trailing.length && candle.endAt !== trailing.at(-1).startAt) break;
+    trailing.push(candle);
+  }
+  return trailing.reverse();
 }
 
 function calculateSupertrend(candles, atrLength = DEFAULT_ATR_LENGTH, factor = DEFAULT_FACTOR) {
@@ -171,6 +221,7 @@ module.exports = {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
   normalizeCandles,
+  aggregateSecondCandlesTo30s,
   aggregateMinuteCandlesTo3m,
   calculateSupertrend,
 };

@@ -4,6 +4,7 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
+  aggregateSecondCandlesTo30s,
   aggregateMinuteCandlesTo3m,
   calculateSupertrend,
 } = require('./supertrend-indicator');
@@ -32,14 +33,17 @@ const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const LEGACY_ONE_MINUTE_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v1';
 const LEGACY_THREE_MINUTE_STRATEGY_ID = 'btc5m-binance-3m-supertrend-v2';
 const PREVIOUS_SUPERTREND_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v3';
-const STRATEGY_ID = 'btc5m-binance-1m-supertrend-v4';
+const STRATEGY_ID = 'btc5m-binance-30s-supertrend-v5';
 const COMPATIBLE_SUPERTREND_STRATEGY_IDS = Object.freeze([
   STRATEGY_ID,
+  'btc5m-binance-1m-supertrend-v4',
   PREVIOUS_SUPERTREND_STRATEGY_ID,
   LEGACY_ONE_MINUTE_STRATEGY_ID,
   LEGACY_THREE_MINUTE_STRATEGY_ID,
 ]);
 const SHADOW_STRATEGY_ID = 'btc5m-binance-3m-supertrend-shadow-v1';
+const ACTIVE_TIMEFRAME = '30s';
+const ACTIVE_TIMEFRAME_MS = 30_000;
 const SHADOW_LEDGER_VERSION = 1;
 const SHADOW_STARTING_CAPITAL = 10_000;
 const WINDOW_MS = 300_000;
@@ -52,14 +56,14 @@ const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 4,
-  name: 'BTC 5m · Binance 1m Supertrend',
+  version: 5,
+  name: 'BTC 5m · Binance 30s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
   startingCapital: STARTING_CAPITAL,
   windowDurationMs: WINDOW_MS,
-  chartTimeframe: '1m',
+  chartTimeframe: ACTIVE_TIMEFRAME,
   indicator: 'TradingView-style Supertrend',
   atrLength: DEFAULT_ATR_LENGTH,
   factor: DEFAULT_FACTOR,
@@ -69,10 +73,10 @@ const STRATEGY = Object.freeze({
   maxCandleAgeMs: MAX_CANDLE_AGE_MS,
   executionOrderType: 'PAPER_MARKET_FOK',
   exitOrderType: 'PAPER_MARKETABLE_SELL',
-  btcSource: 'Binance BTCUSDT 1-minute OHLC candles',
+  btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 30-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'At each 5-minute market open, buy exactly 300 shares of the direction from the latest completed Binance BTCUSDT 1-minute Supertrend candle (BUY means UP; SELL means DOWN). Require fresh quotes and full visible ask depth.',
-  flipRule: 'If a completed 1-minute candle prints the opposite Supertrend signal during the 5-minute window, immediately sell the open position using available bids and do not open the new direction until the next 5-minute window.',
+  entryRule: 'At each 5-minute market open, buy exactly 300 shares of the direction from the latest completed Binance BTCUSDT 30-second Supertrend candle (BUY means UP; SELL means DOWN). Require fresh quotes and full visible ask depth.',
+  flipRule: 'If a completed 30-second candle prints the opposite Supertrend signal during the 5-minute window, immediately sell the open position using available bids and do not open the new direction until the next 5-minute window.',
   exitRule: 'Hold an unsold remainder to official market resolution. A flip exit may sell partial depth immediately and retries against later fresh bid updates until the remaining shares are sold.',
   shadow: Object.freeze({
     id: SHADOW_STRATEGY_ID,
@@ -149,6 +153,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.resetHold = null;
     this.candleFeed = options.candleFeed || null;
+    this.shadowCandleFeed = options.shadowCandleFeed || options.candleFeed || null;
     this.startedAt = this.now();
     this.firstEligibleWindowStart = options.firstEligibleWindowStart == null
       ? Math.ceil(this.startedAt / WINDOW_MS) * WINDOW_MS
@@ -175,11 +180,13 @@ class SupertrendStrategyBot extends CalibratedBot {
   start() {
     if (this.resetHold) return;
     this.candleFeed?.start?.();
+    if (this.shadowCandleFeed !== this.candleFeed) this.shadowCandleFeed?.start?.();
     super.start();
   }
 
   stop() {
     this.candleFeed?.stop?.();
+    if (this.shadowCandleFeed !== this.candleFeed) this.shadowCandleFeed?.stop?.();
     super.stop();
   }
 
@@ -274,7 +281,7 @@ class SupertrendStrategyBot extends CalibratedBot {
 
   auditMessage(event) {
     if (event.type === 'SUPERTREND_SIGNAL') {
-      return `${event.signal} printed on the completed 1-minute BTC candle.`;
+      return `${event.signal} printed on the completed ${event.timeframe || ACTIVE_TIMEFRAME} BTC candle.`;
     }
     if (event.type === 'SUPERTREND_ENTRY') {
       return `Bought ${event.shares} ${event.side} shares at the five-minute window open.`;
@@ -289,12 +296,17 @@ class SupertrendStrategyBot extends CalibratedBot {
   }
 
   indicatorRows(now) {
-    return calculateSupertrend(this.candleFeed?.candles || [], DEFAULT_ATR_LENGTH, DEFAULT_FACTOR)
+    const seconds = this.candleFeed?.feed?.closedCandles;
+    const candles = Array.isArray(seconds)
+      ? aggregateSecondCandlesTo30s(seconds)
+      : (this.candleFeed?.candles || []).filter((candle) =>
+        Number(candle.endAt) - Number(candle.startAt) === ACTIVE_TIMEFRAME_MS);
+    return calculateSupertrend(candles, DEFAULT_ATR_LENGTH, DEFAULT_FACTOR)
       .filter((candle) => Number(candle.endAt) <= Number(now));
   }
 
   threeMinuteShadowRows(now) {
-    const candles = aggregateMinuteCandlesTo3m(this.candleFeed?.candles || []);
+    const candles = aggregateMinuteCandlesTo3m(this.shadowCandleFeed?.candles || []);
     return calculateSupertrend(candles, DEFAULT_ATR_LENGTH, DEFAULT_FACTOR)
       .filter((candle) => Number(candle.endAt) <= Number(now));
   }
@@ -302,6 +314,14 @@ class SupertrendStrategyBot extends CalibratedBot {
   feedFresh(now) {
     if (typeof this.candleFeed?.isFresh === 'function') return this.candleFeed.isFresh(now);
     const feed = this.candleFeed?.snapshot?.() || {};
+    const at = Number(feed.lastSuccessAt || feed.updatedAt);
+    return feed.dataFresh === true && Number.isFinite(at)
+      && at <= now && now - at <= MAX_CANDLE_AGE_MS;
+  }
+
+  shadowFeedFresh(now) {
+    if (typeof this.shadowCandleFeed?.isFresh === 'function') return this.shadowCandleFeed.isFresh(now);
+    const feed = this.shadowCandleFeed?.snapshot?.() || {};
     const at = Number(feed.lastSuccessAt || feed.updatedAt);
     return feed.dataFresh === true && Number.isFinite(at)
       && at <= now && now - at <= MAX_CANDLE_AGE_MS;
@@ -363,7 +383,7 @@ class SupertrendStrategyBot extends CalibratedBot {
           supertrend: Number(candle.supertrend),
           sourceBars: (candle.sourceBars || []).map((bar) => ({ ...bar, closed: true })),
           source: candle.source,
-          feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
+          feedUpdatedAt: Number(this.shadowCandleFeed?.updatedAt ?? this.shadowCandleFeed?.lastSuccessAt) || null,
           decisionAt: Number(now),
         };
         this.threeMinuteShadowSignals.push(event);
@@ -466,7 +486,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       this.shadowStatus = 'No 3-minute signal at this window open.';
       return;
     }
-    if (!latest || !latest.trend || !this.feedFresh(now)) {
+    if (!latest || !latest.trend || !this.shadowFeedFresh(now)) {
       this.shadowStatus = 'Waiting for fresh completed 3-minute candles.';
       return;
     }
@@ -558,7 +578,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         line: Number(indicator.supertrend),
         source: indicator.source,
         sourceBars: (indicator.sourceBars || []).map((bar) => ({ ...bar, closed: true })),
-        feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
+        feedUpdatedAt: Number(this.shadowCandleFeed?.updatedAt ?? this.shadowCandleFeed?.lastSuccessAt) || null,
         decisionAt: Number(now),
       },
       entryTick: {
@@ -567,7 +587,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         bestAsk: q.bestAsk,
         bestBid: q.bestBid,
         exchangeAt: q.exchangeAt,
-        feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
+        feedUpdatedAt: Number(this.shadowCandleFeed?.updatedAt ?? this.shadowCandleFeed?.lastSuccessAt) || null,
         orderType: 'SHADOW_PAPER_MARKET_FOK',
         actualOrderPlaced: false,
       },
@@ -694,7 +714,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     const signal = candle.marker;
     const event = {
       type: 'SUPERTREND_SIGNAL',
-      timeframe: '1m',
+      timeframe: ACTIVE_TIMEFRAME,
       signal,
       side: normalizeTrend(signal),
       at: Number(candle.endAt),
@@ -801,8 +821,8 @@ class SupertrendStrategyBot extends CalibratedBot {
     }
     if (!candleFresh || !latest || !activeSignal) {
       record.status = !candleFresh
-        ? 'Waiting for the fresh Binance one-minute source feed.'
-        : `Waiting for ${DEFAULT_ATR_LENGTH} completed 1-minute candles for Supertrend.`;
+        ? 'Waiting for the fresh Binance one-second source feed.'
+        : `Waiting for ${DEFAULT_ATR_LENGTH} complete 30-second candles for Supertrend.`;
       return;
     }
 
@@ -908,6 +928,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       supertrend: {
         signal: side === 'UP' ? 'BUY' : 'SELL',
         direction: side,
+        timeframe: ACTIVE_TIMEFRAME,
         candleStartAt: Number(indicator.startAt),
         candleEndAt: Number(indicator.endAt),
         open: Number(indicator.open),
@@ -944,7 +965,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     record.status = `Bought 300 ${side} shares · holding until a Supertrend flip or resolution.`;
     this.audit(market.start, {
       type: 'SUPERTREND_ENTRY',
-      timeframe: '1m',
+      timeframe: ACTIVE_TIMEFRAME,
       at: now,
       side,
       shares: TARGET_SHARES,
@@ -962,6 +983,8 @@ class SupertrendStrategyBot extends CalibratedBot {
         high: Number(indicator.high),
         low: Number(indicator.low),
         close: Number(indicator.close),
+        sourceBars: (indicator.sourceBars || []).map((bar) => ({ ...bar, closed: true })),
+        timeframe: ACTIVE_TIMEFRAME,
         source: indicator.source,
         feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
         decisionAt: Number(now),
@@ -1273,7 +1296,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       this.shadowLedgerVersion = saved.shadowLedgerVersion;
       if (!validShadowAccount) {
         this.shadowHold = { reason: 'Shadow ledger validation failed; shadow data was preserved without modification.' };
-        this.shadowStatus = 'SHADOW LEDGER HOLD · active 1-minute bot unaffected';
+        this.shadowStatus = 'SHADOW LEDGER HOLD · active 30-second bot unaffected';
       } else {
         this.shadowHold = null;
         this.shadowStatus = 'Restored independent $10,000 shadow ledger.';
@@ -1282,7 +1305,7 @@ class SupertrendStrategyBot extends CalibratedBot {
             || !(Number(trade.initialShares) > 0) || !Number.isFinite(Number(trade.cost))
             || !Number.isFinite(Number(trade.entryFees))) {
             this.shadowHold = { reason: 'A shadow trade record failed validation; shadow data was preserved.' };
-            this.shadowStatus = 'SHADOW LEDGER HOLD · active 1-minute bot unaffected';
+            this.shadowStatus = 'SHADOW LEDGER HOLD · active 30-second bot unaffected';
             break;
           }
         }
@@ -1290,7 +1313,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     }
     if (migratingTimeframe) {
       this.dirty = true;
-      this.log('Updated the existing paper ledger to version 4 without resetting active cash, trades, positions, or the reset marker.');
+      this.log(`Updated the existing paper ledger to version ${STRATEGY.version} without resetting cash, trades, positions, or the reset marker.`);
     }
     this.resetShadowTickState(null);
     this.resetTickState(null);
@@ -1474,7 +1497,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       status: 'UNAVAILABLE',
       source: STRATEGY.btcSource,
       product: 'BTCUSDT',
-      granularitySeconds: 60,
+      granularitySeconds: 30,
       candleCount: 0,
       latestClosedCandle: null,
       lastSuccessAt: null,
@@ -1489,9 +1512,10 @@ class SupertrendStrategyBot extends CalibratedBot {
       liveTradingEnabled: false,
       strategy: STRATEGY,
       btcCandleFeed: feed,
+      shadowBtcCandleFeed: this.shadowCandleFeed?.snapshot?.() || null,
       supertrend: {
         indicator: STRATEGY.indicator,
-        timeframe: '1m',
+        timeframe: ACTIVE_TIMEFRAME,
         atrLength: DEFAULT_ATR_LENGTH,
         factor: DEFAULT_FACTOR,
         signal: currentSignal?.marker || null,
@@ -1520,7 +1544,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         candles: shadowCandles,
         signals: shadowSignals,
         persistedSignalCount: this.threeMinuteShadowSignals.length,
-        feedFresh: this.feedFresh(now),
+        feedFresh: this.shadowFeedFresh(now),
         account: shadowAccount,
         currentWindow: market ? {
           start: Number(market.start),
