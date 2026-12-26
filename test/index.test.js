@@ -11,8 +11,10 @@ const {
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_SUPERTREND_RESET_REQUEST_ID,
   PREVIOUS_STRATEGY_ID,
   CONFIRMED_RESET_COUNTS,
+  CONFIRMED_SUPERTREND_RESET_COUNTS,
   CLEAR_APPROVAL,
   STRATEGY,
 } = require('../index');
@@ -39,6 +41,56 @@ const oldLedger = () => ({
   windowSchedules: {},
   shadowComparison: { status: 'COLLECTING', observedWindows: 48 },
   ledgerReset: { requestId: PREVIOUS_RESET_REQUEST_ID, clearPending: false },
+});
+
+const currentSupertrendLedger = () => ({
+  strategyId: STRATEGY.id,
+  strategyVersion: STRATEGY.version,
+  historyResetRequestId: PREVIOUS_SUPERTREND_RESET_REQUEST_ID,
+  accounts: { '5m': {
+    initialCapital: 10_000,
+    cash: 6_720.972366838002,
+    positions: [{
+      id: CONFIRMED_SUPERTREND_RESET_COUNTS.activeOpenPositions[0].id,
+      strategyId: STRATEGY.id,
+      side: 'DOWN',
+      status: 'OPEN',
+      initialShares: 300,
+      shares: 300,
+      cost: 180,
+      entryFees: 3.6,
+      windowStart: 1_798_244_400_000,
+      windowEnd: 1_798_244_700_000,
+    }],
+    history: Array.from({ length: CONFIRMED_SUPERTREND_RESET_COUNTS.activeClosed },
+      (_, index) => ({ id: `active-closed-${index + 1}` })),
+    equityCurve: [{ at: 1, equity: 9_500 }],
+  } },
+  threeMinuteShadowAccount: {
+    initialCapital: 10_000,
+    cash: 9_676.45238,
+    positions: [{
+      id: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpenPositions[0].id,
+      strategyId: SupertrendStrategyBot.SHADOW_STRATEGY_ID,
+      side: 'DOWN',
+      status: 'OPEN',
+      initialShares: 300,
+      shares: 300,
+      cost: 180,
+      entryFees: 3.6,
+      windowStart: 1_798_244_400_000,
+      windowEnd: 1_798_244_700_000,
+    }],
+    history: [{ id: 'shadow-closed-1' }],
+    equityCurve: [{ at: 1, equity: 9_900 }],
+  },
+  shadowLedgerVersion: 1,
+  events: [{ at: 1, message: 'current strategy history' }],
+  tradeSequence: 124,
+  shadowTradeSequence: 2,
+  windowSchedules: {},
+  shadowSchedules: {},
+  ledgerReset: { requestId: PREVIOUS_SUPERTREND_RESET_REQUEST_ID, clearPending: false },
 });
 
 const marketData = { getBtcMarket: async () => null, getMarket: async () => null, resolvedWinner: () => null };
@@ -73,10 +125,26 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('Supertrend reset is scoped to the confirmed previous ledger', () => {
   assert.equal(STRATEGY.id, 'btc5m-binance-1m-supertrend-v4');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v2');
+  assert.equal(PREVIOUS_SUPERTREND_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261226-v1');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
   assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
+  assert.deepEqual({
+    activeClosed: CONFIRMED_SUPERTREND_RESET_COUNTS.activeClosed,
+    activeOpen: CONFIRMED_SUPERTREND_RESET_COUNTS.activeOpen,
+    activeOpenPositions: CONFIRMED_SUPERTREND_RESET_COUNTS.activeOpenPositions,
+    shadowClosed: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowClosed,
+    shadowOpen: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpen,
+    shadowOpenPositions: CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpenPositions,
+  }, {
+    activeClosed: 123,
+    activeOpen: 1,
+    activeOpenPositions: [{ id: 'btc-supertrend-1798244400000-DOWN-124', side: 'DOWN', shares: 300 }],
+    shadowClosed: 1,
+    shadowOpen: 1,
+    shadowOpenPositions: [{ id: 'btc-supertrend-shadow-1798244400000-DOWN-2', side: 'DOWN', shares: 300 }],
+  });
 });
 
 test('1-minute active upgrade preserves the paper ledger and starts a separate $10,000 shadow account', () => withDirectory(async (directory, boot) => {
@@ -307,6 +375,51 @@ test('approved reset pauses without touching a ledger whose counts changed', () 
   assert.ok(bot.resetHold);
   assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [203, 0]);
   assert.match(bot.resetHold.reason, /Nothing was archived or reset/);
+  assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
+  assert.deepEqual((await fs.readdir(directory)).sort(), [PAPER_LEDGER_FILENAME]);
+}));
+
+test('approved permanent reset clears both confirmed Supertrend ledgers', () => withDirectory(async (directory, boot) => {
+  await write(directory, currentSupertrendLedger());
+  await fs.writeFile(path.join(directory, `${PAPER_LEDGER_FILENAME}.archive-old`), 'temporary history');
+  await fs.writeFile(path.join(directory, 'paper-ledger-archive-polymarket-btc5m-old.json'), 'old archive');
+  await fs.writeFile(path.join(directory, 'paper-ledger-archive-unrelated.json'), 'keep');
+  const bot = await boot(CLEAR_APPROVAL);
+  bot.stop();
+  while (bot.busy) await delay();
+  await bot.saveChain;
+
+  const saved = await read(directory);
+  assert.equal(saved.historyResetRequestId, CLEAR_APPROVAL);
+  for (const account of [saved.accounts['5m'], saved.threeMinuteShadowAccount]) {
+    assert.equal(account.initialCapital, 10_000);
+    assert.equal(account.cash, 10_000);
+    assert.deepEqual(account.positions, []);
+    assert.deepEqual(account.history, []);
+    assert.ok(account.equityCurve.every((point) => point.equity === 10_000));
+  }
+  assert.equal(saved.ledgerReset.resetScope, 'active_and_shadow');
+  assert.equal(saved.ledgerReset.clearedClosed, 123);
+  assert.equal(saved.ledgerReset.clearedOpen, 1);
+  assert.equal(saved.ledgerReset.clearedShadowClosed, 1);
+  assert.equal(saved.ledgerReset.clearedShadowOpen, 1);
+  assert.equal(saved.ledgerReset.permanentClear, true);
+  assert.equal(saved.ledgerReset.clearPending, false);
+  assert.ok(saved.ledgerReset.clearCompletedAt);
+  assert.deepEqual((await fs.readdir(directory)).sort(), [
+    PAPER_LEDGER_FILENAME,
+    'paper-ledger-archive-unrelated.json',
+  ].sort());
+}));
+
+test('two-ledger reset refuses to clear if a confirmed position changes', () => withDirectory(async (directory, boot) => {
+  const changed = currentSupertrendLedger();
+  changed.threeMinuteShadowAccount.positions[0].id = 'a-different-shadow-position';
+  await write(directory, changed);
+  const before = await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8');
+  const bot = await boot(CLEAR_APPROVAL);
+  assert.ok(bot.resetHold);
+  assert.match(bot.resetHold.reason, /counts or open positions differ/);
   assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   assert.deepEqual((await fs.readdir(directory)).sort(), [PAPER_LEDGER_FILENAME]);
 }));

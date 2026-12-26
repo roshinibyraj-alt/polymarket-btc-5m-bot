@@ -10,8 +10,10 @@ const startServer = require('./server');
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
+const PREVIOUS_SUPERTREND_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_SUPERTREND_RESET_REQUEST_ID;
 const PAPER_LEDGER_FILENAME = SupertrendStrategyBot.PAPER_LEDGER_FILENAME;
 const CONFIRMED_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_RESET_COUNTS;
+const CONFIRMED_SUPERTREND_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_SUPERTREND_RESET_COUNTS;
 // The older strategy's ledger (with its own archives and temp files).
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
@@ -34,6 +36,60 @@ function countArchivedClosedTrades(oldState) {
   if (Array.isArray(account.history)) return account.history.length;
   if (Array.isArray(oldState?.trades)) return oldState.trades.length;
   return Number(account.totalTrades) || 0;
+}
+
+function countCurrentOpenPositions(account) {
+  if (!Array.isArray(account?.positions)) return null;
+  return account.positions.filter((position) => {
+    const shares = Number(position?.remainingShares ?? position?.shares ?? 0);
+    return Number.isFinite(shares) && shares > 1e-7;
+  }).length;
+}
+
+function currentOpenPositionSignatures(account) {
+  if (!Array.isArray(account?.positions)) return null;
+  return account.positions
+    .filter((position) => Number(position?.remainingShares ?? position?.shares ?? 0) > 1e-7)
+    .map((position) => ({
+      id: String(position.id),
+      side: String(position.side),
+      shares: Number(position.remainingShares ?? position.shares),
+    }))
+    .sort((left, right) => left.id.localeCompare(right.id));
+}
+
+function isConfirmedSupertrendResetLedger(saved) {
+  const account = saved?.accounts?.['5m'];
+  const shadow = saved?.threeMinuteShadowAccount;
+  return saved?.strategyId === STRATEGY.id
+    && saved?.historyResetRequestId === PREVIOUS_SUPERTREND_RESET_REQUEST_ID
+    && Array.isArray(account?.positions) && Array.isArray(account?.history)
+    && Array.isArray(shadow?.positions) && Array.isArray(shadow?.history)
+    && Number(shadow.initialCapital) === SupertrendStrategyBot.SHADOW_STARTING_CAPITAL
+    && saved.shadowLedgerVersion === 1;
+}
+
+function currentSupertrendResetCounts(saved) {
+  const account = saved.accounts['5m'];
+  const shadow = saved.threeMinuteShadowAccount;
+  return {
+    activeClosed: account.history.length,
+    activeOpen: countCurrentOpenPositions(account),
+    activeOpenPositions: currentOpenPositionSignatures(account),
+    shadowClosed: shadow.history.length,
+    shadowOpen: countCurrentOpenPositions(shadow),
+    shadowOpenPositions: currentOpenPositionSignatures(shadow),
+  };
+}
+
+function confirmedSupertrendResetCountsMatch(counts) {
+  const expected = CONFIRMED_SUPERTREND_RESET_COUNTS;
+  return counts.activeClosed === expected.activeClosed
+    && counts.activeOpen === expected.activeOpen
+    && JSON.stringify(counts.activeOpenPositions) === JSON.stringify(expected.activeOpenPositions)
+    && counts.shadowClosed === expected.shadowClosed
+    && counts.shadowOpen === expected.shadowOpen
+    && JSON.stringify(counts.shadowOpenPositions) === JSON.stringify(expected.shadowOpenPositions);
 }
 
 async function archivePreviousLedger(previousPath, requestId = RESET_REQUEST_ID) {
@@ -232,6 +288,33 @@ async function initializeLedger(bot, store, stateDir, approval) {
       if (bot.ledgerReset?.clearPending) await completeClear(bot, store);
       return;
     }
+    if (isConfirmedSupertrendResetLedger(saved)) {
+      const counts = currentSupertrendResetCounts(saved);
+      if (!approved) {
+        bot.holdForReset({
+          ...counts,
+          reason: `Paused until this exact two-ledger reset is approved (PAPER_RESET_APPROVAL=${CLEAR_APPROVAL}). Nothing was cleared.`,
+        });
+        return;
+      }
+      if (!confirmedSupertrendResetCountsMatch(counts)) {
+        bot.holdForReset({
+          ...counts,
+          reason: `Reset approval covered active ${CONFIRMED_SUPERTREND_RESET_COUNTS.activeClosed} closed/${CONFIRMED_SUPERTREND_RESET_COUNTS.activeOpen} open and shadow ${CONFIRMED_SUPERTREND_RESET_COUNTS.shadowClosed} closed/${CONFIRMED_SUPERTREND_RESET_COUNTS.shadowOpen} open. Current counts or open positions differ; nothing was cleared. Reconfirm the live counts.`,
+        });
+        return;
+      }
+      await permanentlyClearAndStartFresh(bot, store, {
+        previousRequestId: PREVIOUS_SUPERTREND_RESET_REQUEST_ID,
+        resetScope: 'active_and_shadow',
+        resetShadow: true,
+        clearedClosed: counts.activeClosed,
+        clearedOpen: counts.activeOpen,
+        clearedShadowClosed: counts.shadowClosed,
+        clearedShadowOpen: counts.shadowOpen,
+      });
+      return;
+    }
     const account = saved?.accounts?.['5m'];
     const counts = {
       previousClosed: Array.isArray(account?.history) ? account.history.length : null,
@@ -349,6 +432,10 @@ module.exports = {
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
   CONFIRMED_RESET_COUNTS,
+  PREVIOUS_SUPERTREND_RESET_REQUEST_ID,
+  CONFIRMED_SUPERTREND_RESET_COUNTS,
+  countCurrentOpenPositions,
+  confirmedSupertrendResetCountsMatch,
   PREVIOUS_STRATEGY_ID: SupertrendStrategyBot.PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,
 };

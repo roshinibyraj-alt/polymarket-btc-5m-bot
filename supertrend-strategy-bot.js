@@ -9,10 +9,23 @@ const {
 } = require('./supertrend-indicator');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v2';
+const PREVIOUS_SUPERTREND_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v1';
 const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-momentum-overtake-reset-20261225-v1';
 const PREVIOUS_STRATEGY_ID = 'btc5m-lagging-side-momentum-overtake-v1';
 const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 202, open: 0 });
+const CONFIRMED_SUPERTREND_RESET_COUNTS = Object.freeze({
+  activeClosed: 123,
+  activeOpen: 1,
+  activeOpenPositions: Object.freeze([
+    Object.freeze({ id: 'btc-supertrend-1798244400000-DOWN-124', side: 'DOWN', shares: 300 }),
+  ]),
+  shadowClosed: 1,
+  shadowOpen: 1,
+  shadowOpenPositions: Object.freeze([
+    Object.freeze({ id: 'btc-supertrend-shadow-1798244400000-DOWN-2', side: 'DOWN', shares: 300 }),
+  ]),
+});
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const LEGACY_ONE_MINUTE_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v1';
 const LEGACY_THREE_MINUTE_STRATEGY_ID = 'btc5m-binance-3m-supertrend-v2';
@@ -1289,6 +1302,17 @@ class SupertrendStrategyBot extends CalibratedBot {
     this.lastProcessedCandleEndAt = null;
     this.lastProcessedShadowCandleEndAt = null;
     this.threeMinuteShadowSignals = [];
+    this.historyResetRequestId = RESET_REQUEST_ID;
+    if (details.resetShadow === true) {
+      this.threeMinuteShadowAccount = emptyAccount(SHADOW_STARTING_CAPITAL);
+      this.shadowLedgerStartedAt = this.now();
+      this.shadowSchedules = {};
+      this.shadowTradeSequence = 0;
+      this.shadowLedgerVersion = SHADOW_LEDGER_VERSION;
+      this.shadowHold = null;
+      this.shadowStatus = 'Waiting for the next full window to start shadow trading.';
+    }
+    this.resetShadowTickState(null);
     this.resetTickState(null);
     this.ledgerReset = {
       requestId: RESET_REQUEST_ID,
@@ -1546,11 +1570,13 @@ SupertrendStrategyBot.STRATEGY = STRATEGY;
 SupertrendStrategyBot.STARTING_CAPITAL = STARTING_CAPITAL;
 SupertrendStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
+SupertrendStrategyBot.PREVIOUS_SUPERTREND_RESET_REQUEST_ID = PREVIOUS_SUPERTREND_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
 SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID = PREVIOUS_SUPERTREND_STRATEGY_ID;
 SupertrendStrategyBot.LEGACY_ONE_MINUTE_STRATEGY_ID = LEGACY_ONE_MINUTE_STRATEGY_ID;
 SupertrendStrategyBot.LEGACY_THREE_MINUTE_STRATEGY_ID = LEGACY_THREE_MINUTE_STRATEGY_ID;
 SupertrendStrategyBot.CONFIRMED_RESET_COUNTS = CONFIRMED_RESET_COUNTS;
+SupertrendStrategyBot.CONFIRMED_SUPERTREND_RESET_COUNTS = CONFIRMED_SUPERTREND_RESET_COUNTS;
 SupertrendStrategyBot.RESET_MODE = 'permanent_clear';
 SupertrendStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 SupertrendStrategyBot.TARGET_SHARES = TARGET_SHARES;
