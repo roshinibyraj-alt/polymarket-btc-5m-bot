@@ -6,7 +6,6 @@ const {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
   aggregateSecondCandlesTo30s,
-  aggregateMinuteCandlesTo3m,
   calculateSupertrend,
 } = require('../supertrend-indicator');
 
@@ -85,36 +84,6 @@ test('sorts candles and ignores malformed bars without inventing signal markers'
   assert.deepEqual(actual.map((row) => row.marker), expected.map((row) => row.marker));
   assert.throws(() => calculateSupertrend(candles, 0, 3), /positive integer/);
   assert.throws(() => calculateSupertrend(candles, 10, 0), /greater than zero/);
-});
-
-test('aggregates only complete UTC-aligned 3-minute candles and retains all source bars', () => {
-  const candles = Array.from({ length: 7 }, (_, index) => ({
-    startAt: START + index * 60_000,
-    endAt: START + (index + 1) * 60_000,
-    open: 100 + index,
-    high: 101 + index,
-    low: 99 + index,
-    close: 100.5 + index,
-    volume: 10 + index,
-    source: `BINANCE_${index}`,
-  }));
-  const aggregated = aggregateMinuteCandlesTo3m(candles);
-  assert.equal(aggregated.length, 2);
-  assert.deepEqual(aggregated[0], {
-    startAt: START,
-    endAt: START + 180_000,
-    open: 100,
-    high: 103,
-    low: 99,
-    close: 102.5,
-    volume: 33,
-    source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M',
-    sourceBars: candles.slice(0, 3).map((candle) => ({
-      ...candle,
-    })),
-  });
-  assert.equal(aggregated[1].sourceBars.length, 3);
-  assert.equal(aggregated[1].endAt, START + 360_000);
 });
 
 test('aggregates 30 complete Binance one-second candles into each UTC-aligned 30-second bar', () => {

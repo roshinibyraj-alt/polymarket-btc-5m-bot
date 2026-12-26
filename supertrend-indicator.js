@@ -4,8 +4,6 @@ const DEFAULT_ATR_LENGTH = 10;
 const DEFAULT_FACTOR = 3;
 const ONE_SECOND_MS = 1_000;
 const THIRTY_SECOND_MS = 30 * ONE_SECOND_MS;
-const ONE_MINUTE_MS = 60_000;
-const THREE_MINUTE_MS = 3 * ONE_MINUTE_MS;
 
 function normalizeCandles(candles) {
   return (Array.isArray(candles) ? candles : [])
@@ -43,49 +41,6 @@ function normalizeCandles(candles) {
       && candle.low <= Math.min(candle.open, candle.close))
     .sort((a, b) => a.startAt - b.startAt)
     .filter((candle, index, rows) => index === 0 || candle.startAt !== rows[index - 1].startAt);
-}
-
-function aggregateMinuteCandlesTo3m(candles) {
-  const groups = new Map();
-  for (const candle of normalizeCandles(candles)) {
-    if (candle.endAt !== candle.startAt + ONE_MINUTE_MS) continue;
-    const startAt = Math.floor(candle.startAt / THREE_MINUTE_MS) * THREE_MINUTE_MS;
-    const expectedStartAt = startAt + Math.floor((candle.startAt - startAt) / ONE_MINUTE_MS) * ONE_MINUTE_MS;
-    if (candle.startAt !== expectedStartAt) continue;
-    const group = groups.get(startAt) || [];
-    group.push(candle);
-    groups.set(startAt, group);
-  }
-
-  const aggregated = [];
-  for (const [startAt, group] of [...groups.entries()].sort(([a], [b]) => a - b)) {
-    group.sort((a, b) => a.startAt - b.startAt);
-    if (group.length !== 3
-      || group.some((candle, index) => candle.startAt !== startAt + index * ONE_MINUTE_MS
-        || candle.endAt !== startAt + (index + 1) * ONE_MINUTE_MS)) continue;
-    const sourceBars = group.map((candle) => ({
-      startAt: candle.startAt,
-      endAt: candle.endAt,
-      open: candle.open,
-      high: candle.high,
-      low: candle.low,
-      close: candle.close,
-      volume: candle.volume,
-      source: candle.source,
-    }));
-    aggregated.push({
-      startAt,
-      endAt: startAt + THREE_MINUTE_MS,
-      open: group[0].open,
-      high: Math.max(...group.map((candle) => candle.high)),
-      low: Math.min(...group.map((candle) => candle.low)),
-      close: group[2].close,
-      volume: group.reduce((sum, candle) => sum + candle.volume, 0),
-      source: 'BINANCE_BTCUSDT_1M_AGGREGATED_TO_3M',
-      sourceBars,
-    });
-  }
-  return aggregated;
 }
 
 function aggregateSecondCandlesTo30s(candles) {
@@ -222,6 +177,5 @@ module.exports = {
   DEFAULT_FACTOR,
   normalizeCandles,
   aggregateSecondCandlesTo30s,
-  aggregateMinuteCandlesTo3m,
   calculateSupertrend,
 };

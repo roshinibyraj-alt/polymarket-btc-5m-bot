@@ -2,7 +2,7 @@
   "name": "polymarket-btc-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy driven by active one-minute Binance Supertrend with a three-minute shadow.",
+  "description": "Paper-only BTC 5-minute strategy driven by Binance 30-second Supertrend.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

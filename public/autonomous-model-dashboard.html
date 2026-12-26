@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#091320">
   <title>BTC Supertrend paper bot</title>
   <style>
-    :root{color-scheme:dark;--bg:#091320;--panel:#142438;--panel2:#1a3048;--line:#2c4963;--text:#f4f8fc;--muted:#a7bbce;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff;--active:#38d9bc;--shadow:#ba97ff}
+    :root{color-scheme:dark;--bg:#091320;--panel:#142438;--panel2:#1a3048;--line:#2c4963;--text:#f4f8fc;--muted:#a7bbce;--green:#61dfad;--red:#ff8292;--amber:#f5ce73;--blue:#8fc5ff;--purple:#c6a8ff;--active:#38d9bc}
     *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 12% -8%,#203958 0,var(--bg) 51%);color:var(--text);font:650 15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
     main{max-width:760px;margin:auto;padding:12px 10px 28px}.top{display:flex;justify-content:space-between;align-items:center;gap:8px;margin:5px 1px 12px}
     h1{font-size:clamp(23px,6vw,30px);line-height:1.1;margin:0;font-weight:950;letter-spacing:-.035em}h2{font-size:16px;line-height:1.2;margin:0;font-weight:900}h3{font-size:12px;line-height:1.2;margin:0;font-weight:900}
@@ -21,26 +21,21 @@
     .list{display:grid;gap:1px}.row{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:8px 0;border-bottom:1px solid #284057}.row:last-child{border:0}.rowMain{min-width:0}.rowMain b{display:block;font-size:12px;overflow-wrap:anywhere}.rowMain small{display:block;margin-top:3px;font-size:10px;overflow-wrap:anywhere;line-height:1.4}.empty{color:var(--muted);padding:11px 0;text-align:center;font-size:12px}
     details>summary{cursor:pointer;font-weight:900;list-style:none;display:flex;justify-content:space-between;align-items:center}details>summary::-webkit-details-marker{display:none}details>summary:after{content:"+";color:var(--muted);font-size:19px}details[open]>summary:after{content:"−"}details[open]>summary{padding-bottom:8px;border-bottom:1px solid var(--line);margin-bottom:8px}
     .chart{width:100%;height:150px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:10px;text-align:center;padding:5px 2px 10px}.reset{font-size:10px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
-    .accountShell{padding:9px;border-color:#36536d}.accountTabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-bottom:8px}.accountTab{min-height:48px;border:1px solid #45617b;border-radius:12px;background:#0b1826;color:#c7d6e4;font:950 14px/1.15 system-ui,sans-serif;letter-spacing:.04em;cursor:pointer}.accountTab span{display:block;margin-top:4px;font-size:11px;font-weight:750;letter-spacing:0;color:var(--muted)}.accountTab[aria-pressed="true"][data-view="active"]{border-color:var(--active);background:#102a2b;color:#baffed;box-shadow:inset 0 0 0 1px #38d9bc55}.accountTab[aria-pressed="true"][data-view="shadow"]{border-color:var(--shadow);background:#241d36;color:#e2d3ff;box-shadow:inset 0 0 0 1px #ba97ff55}
-    .accountSummary{padding:13px;border:1px solid #31556b;border-radius:13px;background:linear-gradient(145deg,#123032,#102033)}.accountSummary[data-view="shadow"]{border-color:#56477c;background:linear-gradient(145deg,#2a2140,#17243a)}.accountHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.accountTitle{font-size:12px;font-weight:1000;letter-spacing:.07em}.accountSubtitle{font-size:11px;color:var(--muted);margin-top:4px}.accountSignalRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 9px}.accountSignal label,.summaryMetric label{display:block;color:var(--muted);font-size:10px;font-weight:950;text-transform:uppercase;letter-spacing:.06em}.accountSignal strong{display:block;font-size:clamp(23px,6vw,30px);font-weight:1000;line-height:1.1;margin-top:4px}.positionCount{text-align:right;white-space:nowrap}.positionCount strong{display:block;font-size:18px;margin-top:4px}.summaryMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.summaryMetric{min-width:0;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.accountSummary[data-view="shadow"] .summaryMetric{border-color:#52466d}.summaryMetric strong{display:block;margin-top:3px;font-size:clamp(17px,4.7vw,22px);font-weight:1000;overflow-wrap:anywhere}.summaryRecord{font-size:11px;color:var(--muted);margin-top:9px}.summaryPositions{margin-top:8px;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.accountSummary[data-view="shadow"] .summaryPositions{border-color:#52466d}.summaryPosition{display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px}.summaryPosition+.summaryPosition{border-top:1px solid #ffffff18}.summaryPosition b{font-weight:950}.summaryPosition span{color:var(--muted);text-align:right}.windowQuick .windowLine{display:flex;justify-content:space-between;align-items:center;gap:8px}.windowQuick h2{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:62vw}.windowQuick .quickClock{font-size:12px;color:var(--muted);margin-top:4px}.quickQuotes{margin-top:9px}.quickQuotes .side{padding:9px}.quickQuotes .price{font-size:clamp(20px,5vw,26px)}.quickQuotes .detail{font-size:10px}.advanced{margin-top:10px}.advanced>summary{padding:14px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(150deg,var(--panel2),var(--panel));font-size:14px}.advanced[open]>summary{border-radius:14px 14px 0 0;margin-bottom:8px}.advancedBody>.card{margin-bottom:9px}.advanced .foot{margin-top:5px}
+    .accountShell{padding:9px;border-color:#36536d}.accountSummary{padding:13px;border:1px solid #31556b;border-radius:13px;background:linear-gradient(145deg,#123032,#102033)}.accountHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.accountTitle{font-size:12px;font-weight:1000;letter-spacing:.07em}.accountSubtitle{font-size:11px;color:var(--muted);margin-top:4px}.accountSignalRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 9px}.accountSignal label,.summaryMetric label{display:block;color:var(--muted);font-size:10px;font-weight:950;text-transform:uppercase;letter-spacing:.06em}.accountSignal strong{display:block;font-size:clamp(23px,6vw,30px);font-weight:1000;line-height:1.1;margin-top:4px}.positionCount{text-align:right;white-space:nowrap}.positionCount strong{display:block;font-size:18px;margin-top:4px}.summaryMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.summaryMetric{min-width:0;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.summaryMetric strong{display:block;margin-top:3px;font-size:clamp(17px,4.7vw,22px);font-weight:1000;overflow-wrap:anywhere}.summaryRecord{font-size:11px;color:var(--muted);margin-top:9px}.summaryPositions{margin-top:8px;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.summaryPosition{display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px}.summaryPosition+.summaryPosition{border-top:1px solid #ffffff18}.summaryPosition b{font-weight:950}.summaryPosition span{color:var(--muted);text-align:right}.windowQuick .windowLine{display:flex;justify-content:space-between;align-items:center;gap:8px}.windowQuick h2{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:62vw}.windowQuick .quickClock{font-size:12px;color:var(--muted);margin-top:4px}.quickQuotes{margin-top:9px}.quickQuotes .side{padding:9px}.quickQuotes .price{font-size:clamp(20px,5vw,26px)}.quickQuotes .detail{font-size:10px}.advanced{margin-top:10px}.advanced>summary{padding:14px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(150deg,var(--panel2),var(--panel));font-size:14px}.advanced[open]>summary{border-radius:14px 14px 0 0;margin-bottom:8px}.advancedBody>.card{margin-bottom:9px}.advanced .foot{margin-top:5px}
     @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.accountShell{padding:11px}.accountSummary{padding:17px}.summaryMetrics{grid-template-columns:repeat(4,minmax(0,1fr))}.windowQuick h2{max-width:480px}}
   </style>
 </head>
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC paper bot</h1><div class="sub">5-minute BTC windows · choose an account below</div></div>
+    <div><h1>BTC paper bot</h1><div class="sub">5-minute BTC windows · active 30-second Supertrend</div></div>
     <div class="topBadges"><span id="modeBadge" class="badge good">PAPER ONLY</span><span id="status" class="badge warn">CONNECTING</span></div>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
-  <section class="card accountShell" aria-label="Choose account view">
-    <div class="accountTabs" role="group" aria-label="Account view">
-      <button type="button" id="accountTabActive" class="accountTab" data-view="active" aria-pressed="true">ACTIVE<span>30-second strategy</span></button>
-      <button type="button" id="accountTabShadow" class="accountTab" data-view="shadow" aria-pressed="false">SHADOW<span>3-minute simulation only</span></button>
-    </div>
-    <div id="accountSummary" class="accountSummary" data-view="active">
+  <section class="card accountShell" aria-label="Active paper account">
+    <div id="accountSummary" class="accountSummary">
       <div class="accountHeading">
-        <div><div id="summaryTitle" class="accountTitle">ACTIVE ACCOUNT · 30s</div><div id="summarySubtitle" class="accountSubtitle">Paper only · real orders disabled</div></div>
+        <div><div id="summaryTitle" class="accountTitle">ACTIVE PAPER ACCOUNT · 30s</div><div id="summarySubtitle" class="accountSubtitle">Paper only · real orders disabled</div></div>
         <span id="summaryStatus" class="badge warn">LOADING</span>
       </div>
       <div class="accountSignalRow">
@@ -96,57 +91,6 @@
   </section>
 
   <section class="card">
-    <div class="head">
-      <div><h2>3-minute Supertrend shadow</h2><div id="shadowMeta" class="sub">ATR 10 · factor 3 · independent $10,000 paper account</div></div>
-      <span id="shadowBadge" class="badge warn">SHADOW PAPER</span>
-    </div>
-    <svg id="shadowChart" class="chart" viewBox="0 0 900 320" role="img" aria-label="Binance BTC three-minute shadow candles with Supertrend markers">
-      <text x="450" y="160" text-anchor="middle" fill="#a7bbce" font-size="14">Waiting for 10 completed 3-minute candles</text>
-    </svg>
-    <div class="grid">
-      <div class="stat"><span>Shadow direction</span><b id="shadowDirection">—</b></div>
-      <div class="stat"><span>Shadow ATR · line</span><b id="shadowAtrLine">—</b></div>
-      <div class="stat"><span>Latest 3-minute close</span><b id="shadowClose">—</b></div>
-      <div class="stat"><span>Persisted shadow flips</span><b id="shadowCount">0</b></div>
-    </div>
-    <div id="shadowMarkers" class="list" style="margin-top:8px"><div class="empty">Waiting for 3-minute shadow signals</div></div>
-    <div class="notice" style="margin-top:8px">The 3-minute signal drives only this independent paper account. It never changes the active 30-second account and never places real orders.</div>
-  </section>
-
-  <section class="card">
-    <div class="head">
-      <div><h2>3-minute shadow account</h2><div class="sub">Separate capital, fills, fees, positions, settlement, and equity</div></div>
-      <span id="shadowAccountBadge" class="badge warn">INITIALIZING</span>
-    </div>
-    <section class="metrics">
-      <div class="metric"><label>Starting capital</label><strong id="shadowCapital">$10,000.00</strong></div>
-      <div class="metric"><label>Available cash</label><strong id="shadowCash">—</strong></div>
-      <div class="metric"><label>Current equity</label><strong id="shadowEquity">—</strong></div>
-      <div class="metric"><label>Settled balance</label><strong id="shadowSettled">—</strong></div>
-      <div class="metric"><label>Realized net P&amp;L</label><strong id="shadowRealized">—</strong></div>
-      <div class="metric"><label>Open P&amp;L</label><strong id="shadowUnrealized">—</strong></div>
-      <div class="metric"><label>Total fees</label><strong id="shadowFees">—</strong></div>
-      <div class="metric"><label>Wins / losses</label><strong id="shadowRecord">0 / 0</strong></div>
-      <div class="metric"><label>Closed trades</label><strong id="shadowTradeCount">0</strong></div>
-      <div class="metric"><label>Open positions</label><strong id="shadowOpenCount">0</strong></div>
-    </section>
-    <div class="head" style="margin-top:8px"><h3>Shadow equity curve</h3><span id="shadowEquityLabel" class="badge">—</span></div>
-    <svg id="shadowEquityChart" class="chart" viewBox="0 0 900 180" role="img" aria-label="Independent three-minute shadow account equity">
-      <path id="shadowEquityArea" fill="#c6a8ff" fill-opacity=".13"></path>
-      <path id="shadowEquityLine" fill="none" stroke="#c6a8ff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path>
-      <text id="shadowEquityEmpty" x="450" y="92" text-anchor="middle" fill="#a7bbce" font-size="14">Building the shadow equity curve</text>
-    </svg>
-    <div id="shadowWindowStatus" class="notice" style="margin-top:8px">Waiting for the next eligible window.</div>
-    <div class="head" style="margin-top:11px"><h3>Shadow open positions</h3><span id="shadowPositionLabel" class="badge">0</span></div>
-    <div id="shadowPositions" class="list"><div class="empty">No shadow positions</div></div>
-    <div class="head" style="margin-top:11px"><h3>Recent shadow trades</h3><span id="shadowHistoryLabel" class="badge">0</span></div>
-    <div id="shadowHistory" class="list"><div class="empty">No shadow trades yet</div></div>
-    <div class="head" style="margin-top:11px"><h3>Current-window shadow audit</h3><span id="shadowAuditLabel" class="badge">0</span></div>
-    <div id="shadowAudit" class="list"><div class="empty">No shadow events in this window</div></div>
-    <div class="notice" style="margin-top:8px">Starts at $10,000 from deployment; no earlier shadow P&amp;L is backfilled. Fill simulations use separate visible order-book depth and do not consume the active paper account’s depth.</div>
-  </section>
-
-  <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
     <div id="observationNote" class="notice">At each five-minute open, buy 300 shares on the active Supertrend side.</div>
@@ -196,12 +140,11 @@
   <section class="card">
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
-        <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 30-second Binance BTCUSDT candles aggregated from 30 closed 1-second bars, ATR length 10, and factor 3. The separate shadow uses complete UTC-aligned 3-minute candles aggregated from three closed 1-minute bars.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 30-second Binance BTCUSDT candles aggregated from 30 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
         <div class="row"><div class="rowMain"><b>Window entry</b><small>At each new five-minute Polymarket window, buy exactly 300 shares in the active 30-second direction: BUY means UP; SELL means DOWN. Require fresh book data and full visible ask depth.</small></div></div>
         <div class="row"><div class="rowMain"><b>Signal flip</b><small>If an opposite 30-second BUY/SELL marker prints during the window, market-sell available bids immediately. Retry any remainder on fresh bid updates. Do not enter the new side until the next five-minute window.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Independent 3-minute shadow account</b><small>Starts with $10,000 at this deployment. It simulates one 300-share entry from the completed 3-minute direction at each eligible five-minute open, books fee-aware fills against its own copy of visible depth, exits on an opposite 3-minute marker, and settles any remainder using the official market result. It has separate cash, positions, fees, trade history, and equity; it cannot change the active 30-second account or submit real orders.</small></div></div>
         <div class="row"><div class="rowMain"><b>Resolution</b><small>Any unsold shares remain open for official market resolution. No recovery sizing or live order signing is enabled.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 30-second OHLC, all 30 constituent 1-second bars, and feed/decision times. Each shadow signal records its 3-minute OHLC, all three exact 1-minute source bars, timestamps, ATR, Supertrend line, bands, and source metadata.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 30-second OHLC, all 30 constituent 1-second bars, and feed/decision times.</small></div></div>
       </div>
       <div class="notice" style="margin-top:8px">PAPER ONLY. Supertrend can whipsaw in sideways markets. Binance is not the venue’s Chainlink settlement source, and simulated fills do not guarantee live execution or profit.</div>
     </details>
@@ -222,10 +165,6 @@
   const time=v=>v?new Date(Number(v)).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit',second:'2-digit'}):'—';
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const btcMoney=v=>n(v)==null?'—':'$'+n(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
-  const sourceBarsSummary=bars=>(bars||[]).length>3
-    ?`${bars.length} one-second bars · ${time(bars[0].startAt)}–${time(bars.at(-1).endAt)}`
-    :(bars||[]).map(b=>`${time(b.startAt)} O${price(b.open)} H${price(b.high)} L${price(b.low)} C${price(b.close)}`).join(' · ');
-  const reason=v=>String(v||'').replaceAll('_',' ').toLowerCase();
   function draw(points,lineId='line',areaId='area'){
     const rows=(points||[]).filter(p=>n(p?.at)!=null&&n(p?.equity)!=null).sort((a,b)=>a.at-b.at);
     if(rows.length<2){$(lineId).setAttribute('d','');$(areaId).setAttribute('d','');return}
@@ -281,35 +220,21 @@
     if(ageMs==null)return 'Quote timestamp unavailable';
     return `${ageMs<=3000?'Live':'STALE'} · updated ${Math.floor(ageMs/1000)}s ago`;
   }
-  let accountView='active',latestSnapshot=null;
-  function selectAccountView(view){
-    accountView=view==='shadow'?'shadow':'active';
-    $('accountTabActive').setAttribute('aria-pressed',String(accountView==='active'));
-    $('accountTabShadow').setAttribute('aria-pressed',String(accountView==='shadow'));
-    $('accountSummary').dataset.view=accountView;
-    if(latestSnapshot)renderAccountSummary(latestSnapshot);
-  }
   function renderAccountSummary(s){
-    const shadowView=accountView==='shadow',hold=s.resetHold;
-    const account=shadowView?s.threeMinuteShadow?.account||{}:s.accounts?.['5m']||{};
-    const indicator=shadowView?s.threeMinuteShadow||{}:s.supertrend||{};
-    const positions=hold
-      ?(shadowView?hold.shadowOpenPositions:hold.activeOpenPositions)||[]
-      :(account.positions||[]);
+    const hold=s.resetHold,account=s.accounts?.['5m']||{},indicator=s.supertrend||{};
+    const positions=hold?(hold.activeOpenPositions||[]):(account.positions||[]);
     const direction=indicator.direction==='UP'||indicator.direction==='DOWN'?indicator.direction:null;
-    $('accountSummary').dataset.view=accountView;
-    $('summaryTitle').textContent=shadowView?'SHADOW ACCOUNT · 3m':'ACTIVE ACCOUNT · 30s';
+    $('summaryTitle').textContent='ACTIVE PAPER ACCOUNT · 30s';
     $('summarySubtitle').textContent=hold?'Saved ledger preserved · paper processing paused'
-      :shadowView?'Independent simulation · no real orders':'Active strategy · real orders disabled';
+      :'Active strategy · real orders disabled';
     $('summaryStatus').textContent=hold?'RESET HOLD'
-      :shadowView?(account.status==='ERROR'?'LEDGER ERROR':'SIMULATION ONLY')
-        :(positions.length?'PAPER · POSITION OPEN':'PAPER ONLY');
-    $('summaryStatus').className=`badge ${hold||account.status==='ERROR'?'warn':positions.length?'good':'good'}`;
+      :(positions.length?'PAPER · POSITION OPEN':'PAPER ONLY');
+    $('summaryStatus').className=`badge ${hold?'warn':'good'}`;
     $('summarySignal').textContent=hold?'PAUSED':direction
       ?`${indicator.signal|| (direction==='UP'?'BUY':'SELL')} · ${direction}`:'WAITING';
     $('summarySignal').className=direction==='UP'?'green':direction==='DOWN'?'red':'';
     $('summaryPositionCount').textContent=hold
-      ?String(shadowView?hold.shadowOpen??positions.length:hold.activeOpen??positions.length)
+      ?String(hold.activeOpen??positions.length)
       :String(positions.length);
     const equity=hold?'Ledger not loaded'
       :account.equity==null&&account.valuationComplete===false?'Mark pending':money(account.equity);
@@ -322,7 +247,7 @@
     $('summaryRealized').className=hold?'amber':(n(account.realizedPnl)||0)>=0?'green':'red';
     $('summaryOpenPnl').className=hold||account.unrealizedPnl==null?'amber':Number(account.unrealizedPnl)>=0?'green':'red';
     $('summaryRecord').textContent=hold
-      ?`${shadowView?hold.shadowClosed??0:hold.activeClosed??hold.previousClosed??0} saved closed trades · not loaded`
+      ?`${hold.activeClosed??hold.previousClosed??0} saved closed trades · not loaded`
       :`${account.totalClosed||0} closed · ${account.wins||0} wins · ${account.losses||0} losses`;
     $('summaryPositions').innerHTML=positions.length?positions.slice(0,2).map(p=>{
       if(hold)return `<div class="summaryPosition"><b>${esc(p.side||'Position')} · ${Number(p.shares||p.remainingShares||0).toFixed(0)} shares</b><span>Saved · not loaded</span></div>`;
@@ -333,9 +258,8 @@
     if(positions.length>2)$('summaryPositions').insertAdjacentHTML('beforeend',`<div class="summaryRecord">+ ${positions.length-2} more positions in details</div>`);
   }
   function render(s){
-    latestSnapshot=s;
     renderAccountSummary(s);
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},st=s.supertrend||{},shadow=s.threeMinuteShadow||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},st=s.supertrend||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
     const live=s.liveQuotes||{},quotes=live.quotes||{};
     const sameWindow=!!w.start&&Number(live.windowStart)===Number(w.start);
     const openInWindow=(a.positions||[]).some(p=>Number(p.windowStart)===Number(w.start)
@@ -385,68 +309,6 @@
     $('signalBadge').className='badge '+(st.direction==='UP'?'good':st.direction==='DOWN'?'bad':'warn');
     $('exitRule').textContent=w.exitPending?'Flip exit pending · retrying':'Sell on opposite marker';
     drawSupertrend(st.candles||[]);
-    const shadowHasDirection=shadow.direction==='UP'||shadow.direction==='DOWN';
-    $('shadowBadge').textContent='SHADOW · PAPER FILLS';
-    $('shadowMeta').textContent=`${shadow.timeframe||'3m'} · ATR ${shadow.atrLength||10} · factor ${shadow.factor||3} · ${shadow.feedFresh?'live Binance feed':'feed stale'} · separate $10,000 account`;
-    $('shadowDirection').textContent=shadowHasDirection?`${shadow.signal|| (shadow.direction==='UP'?'BUY':'SELL')} · ${shadow.direction}`:'WARMING UP';
-    $('shadowAtrLine').textContent=`${btcMoney(shadow.atr)} · ${price(shadow.line)}`;
-    $('shadowClose').textContent=price(shadow.latestClosedCandle?.close);
-    $('shadowCount').textContent=String(shadow.persistedSignalCount||0);
-    drawSupertrend(shadow.candles||[],'shadowChart','3m');
-    const shadowSignals=(shadow.signals||[]).slice(-8).reverse();
-    $('shadowMarkers').innerHTML=shadowSignals.length?shadowSignals.map(e=>
-      `<div class="row"><div class="rowMain"><b class="${e.signal==='BUY'?'green':'red'}">${esc(e.signal)} · ${esc(e.direction)} · ${time(e.at)}</b><small>3m OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · ${esc(e.source||'Binance')} · source 1m bars ${esc(sourceBarsSummary(e.sourceBars))} · shadow only</small></div></div>`
-    ).join(''):'<div class="empty">No 3-minute BUY/SELL flips in the visible candle history</div>';
-    const sa=shadow.account||{},sw=shadow.currentWindow||{},shadowError=sa.status==='ERROR';
-    $('shadowAccountBadge').textContent=shadowError?'LEDGER ERROR':(sa.positions||[]).length?'POSITION OPEN':'PAPER · NO ORDERS';
-    $('shadowAccountBadge').className='badge '+(shadowError?'bad':(sa.positions||[]).length?'good':'warn');
-    $('shadowCapital').textContent=money(sa.initialCapital??10000);
-    $('shadowCash').textContent=money(sa.cash);
-    $('shadowEquity').textContent=sa.equity==null?(sa.valuationComplete===false?'Awaiting full mark':'—'):money(sa.equity);
-    $('shadowSettled').textContent=money(sa.settledBalance);
-    $('shadowRealized').textContent=money(sa.realizedPnl);
-    $('shadowUnrealized').textContent=sa.unrealizedPnl==null?(sa.valuationComplete===false?'Unpriced':'—'):money(sa.unrealizedPnl);
-    $('shadowFees').textContent=money(sa.fees);
-    $('shadowRealized').className=(n(sa.realizedPnl)||0)>=0?'green':'red';
-    $('shadowUnrealized').className=sa.unrealizedPnl==null?'amber':Number(sa.unrealizedPnl)>=0?'green':'red';
-    $('shadowRecord').textContent=`${sa.wins||0} / ${sa.losses||0}`;
-    $('shadowTradeCount').textContent=String(sa.totalClosed||0);
-    $('shadowOpenCount').textContent=String(sa.positions?.length||0);
-    $('shadowPositionLabel').textContent=String(sa.positions?.length||0);
-    $('shadowHistoryLabel').textContent=String(sa.totalClosed||0);
-    $('shadowEquityLabel').textContent=sa.equity==null?'—':money(sa.equity);
-    const validShadowSamples=(sa.equityCurve||[]).filter(p=>n(p?.at)!=null&&n(p?.equity)!=null);
-    $('shadowEquityEmpty').textContent=sa.valuationComplete===false?'Waiting for full-depth position marks':'Building the shadow equity curve';
-    $('shadowEquityEmpty').style.display=validShadowSamples.length<2?'':'none';
-    draw(validShadowSamples,'shadowEquityLine','shadowEquityArea');
-    $('shadowWindowStatus').className=`notice ${shadowError?'warn':(sw.exitPending||sw.flipAt)?'warn':'good'}`;
-    $('shadowWindowStatus').textContent=shadowError
-      ?(sa.error||'Shadow ledger validation failed; existing shadow data was preserved.')
-      :`${sw.status||sa.status||'Waiting for next eligible window'}${sw.signalAtOpen?` · 3m direction at open: ${sw.signalAtOpen}`:''} · simulation only, no real order`;
-    $('shadowPositions').innerHTML=shadowError
-      ?'<div class="empty">Shadow ledger is held to protect its saved data. The active 30-second account is unaffected.</div>'
-      :(sa.positions||[]).length?sa.positions.map(p=>{
-        const pnl=n(p.unrealizedPnl);
-        return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} / ${Number(p.initialShares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.status)} · 3m ${esc(p.supertrend?.signal||'signal')} · fees ${money(p.fees)} · ${p.mark?.bid!=null?`bid ${price(p.mark.bid)}`:'awaiting a fresh mark'}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
-      }).join(''):'<div class="empty">No open shadow positions</div>';
-    $('shadowHistory').innerHTML=(sa.history||[]).length?sa.history.slice(0,10).map(p=>
-      `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.winner||p.status)}</b><small>${time(p.closedAt)} · ${Number(p.initialShares||p.shares).toFixed(2)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)} · fees ${money(p.fees)} · ${esc(p.exitReason||'market resolution')}</small></div><span class="${(n(p.pnl)||0)>=0?'green':'red'}">${money(p.pnl)}</span></div>`
-    ).join(''):'<div class="empty">No completed shadow trades yet</div>';
-    const shadowAudit=sw.audit||[];
-    $('shadowAuditLabel').textContent=String(shadowAudit.length);
-    $('shadowAudit').innerHTML=shadowAudit.length?shadowAudit.slice(0,15).map(e=>{
-      const fills=(e.fills||[]).map(f=>`${Number(f.shares||0).toFixed(2)} @ ${price(f.price)}`).join(', ');
-      const detail=e.type==='SHADOW_ENTRY'
-        ?`${Number(e.shares||0).toFixed(0)} shares · avg ${price(e.entryPrice)} · fees ${money(e.fees)} · ${fills||'full-depth simulated fill'}`
-        :e.type.startsWith('SHADOW_FLIP_EXIT')
-          ?`${Number(e.sharesSold||0).toFixed(2)} sold · remaining ${Number(e.remainingShares||0).toFixed(2)} · fees ${money(e.exitFees)} · ${fills}`
-          :e.type==='SHADOW_RESOLUTION'
-            ?`Official ${esc(e.winner||'pending')} resolution · payout ${money(e.payout)} · net ${money(e.pnl)}`
-            :e.type==='SUPERTREND_SHADOW_SIGNAL'
-              ?`${esc(e.signal)} · closed 3m candle ${price(e.close)} · ATR ${btcMoney(e.atr)} · source bars: ${esc(sourceBarsSummary(e.sourceBars))}`
-              :esc(e.signal||e.type);
-      return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||e.direction||'BTC')} · ${esc(e.type)} · ${detail} · no real order</small></div></div>`;
-    }).join(''):'<div class="empty">No shadow events in this window</div>';
     const stateColor=w.intraWindowFlip?'warn':hasDirection?'good':'warn';
     $('decision').className=`notice ${stateColor}`;
     $('decision').textContent=w.intraWindowFlip
@@ -487,18 +349,18 @@
     $('equityLabel').textContent=hold?'Not loaded':money(a.equity);draw(hold?[]:a.equityCurve||[]);
     const r=s.ledgerReset;
     $('reset').textContent=hold
-      ?`Reset blocked. The saved active ledger remains unchanged: ${hold.activeClosed??hold.previousClosed??0} closed, ${hold.activeOpen??hold.previousOpen??0} open; shadow: ${hold.shadowClosed??0} closed, ${hold.shadowOpen??0} open.`
+      ?`Reset blocked. The saved active ledger remains unchanged: ${hold.activeClosed??hold.previousClosed??0} closed, ${hold.activeOpen??hold.previousOpen??0} open.`
       :!r?'':r.mode==='archive_reset'
       ?`Previous paper ledger archived (${r.archivedClosed||0} trades, ${r.archivedOpen||0} open positions) · fresh $${Number(r.initialCapital).toLocaleString()} Supertrend ledger · ${esc(r.archiveName||'archive saved')}.`
       :r.mode==='permanent_clear'
-      ?`Permanently cleared active ${r.clearedClosed||0} closed / ${r.clearedOpen||0} open and shadow ${r.clearedShadowClosed||0} closed / ${r.clearedShadowOpen||0} open · fresh $${Number(r.initialCapital).toLocaleString()} accounts.`
+      ?`Permanently cleared ${r.clearedClosed||0} closed / ${r.clearedOpen||0} open active trades · fresh $${Number(r.initialCapital).toLocaleString()} paper account.`
       :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
     $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(0,18).map(e=>{
-      const eventTimeframe=e.timeframe||(String(e.source||'').includes('_AGGREGATED_TO_3M')||e.signalSourceBars?.length===3?'3m':String(e.source||'').includes('_AGGREGATED_TO_30S')?'30s':'1m');
+      const eventTimeframe=e.timeframe||'30s';
       const detail=e.type==='SUPERTREND_SIGNAL'
         ?`${esc(e.signal)} · ${eventTimeframe} OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · closed ${e.closed?'yes':'unknown'} · ${esc(e.source||'Binance')} · decided ${time(e.decisionAt)}`
         :e.type==='SUPERTREND_ENTRY'
-          ?`${Number(e.shares).toFixed(0)} shares · entry ${price(e.entryPrice)} · fees ${money(e.fees)} · full-depth FOK · ${eventTimeframe} signal candle ${time(e.signalCandle?.endAt||e.signalCandleEndAt)} closed ${e.signalCandle?.closed?'yes':(e.signalCandleEndAt||e.signalSourceBars?.length===3)?'yes':'unknown'} at ${price(e.signalCandle?.close)}`
+          ?`${Number(e.shares).toFixed(0)} shares · entry ${price(e.entryPrice)} · fees ${money(e.fees)} · full-depth FOK · ${eventTimeframe} signal candle ${time(e.signalCandle?.endAt||e.signalCandleEndAt)} closed ${e.signalCandle?.closed?'yes':e.signalCandleEndAt?'yes':'unknown'} at ${price(e.signalCandle?.close)}`
           :e.type.startsWith('SUPERTREND_FLIP_EXIT')
             ?`${Number(e.sharesSold||0).toFixed(2)} shares sold · remaining ${Number(e.remainingShares||0).toFixed(2)} · fees ${money(e.exitFees)}`
             :e.reason||'';
@@ -517,8 +379,6 @@
       render(s);
     }catch(e){$('status').textContent='RECONNECTING';$('status').className='badge bad'}
   }
-  $('accountTabActive').addEventListener('click',()=>selectAccountView('active'));
-  $('accountTabShadow').addEventListener('click',()=>selectAccountView('shadow'));
   refresh();setInterval(refresh,1000);
 </script>
 </body>

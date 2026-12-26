@@ -12,26 +12,21 @@ const html = fs.readFileSync(
 );
 const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
 
-test('mobile dashboard clearly separates active and shadow account views', () => {
+test('mobile dashboard clearly identifies the single active 30-second account', () => {
   assert.match(html, /BTC paper bot/);
-  assert.match(html, /ACTIVE ACCOUNT · 30s/);
-  assert.match(html, /SHADOW ACCOUNT · 3m/);
-  assert.match(html, /aria-label="Account view"/);
-  assert.match(html, /aria-pressed="true"/);
-  assert.match(html, /30-second strategy/);
-  assert.match(html, /3-minute simulation only/);
+  assert.match(html, /ACTIVE PAPER ACCOUNT · 30s/);
+  assert.match(html, /Active 30-second Supertrend chart/);
+  assert.doesNotMatch(html, /SHADOW|3-minute|threeMinuteShadow|shadowChart/);
   assert.match(html, /id="summaryEquity"/);
   assert.match(html, /id="summaryPositions"/);
   assert.match(html, /id="quickUpQuote"/);
   assert.match(html, /id="quickDownQuote"/);
-  assert.match(html, /\.accountTab\[aria-pressed="true"\]\[data-view="active"\]/);
-  assert.match(html, /\.accountTab\[aria-pressed="true"\]\[data-view="shadow"\]/);
+  assert.doesNotMatch(html, /accountTabActive|accountTabShadow/);
 });
 
 test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /<details class="advanced">\s*<summary>Charts, history &amp; detailed diagnostics<\/summary>/);
   assert.doesNotMatch(html, /<details class="advanced" open>/);
-  assert.match(html, /min-height:48px/);
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
