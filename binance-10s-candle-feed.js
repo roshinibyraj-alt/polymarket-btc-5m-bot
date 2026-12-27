@@ -1,9 +1,9 @@
 'use strict';
 
 const BinanceSecondCandleFeed = require('./binance-1s-candle-feed');
-const { aggregateSecondCandlesTo30s, DEFAULT_ATR_LENGTH } = require('./supertrend-indicator');
+const { aggregateSecondCandlesTo10s, DEFAULT_ATR_LENGTH } = require('./supertrend-indicator');
 
-const CANDLE_MS = 30_000;
+const CANDLE_MS = 10_000;
 const MINIMUM_CANDLES = DEFAULT_ATR_LENGTH;
 
 function aggregateCurrentBar(closedCandles, currentCandle) {
@@ -24,13 +24,13 @@ function aggregateCurrentBar(closedCandles, currentCandle) {
     low: Math.min(...rows.map((candle) => candle.low)),
     close: rows.at(-1).close,
     volume: rows.reduce((sum, candle) => sum + (Number(candle.volume) || 0), 0),
-    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S',
     sourceBars: rows.map((candle) => ({ ...candle })),
     closed: false,
   };
 }
 
-class BinanceThirtySecondCandleFeed {
+class BinanceTenSecondCandleFeed {
   constructor(options = {}) {
     this.feed = options.secondFeed || new BinanceSecondCandleFeed({
       ...options,
@@ -39,7 +39,7 @@ class BinanceThirtySecondCandleFeed {
   }
 
   get candles() {
-    return aggregateSecondCandlesTo30s(this.feed.closedCandles || []);
+    return aggregateSecondCandlesTo10s(this.feed.closedCandles || []);
   }
 
   get updatedAt() {
@@ -84,7 +84,7 @@ class BinanceThirtySecondCandleFeed {
         : raw.status === 'CONNECTED' ? 'STALE' : raw.status;
     return {
       status,
-      source: 'Binance BTCUSDT 1-second klines aggregated into UTC 30-second bars',
+      source: 'Binance BTCUSDT 1-second klines aggregated into UTC 10-second bars',
       historySeed: 'Binance public 1-second klines REST',
       product: 'BTCUSDT',
       granularitySeconds: CANDLE_MS / 1_000,
@@ -106,14 +106,14 @@ class BinanceThirtySecondCandleFeed {
       historyStatus: warm ? 'READY' : 'WARMING',
       reconnectCount: raw.reconnectCount,
       error: fresh ? null : raw.error || (!warm
-        ? `Waiting for ${MINIMUM_CANDLES} complete 30-second BTC bars.`
+        ? `Waiting for ${MINIMUM_CANDLES} complete 10-second BTC bars.`
         : 'Waiting for a fresh Binance one-second kline message.'),
     };
   }
 }
 
-BinanceThirtySecondCandleFeed.CANDLE_MS = CANDLE_MS;
-BinanceThirtySecondCandleFeed.MINIMUM_CANDLES = MINIMUM_CANDLES;
-BinanceThirtySecondCandleFeed.aggregateCurrentBar = aggregateCurrentBar;
+BinanceTenSecondCandleFeed.CANDLE_MS = CANDLE_MS;
+BinanceTenSecondCandleFeed.MINIMUM_CANDLES = MINIMUM_CANDLES;
+BinanceTenSecondCandleFeed.aggregateCurrentBar = aggregateCurrentBar;
 
-module.exports = BinanceThirtySecondCandleFeed;
+module.exports = BinanceTenSecondCandleFeed;

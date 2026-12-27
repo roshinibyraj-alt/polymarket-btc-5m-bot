@@ -4,13 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const SupertrendStrategyBot = require('./supertrend-strategy-bot');
-const BinanceThirtySecondCandleFeed = require('./binance-30s-candle-feed');
+const BinanceTenSecondCandleFeed = require('./binance-10s-candle-feed');
 const startServer = require('./server');
 
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID;
+const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID;
 const PAPER_LEDGER_FILENAME = SupertrendStrategyBot.PAPER_LEDGER_FILENAME;
 const CONFIRMED_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_RESET_COUNTS;
 const RESET_MODE = SupertrendStrategyBot.RESET_MODE;
@@ -222,7 +223,7 @@ function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
   const previousStrategyLedger = saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID;
-  const previousActiveSupertrendLedger = saved?.strategyId === STRATEGY.id
+  const previousActiveSupertrendLedger = saved?.strategyId === PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_ACTIVE_RESET_REQUEST_ID;
   const ledgerShapeIsValid = Number(account?.initialCapital) === STRATEGY.startingCapital
     && Number.isFinite(Number(account?.cash)) && Number(account.cash) >= 0
@@ -331,7 +332,7 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedCandleFeed = candleFeed || (listen ? new BinanceThirtySecondCandleFeed() : null);
+  const resolvedCandleFeed = candleFeed || (listen ? new BinanceTenSecondCandleFeed() : null);
   const resolvedBot = bot || new SupertrendStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
@@ -379,6 +380,7 @@ module.exports = {
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
   PREVIOUS_ACTIVE_RESET_REQUEST_ID,
+  PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID,
   CONFIRMED_RESET_COUNTS,
   RESET_MODE,
   countCurrentOpenPositions,

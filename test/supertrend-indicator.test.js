@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
-  aggregateSecondCandlesTo30s,
+  aggregateSecondCandlesTo10s,
   calculateSupertrend,
 } = require('../supertrend-indicator');
 
@@ -86,8 +86,8 @@ test('sorts candles and ignores malformed bars without inventing signal markers'
   assert.throws(() => calculateSupertrend(candles, 10, 0), /greater than zero/);
 });
 
-test('aggregates 30 complete Binance one-second candles into each UTC-aligned 30-second bar', () => {
-  const seconds = Array.from({ length: 60 }, (_, index) => ({
+test('aggregates ten complete Binance one-second candles into each UTC-aligned 10-second bar', () => {
+  const seconds = Array.from({ length: 20 }, (_, index) => ({
     startAt: START + index * 1_000,
     endAt: START + (index + 1) * 1_000,
     open: 100 + index,
@@ -97,24 +97,25 @@ test('aggregates 30 complete Binance one-second candles into each UTC-aligned 30
     volume: index + 1,
     source: 'BINANCE_BTCUSDT_1S_WEBSOCKET',
   }));
-  const bars = aggregateSecondCandlesTo30s(seconds);
+  const bars = aggregateSecondCandlesTo10s(seconds);
   assert.equal(bars.length, 2);
   assert.deepEqual(bars[0], {
     startAt: START,
-    endAt: START + 30_000,
+    endAt: START + 10_000,
     open: 100,
-    high: 130,
+    high: 110,
     low: 99,
-    close: 129.5,
-    volume: 465,
-    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
-    sourceBars: seconds.slice(0, 30),
+    close: 109.5,
+    volume: 55,
+    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S',
+    sourceBars: seconds.slice(0, 10),
   });
-  assert.equal(bars[1].sourceBars.length, 30);
+  assert.equal(bars[1].startAt, START + 10_000);
+  assert.equal(bars[1].sourceBars.length, 10);
 });
 
-test('30-second aggregation drops incomplete bars and does not bridge missing candle gaps', () => {
-  const seconds = Array.from({ length: 60 }, (_, index) => ({
+test('10-second aggregation drops incomplete bars and does not bridge missing candle gaps', () => {
+  const seconds = Array.from({ length: 20 }, (_, index) => ({
     startAt: START + index * 1_000,
     endAt: START + (index + 1) * 1_000,
     open: 100,
@@ -124,7 +125,7 @@ test('30-second aggregation drops incomplete bars and does not bridge missing ca
     volume: 1,
     source: 'BINANCE_BTCUSDT_1S_HISTORY',
   })).filter((candle) => candle.startAt !== START + 5_000);
-  const bars = aggregateSecondCandlesTo30s(seconds);
+  const bars = aggregateSecondCandlesTo10s(seconds);
   assert.equal(bars.length, 1);
-  assert.equal(bars[0].startAt, START + 30_000);
+  assert.equal(bars[0].startAt, START + 10_000);
 });

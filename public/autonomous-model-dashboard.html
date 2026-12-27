@@ -81,14 +81,14 @@
 <body>
 <main>
   <header class="top">
-    <div><h1>BTC paper bot</h1><div class="sub">5-minute BTC windows · active 30-second Supertrend</div></div>
+    <div><h1>BTC paper bot</h1><div class="sub">5-minute BTC windows · active 10-second Supertrend</div></div>
     <div class="topBadges"><span id="modeBadge" class="badge good">PAPER ONLY</span><span id="status" class="badge warn">CONNECTING</span></div>
   </header>
   <div id="hold" class="notice warn" style="margin-bottom:9px" hidden></div>
   <section class="card accountShell" aria-label="Active paper account">
     <div id="accountSummary" class="accountSummary">
       <div class="accountHeading">
-        <div><div id="summaryTitle" class="accountTitle">ACTIVE PAPER ACCOUNT · 30s</div><div id="summarySubtitle" class="accountSubtitle">Paper only · real orders disabled</div></div>
+        <div><div id="summaryTitle" class="accountTitle">ACTIVE PAPER ACCOUNT · 10s</div><div id="summarySubtitle" class="accountSubtitle">Paper only · real orders disabled</div></div>
         <span id="summaryStatus" class="badge warn">LOADING</span>
       </div>
       <div class="accountSignalRow">
@@ -133,17 +133,17 @@
   </section>
 
   <section class="card">
-    <div class="head">
-      <div><h2>Active 30-second Supertrend chart</h2><div id="indicatorMeta" class="sub">ATR 10 · factor 3 · waiting for candles</div></div>
+      <div class="head">
+      <div><h2>Active 10-second Supertrend chart</h2><div id="indicatorMeta" class="sub">ATR 10 · factor 3 · waiting for candles</div></div>
       <span id="signalBadge" class="badge warn">WAITING</span>
     </div>
-    <svg id="supertrendChart" class="chart" viewBox="0 0 900 320" role="img" aria-label="Binance BTC active 30-second candles with Supertrend and BUY/SELL markers">
-      <text x="450" y="160" text-anchor="middle" fill="#a7bbce" font-size="14">Waiting for 10 completed 30-second candles</text>
+    <svg id="supertrendChart" class="chart" viewBox="0 0 900 320" role="img" aria-label="Binance BTC active 10-second candles with Supertrend and BUY/SELL markers">
+      <text x="450" y="160" text-anchor="middle" fill="#a7bbce" font-size="14">Waiting for 10 completed 10-second candles</text>
     </svg>
     <div class="grid">
       <div class="stat"><span>Active Supertrend signal</span><b id="activeSignal">—</b></div>
       <div class="stat"><span>ATR · Supertrend line</span><b id="atrLine">—</b></div>
-      <div class="stat"><span>Latest 30-second close</span><b id="indicatorClose">—</b></div>
+      <div class="stat"><span>Latest 10-second close</span><b id="indicatorClose">—</b></div>
     </div>
   </section>
 
@@ -197,11 +197,11 @@
   <section class="card">
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
-        <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 30-second Binance BTCUSDT candles aggregated from 30 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use $150 all-in including fees on the active 30-second Supertrend side. There is no entry-price cap.</small></div></div>
-         <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 30-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 10-second Binance BTCUSDT candles aggregated from 10 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use $150 all-in including fees on the active 10-second Supertrend side. There is no entry-price cap.</small></div></div>
+         <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 10-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
         <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep the initial position open to official market resolution. The bot makes no recovery entries and does not add a profit target.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 30-second OHLC, all 30 constituent 1-second bars, and feed/decision times.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 10-second OHLC, all 10 constituent 1-second bars, and feed/decision times.</small></div></div>
       </div>
       <div class="notice" style="margin-top:8px">PAPER ONLY. Supertrend can whipsaw in sideways markets. Binance is not the venue’s Chainlink settlement source, and simulated fills do not guarantee live execution or profit.</div>
     </details>
@@ -231,7 +231,7 @@
     const d=pts.map((p,i)=>`${i?'L':'M'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
     $(lineId).setAttribute('d',d);$(areaId).setAttribute('d',`${d} L ${pts.at(-1).x} ${y1} L ${pts[0].x} ${y1} Z`);
   }
-  function drawSupertrend(rows,elementId='supertrendChart',timeframe='30s'){
+  function drawSupertrend(rows,elementId='supertrendChart',timeframe='10s'){
     const svg=$(elementId),valid=(rows||[]).filter(c=>n(c.open)!=null&&n(c.high)!=null&&n(c.low)!=null&&n(c.close)!=null&&n(c.supertrend)!=null);
     if(valid.length<2){
       svg.innerHTML=`<text x="450" y="160" text-anchor="middle" fill="#a7bbce" font-size="14">Waiting for 10 completed ${esc(timeframe)} candles</text>`;
@@ -302,7 +302,7 @@
     $('avgUpEntry').textContent=upAverage==null?'—':price(upAverage);
     $('avgDownEntry').textContent=downAverage==null?'—':price(downAverage);
     const direction=indicator.direction==='UP'||indicator.direction==='DOWN'?indicator.direction:null;
-    $('summaryTitle').textContent='ACTIVE PAPER ACCOUNT · 30s';
+    $('summaryTitle').textContent='ACTIVE PAPER ACCOUNT · 10s';
     $('summarySubtitle').textContent=hold?'Saved ledger preserved · paper processing paused'
       :'Active strategy · real orders disabled';
     $('summaryStatus').textContent=hold?'RESET HOLD'
@@ -380,11 +380,11 @@
     $('persistence').textContent=price(sameWindow&&hasDirection?quotes[st.direction]?.bestAsk:null);
     $('btcMove').textContent=`${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · ${feed.status||'waiting'}`;
     const candleAge=n(feed.latestClosedCandleAgeMs);
-    $('sampleCount').textContent=st.feedFresh?`LIVE · latest 30s close ${candleAge==null?'—':Math.floor(candleAge/1000)+'s old'}`:'STALE / WAITING';
+    $('sampleCount').textContent=st.feedFresh?`LIVE · latest 10s close ${candleAge==null?'—':Math.floor(candleAge/1000)+'s old'}`:'STALE / WAITING';
     $('activeSignal').textContent=hasDirection?(st.direction==='UP'?'BUY → UP':'SELL → DOWN'):'—';
     $('atrLine').textContent=`${btcMoney(st.atr)} · ${price(st.line)}`;
     $('indicatorClose').textContent=price(st.latestClosedCandle?.close);
-    $('indicatorMeta').textContent=`${st.timeframe||'30s'} · ATR ${st.atrLength||10} · factor ${st.factor||3} · active trading signal · ${st.feedFresh?'live Binance feed':'feed stale'}`;
+    $('indicatorMeta').textContent=`${st.timeframe||'10s'} · ATR ${st.atrLength||10} · factor ${st.factor||3} · active trading signal · ${st.feedFresh?'live Binance feed':'feed stale'}`;
     $('signalBadge').textContent=hasDirection?(st.direction==='UP'?'BUY · UP':'SELL · DOWN'):'WAITING';
     $('signalBadge').className='badge '+(st.direction==='UP'?'good':st.direction==='DOWN'?'bad':'warn');
     $('exitRule').textContent='No intra-window selling';
@@ -408,7 +408,7 @@
     const signalRows=st.signals||[];
     $('evalCount').textContent=`${signalRows.length} recent`;
     $('evaluations').innerHTML=signalRows.length?signalRows.slice(0,12).map(e=>
-      `<div class="row"><div class="rowMain"><b class="${e.signal==='BUY'?'green':'red'}">${esc(e.signal)} · ${esc(e.direction)} · ${time(e.at)}</b><small>${esc(e.timeframe||'30s')} OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · bands ${price(e.lowerBand)} / ${price(e.upperBand)} · closed ${e.closed?'yes':'unknown'} · ${esc(e.source||'Binance')}</small><small>Decision ${time(e.decisionAt)} · feed snapshot ${time(e.feedUpdatedAt)}</small></div></div>`
+      `<div class="row"><div class="rowMain"><b class="${e.signal==='BUY'?'green':'red'}">${esc(e.signal)} · ${esc(e.direction)} · ${time(e.at)}</b><small>${esc(e.timeframe||'10s')} OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · bands ${price(e.lowerBand)} / ${price(e.upperBand)} · closed ${e.closed?'yes':'unknown'} · ${esc(e.source||'Binance')}</small><small>Decision ${time(e.decisionAt)} · feed snapshot ${time(e.feedUpdatedAt)}</small></div></div>`
     ).join(''):'<div class="empty">No BUY/SELL flips in the visible candle history</div>';
     $('positions').innerHTML=hold
       ?`<div class="empty">The saved ledger is preserved but not loaded: ${hold.activeOpen??hold.previousOpen??0} open position(s). Paper processing is paused.</div>`
@@ -435,7 +435,7 @@
       ?`Permanently cleared ${r.clearedClosed||0} closed / ${r.clearedOpen||0} open active trades · fresh $${Number(r.initialCapital).toLocaleString()} paper account.`
       :`Paper ledger started with $${Number(r.initialCapital).toLocaleString()}.`;
     $('audit').innerHTML=(w.audit||[]).length?w.audit.slice(0,18).map(e=>{
-      const eventTimeframe=e.timeframe||'30s';
+      const eventTimeframe=e.timeframe||'10s';
       const detail=e.type==='SUPERTREND_SIGNAL'
         ?`${esc(e.signal)} · ${eventTimeframe} OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · closed ${e.closed?'yes':'unknown'} · ${esc(e.source||'Binance')} · decided ${time(e.decisionAt)}`
         :e.type==='SUPERTREND_ENTRY'

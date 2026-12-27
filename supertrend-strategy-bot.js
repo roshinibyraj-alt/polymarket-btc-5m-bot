@@ -4,35 +4,36 @@ const { CalibratedBot, quote } = require('./calibrated-bot');
 const {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
-  aggregateSecondCandlesTo30s,
+  aggregateSecondCandlesTo10s,
   calculateSupertrend,
 } = require('./supertrend-indicator');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v4';
+const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v5';
 const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-momentum-overtake-reset-20261225-v1';
-const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261226-v3';
+const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v4';
 const PREVIOUS_STRATEGY_ID = 'btc5m-lagging-side-momentum-overtake-v1';
-const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 355, open: 2 });
+const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 15, open: 2 });
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const LEGACY_ONE_MINUTE_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v1';
 const LEGACY_THREE_MINUTE_STRATEGY_ID = 'btc5m-binance-3m-supertrend-v2';
 const PREVIOUS_SUPERTREND_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v3';
-const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = 'btc5m-binance-30s-supertrend-v5';
-const STRATEGY_ID = 'btc5m-binance-30s-supertrend-v6';
+const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = 'btc5m-binance-30s-supertrend-v6';
+const STRATEGY_ID = 'btc5m-binance-10s-supertrend-v7';
 const COMPATIBLE_SUPERTREND_STRATEGY_IDS = Object.freeze([
   STRATEGY_ID,
   PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID,
+  'btc5m-binance-30s-supertrend-v5',
   'btc5m-binance-1m-supertrend-v4',
   PREVIOUS_SUPERTREND_STRATEGY_ID,
   LEGACY_ONE_MINUTE_STRATEGY_ID,
   LEGACY_THREE_MINUTE_STRATEGY_ID,
 ]);
-const ACTIVE_TIMEFRAME = '30s';
-const ACTIVE_TIMEFRAME_MS = 30_000;
+const ACTIVE_TIMEFRAME = '10s';
+const ACTIVE_TIMEFRAME_MS = 10_000;
 const WINDOW_MS = 300_000;
 const MAX_QUOTE_AGE_MS = 3_000;
-const MAX_CANDLE_AGE_MS = 15_000;
+const MAX_CANDLE_AGE_MS = 10_000;
 const MAX_AUDIT_WINDOWS = 288;
 const INITIAL_ENTRY_BUDGET_USD = 150;
 const INITIAL_ENTRY_DELAY_MS = 5_000;
@@ -41,8 +42,8 @@ const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 10,
-  name: 'BTC 5m · Binance 30s Supertrend',
+  version: 11,
+  name: 'BTC 5m · Binance 10s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
   timeframes: Object.freeze(['5m']),
@@ -59,9 +60,9 @@ const STRATEGY = Object.freeze({
   maxCandleAgeMs: MAX_CANDLE_AGE_MS,
   executionOrderType: 'PAPER_MARKET_FOK',
   exitOrderType: 'OFFICIAL_MARKET_RESOLUTION',
-  btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 30-second OHLC candles',
+  btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 10-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. Then make one initial paper buy in the current completed 30-second Supertrend direction, using a $150 total budget including fees. There is no price cap; enough fresh visible ask depth must exist to spend the full budget, otherwise keep waiting while the signal remains active.',
+  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. Then make one initial paper buy in the current completed 10-second Supertrend direction, using a $150 total budget including fees. There is no price cap; enough fresh visible ask depth must exist to spend the full budget, otherwise keep waiting while the signal remains active.',
   flipRule: 'Do not sell or add positions after an intra-window Supertrend signal change. Keep the initial position unchanged through the 5-minute window.',
   exitRule: 'Keep the initial position open through the 5-minute window and settle it at official market resolution. No recovery entry, loss-recovery target, or extra profit target is used.',
   warning: 'PAPER ONLY. Supertrend signals can whipsaw, Binance is not the Polymarket Chainlink settlement source, and paper results do not guarantee profit.',
@@ -319,7 +320,7 @@ class SupertrendStrategyBot extends CalibratedBot {
   indicatorRows(now) {
     const seconds = this.candleFeed?.feed?.closedCandles;
     const candles = Array.isArray(seconds)
-      ? aggregateSecondCandlesTo30s(seconds)
+      ? aggregateSecondCandlesTo10s(seconds)
       : (this.candleFeed?.candles || []).filter((candle) =>
         Number(candle.endAt) - Number(candle.startAt) === ACTIVE_TIMEFRAME_MS);
     return calculateSupertrend(candles, DEFAULT_ATR_LENGTH, DEFAULT_FACTOR)
@@ -488,7 +489,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     if (!candleFresh || !latest || !activeSignal) {
       record.status = !candleFresh
         ? 'Waiting for the fresh Binance one-second source feed.'
-        : `Waiting for ${DEFAULT_ATR_LENGTH} complete 30-second candles for Supertrend.`;
+        : `Waiting for ${DEFAULT_ATR_LENGTH} complete 10-second candles for Supertrend.`;
       return;
     }
 
@@ -905,6 +906,7 @@ SupertrendStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID = PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
+SupertrendStrategyBot.PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID;
 SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID = PREVIOUS_SUPERTREND_STRATEGY_ID;
 SupertrendStrategyBot.LEGACY_ONE_MINUTE_STRATEGY_ID = LEGACY_ONE_MINUTE_STRATEGY_ID;
 SupertrendStrategyBot.LEGACY_THREE_MINUTE_STRATEGY_ID = LEGACY_THREE_MINUTE_STRATEGY_ID;

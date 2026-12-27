@@ -6,14 +6,14 @@ const SupertrendStrategyBot = require('../supertrend-strategy-bot');
 const { calculateSupertrend } = require('../supertrend-indicator');
 
 const WINDOW_MS = 300_000;
-const CANDLE_MS = 30_000;
+const CANDLE_MS = 10_000;
 const BASE = 1_800_000_000_000;
-const WINDOW_START = BASE + (50 * CANDLE_MS);
+const WINDOW_START = BASE + (60 * CANDLE_MS);
 
 function buildCandles() {
   const candles = [];
   let price = 100;
-  for (let index = 0; index < 50; index += 1) {
+  for (let index = 0; index < 60; index += 1) {
     const open = price;
     const close = index < 30 ? price - 0.1
       : index < 34 ? price + 0.1
@@ -26,14 +26,14 @@ function buildCandles() {
       low: Math.min(open, close) - 0.4,
       close,
       volume: 10,
-      source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+      source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S',
     });
     price = close;
   }
   return candles;
 }
 
-function appendThirtySecondDrop(candles) {
+function appendTenSecondDrop(candles) {
   const open = candles.at(-1).close;
   const startAt = candles.at(-1).endAt;
   const close = 70;
@@ -45,11 +45,11 @@ function appendThirtySecondDrop(candles) {
     low: Math.min(open, close) - 0.4,
     close,
     volume: 10,
-    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S',
   });
 }
 
-function appendThirtySecondRise(candles) {
+function appendTenSecondRise(candles) {
   const open = candles.at(-1).close;
   const startAt = candles.at(-1).endAt;
   const close = 200;
@@ -61,7 +61,7 @@ function appendThirtySecondRise(candles) {
     low: Math.min(open, close) - 0.4,
     close,
     volume: 10,
-    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+    source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S',
   });
 }
 
@@ -134,13 +134,14 @@ test('strategy metadata specifies a five-second wait, $150 all-in budget, and no
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 10);
-  assert.equal(STRATEGY.chartTimeframe, '30s');
+  assert.equal(STRATEGY.version, 11);
+  assert.equal(STRATEGY.chartTimeframe, '10s');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
   assert.equal(STRATEGY.maxEntriesPerWindow, 1);
   assert.equal(STRATEGY.initialEntryBudgetUsd, 150);
   assert.equal(STRATEGY.initialEntryDelayMs, 5_000);
+  assert.equal(STRATEGY.maxCandleAgeMs, 10_000);
   assert.equal(STRATEGY.initialEntryPriceCap, undefined);
   assert.match(STRATEGY.entryRule, /at least 5 seconds/);
   assert.match(STRATEGY.entryRule, /\$150 total budget including fees/);
@@ -222,7 +223,7 @@ test('active strategy rejects one-minute bars instead of silently using the old 
   }));
   f.tick(WINDOW_START + 5_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].status, /10 complete 30-second candles/);
+  assert.match(f.bot.records['5m'].status, /10 complete 10-second candles/);
 });
 
 test('waits rather than partially filling when visible depth cannot use the full $150 budget', () => {
@@ -241,7 +242,7 @@ test('a signal flip neither sells nor adds a position', () => {
     upQuote: { bid: 0.39, ask: 0.40, size: 1_000 },
   });
   const original = f.bot.accounts['5m'].positions[0];
-  appendThirtySecondDrop(f.feed.candles);
+  appendTenSecondDrop(f.feed.candles);
   const printed = calculateSupertrend(f.feed.candles).at(-1);
   assert.equal(printed.marker, 'SELL');
   f.tick(WINDOW_START + CANDLE_MS + 5_000, {
@@ -267,11 +268,11 @@ test('repeated signal flips do not add or sell positions during a window', () =>
   f.tick(WINDOW_START + 5_000, {
     upQuote: { bid: 0.39, ask: 0.40, size: 1_000 },
   });
-  appendThirtySecondDrop(f.feed.candles);
+  appendTenSecondDrop(f.feed.candles);
   f.tick(WINDOW_START + CANDLE_MS + 5_000, {
     downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
-  appendThirtySecondRise(f.feed.candles);
+  appendTenSecondRise(f.feed.candles);
   assert.equal(calculateSupertrend(f.feed.candles).at(-1).marker, 'BUY');
   f.tick(WINDOW_START + 2 * CANDLE_MS + 5_000, {
     upQuote: { bid: 0.39, ask: 0.40, size: 1_000 },
@@ -300,7 +301,7 @@ test('a preserved open position stays unchanged after a signal flip following re
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   f.bot.firstEligibleWindowStart = WINDOW_START + WINDOW_MS;
-  appendThirtySecondDrop(f.feed.candles);
+  appendTenSecondDrop(f.feed.candles);
   f.tick(WINDOW_START + CANDLE_MS + 5_000, {
     downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
@@ -346,19 +347,19 @@ test('strategy version upgrade preserves the paper ledger, open positions, and r
   assert.equal(restored.bot.dirty, true);
 });
 
-test('dashboard state exposes only active 30s signals and the active paper account', () => {
+test('dashboard state exposes only active 10s signals and the active paper account', () => {
   const f = fixture();
   f.tick(WINDOW_START + 5_000, {
     upQuote: { bid: 0.39, ask: 0.40, size: 1_000 },
   });
   const snapshot = f.bot.snapshot();
-  assert.equal(snapshot.supertrend.timeframe, '30s');
+  assert.equal(snapshot.supertrend.timeframe, '10s');
   assert.equal(snapshot.supertrend.atrLength, 10);
   assert.equal(snapshot.supertrend.factor, 3);
   assert.equal(snapshot.strategy.initialEntryPriceCap, undefined);
   assert.equal(snapshot.strategy.initialEntryBudgetUsd, 150);
   assert.equal(snapshot.strategy.initialEntryDelayMs, 5_000);
-  assert.equal(snapshot.strategy.version, 10);
+  assert.equal(snapshot.strategy.version, 11);
   assert.deepEqual(snapshot.accounts['5m'].entryPriceStats.UP,
     { shares: 375, cost: 150, entries: 1 });
   assert.ok(snapshot.supertrend.candles.length > 0);

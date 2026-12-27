@@ -3,7 +3,7 @@
 const DEFAULT_ATR_LENGTH = 10;
 const DEFAULT_FACTOR = 3;
 const ONE_SECOND_MS = 1_000;
-const THIRTY_SECOND_MS = 30 * ONE_SECOND_MS;
+const TEN_SECOND_MS = 10 * ONE_SECOND_MS;
 
 function normalizeCandles(candles) {
   return (Array.isArray(candles) ? candles : [])
@@ -43,11 +43,11 @@ function normalizeCandles(candles) {
     .filter((candle, index, rows) => index === 0 || candle.startAt !== rows[index - 1].startAt);
 }
 
-function aggregateSecondCandlesTo30s(candles) {
+function aggregateSecondCandles(candles, intervalMs) {
   const groups = new Map();
   for (const candle of normalizeCandles(candles)) {
     if (candle.endAt !== candle.startAt + ONE_SECOND_MS) continue;
-    const startAt = Math.floor(candle.startAt / THIRTY_SECOND_MS) * THIRTY_SECOND_MS;
+    const startAt = Math.floor(candle.startAt / intervalMs) * intervalMs;
     const group = groups.get(startAt) || [];
     group.push(candle);
     groups.set(startAt, group);
@@ -56,7 +56,7 @@ function aggregateSecondCandlesTo30s(candles) {
   const aggregated = [];
   for (const [startAt, group] of [...groups.entries()].sort(([a], [b]) => a - b)) {
     group.sort((a, b) => a.startAt - b.startAt);
-    if (group.length !== THIRTY_SECOND_MS / ONE_SECOND_MS
+    if (group.length !== intervalMs / ONE_SECOND_MS
       || group.some((candle, index) => candle.startAt !== startAt + index * ONE_SECOND_MS
         || candle.endAt !== startAt + (index + 1) * ONE_SECOND_MS)) continue;
     const sourceBars = group.map((candle) => ({
@@ -71,13 +71,13 @@ function aggregateSecondCandlesTo30s(candles) {
     }));
     aggregated.push({
       startAt,
-      endAt: startAt + THIRTY_SECOND_MS,
+      endAt: startAt + intervalMs,
       open: group[0].open,
       high: Math.max(...group.map((candle) => candle.high)),
       low: Math.min(...group.map((candle) => candle.low)),
       close: group.at(-1).close,
       volume: group.reduce((sum, candle) => sum + candle.volume, 0),
-      source: 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_30S',
+      source: `BINANCE_BTCUSDT_1S_AGGREGATED_TO_${intervalMs / ONE_SECOND_MS}S`,
       sourceBars,
     });
   }
@@ -89,6 +89,10 @@ function aggregateSecondCandlesTo30s(candles) {
     trailing.push(candle);
   }
   return trailing.reverse();
+}
+
+function aggregateSecondCandlesTo10s(candles) {
+  return aggregateSecondCandles(candles, TEN_SECOND_MS);
 }
 
 function calculateSupertrend(candles, atrLength = DEFAULT_ATR_LENGTH, factor = DEFAULT_FACTOR) {
@@ -176,6 +180,6 @@ module.exports = {
   DEFAULT_ATR_LENGTH,
   DEFAULT_FACTOR,
   normalizeCandles,
-  aggregateSecondCandlesTo30s,
+  aggregateSecondCandlesTo10s,
   calculateSupertrend,
 };

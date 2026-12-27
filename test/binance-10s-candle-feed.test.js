@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const BinanceSecondCandleFeed = require('../binance-1s-candle-feed');
-const BinanceThirtySecondCandleFeed = require('../binance-30s-candle-feed');
+const BinanceTenSecondCandleFeed = require('../binance-10s-candle-feed');
 
 const START = 1_800_000_000_000;
 
@@ -72,7 +72,7 @@ test('one-second stream accepts completed BTCUSDT klines and rejects other inter
   assert.equal(feed.snapshot().status, 'CONNECTED');
 });
 
-test('30-second adapter warms from ten complete bars and fails stale feeds closed', () => {
+test('10-second adapter warms from complete bars and fails stale feeds closed', () => {
   let now = START + 330_000;
   const secondFeed = new BinanceSecondCandleFeed({
     now: () => now,
@@ -85,15 +85,28 @@ test('30-second adapter warms from ten complete bars and fails stale feeds close
   secondFeed.price = 429;
   secondFeed.closedCandles = oneSecondRows(330).map((row) =>
     BinanceSecondCandleFeed.normalizeRow(row, 'BINANCE_BTCUSDT_1S_HISTORY'));
-  const feed = new BinanceThirtySecondCandleFeed({ secondFeed });
+  const feed = new BinanceTenSecondCandleFeed({ secondFeed });
   const snapshot = feed.snapshot();
   assert.equal(snapshot.status, 'READY');
   assert.equal(snapshot.dataFresh, true);
-  assert.equal(snapshot.granularitySeconds, 30);
-  assert.equal(snapshot.candleCount, 11);
-  assert.equal(snapshot.latestClosedCandle.sourceBars.length, 30);
+  assert.equal(snapshot.granularitySeconds, 10);
+  assert.equal(snapshot.candleCount, 33);
+  assert.equal(snapshot.latestClosedCandle.sourceBars.length, 10);
+  assert.equal(snapshot.latestClosedCandle.source, 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S');
   assert.equal(feed.isFresh(now), true);
   now += BinanceSecondCandleFeed.MAX_MESSAGE_AGE_MS + 1;
   assert.equal(feed.isFresh(now), false);
   assert.equal(feed.snapshot().status, 'STALE');
+});
+
+test('forming 10-second bar requires all ten contiguous one-second source bars', () => {
+  const source = oneSecondRows(10).map((row) =>
+    BinanceSecondCandleFeed.normalizeRow(row, 'BINANCE_BTCUSDT_1S_WEBSOCKET'));
+  const forming = BinanceTenSecondCandleFeed.aggregateCurrentBar(source.slice(0, 9), source[9]);
+  assert.ok(forming);
+  assert.equal(forming.startAt, START);
+  assert.equal(forming.endAt, START + 10_000);
+  assert.equal(forming.sourceBars.length, 10);
+  assert.equal(forming.source, 'BINANCE_BTCUSDT_1S_AGGREGATED_TO_10S');
+  assert.equal(BinanceTenSecondCandleFeed.aggregateCurrentBar(source.slice(1, 9), source[9]), null);
 });

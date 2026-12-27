@@ -12,10 +12,11 @@ const html = fs.readFileSync(
 );
 const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] || '';
 
-test('mobile dashboard clearly identifies the single active 30-second account', () => {
+test('mobile dashboard clearly identifies the single active 10-second account', () => {
   assert.match(html, /BTC paper bot/);
-  assert.match(html, /ACTIVE PAPER ACCOUNT · 30s/);
-  assert.match(html, /Active 30-second Supertrend chart/);
+  assert.match(html, /ACTIVE PAPER ACCOUNT · 10s/);
+  assert.match(html, /Active 10-second Supertrend chart/);
+  assert.match(html, /complete UTC-aligned 10-second Binance BTCUSDT candles aggregated from 10 closed 1-second bars/);
   assert.doesNotMatch(html, /SHADOW|3-minute|threeMinuteShadow|shadowChart/);
   assert.match(html, /id="summaryEquity"/);
   assert.match(html, /id="summaryPositions"/);
