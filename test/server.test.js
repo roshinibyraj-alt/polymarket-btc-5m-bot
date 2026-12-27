@@ -81,7 +81,8 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
     /Active 10-second Supertrend chart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 10-second Binance BTCUSDT candles/, /BUY means UP; SELL means DOWN/,
     /Wait 5 seconds after the 5-minute window opens/, /\$150 all-in including fees/,
-    /There is no entry-price cap/, /Do not sell or add positions/, /no recovery entries/i,
+    /every ask used is strictly below \$0\.30/, /otherwise wait until the window ends/i,
+    /Do not sell or add positions/, /no recovery entries/i,
     /UP average entry/, /DOWN average entry/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {

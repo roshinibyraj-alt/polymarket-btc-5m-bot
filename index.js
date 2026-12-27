@@ -9,6 +9,7 @@ const startServer = require('./server');
 
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
+const PREVIOUS_CURRENT_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_CURRENT_RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID;
@@ -221,6 +222,8 @@ async function permanentlyClearAndStartFresh(bot, store, details) {
 // The only existing ledger this reset may overwrite.
 function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
+  const previousCurrentLedger = saved?.strategyId === STRATEGY.id
+    && saved.historyResetRequestId === PREVIOUS_CURRENT_RESET_REQUEST_ID;
   const previousStrategyLedger = saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID;
   const previousActiveSupertrendLedger = saved?.strategyId === PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID
@@ -230,7 +233,8 @@ function isClearableLedger(saved) {
     && Array.isArray(account?.positions)
     && Array.isArray(account?.history)
     && Array.isArray(account?.equityCurve);
-  return (previousStrategyLedger || previousActiveSupertrendLedger) && ledgerShapeIsValid;
+  return (previousCurrentLedger || previousStrategyLedger || previousActiveSupertrendLedger)
+    && ledgerShapeIsValid;
 }
 
 // Runs to completion before the bot starts. Existing history is reset only with
@@ -272,8 +276,9 @@ async function initializeLedger(bot, store, stateDir, approval) {
       bot.holdForReset({ ...counts, reason: recognized ? paused : unrecognized });
       return;
     }
-    if (counts.previousClosed !== CONFIRMED_RESET_COUNTS.closed
-      || counts.previousOpen !== CONFIRMED_RESET_COUNTS.open) {
+    if (RESET_MODE === 'permanent_clear'
+      && (counts.previousClosed !== CONFIRMED_RESET_COUNTS.closed
+      || counts.previousOpen !== CONFIRMED_RESET_COUNTS.open)) {
       bot.holdForReset({
         ...counts,
         reason: `Paused because reset approval covered ${CONFIRMED_RESET_COUNTS.closed} closed trades and ${CONFIRMED_RESET_COUNTS.open} open positions, but the active ledger now has ${counts.previousClosed} closed trades and ${counts.previousOpen} open positions. Nothing was archived or reset.`,
@@ -376,6 +381,7 @@ module.exports = {
   countArchivedOpenPositions,
   countArchivedClosedTrades,
   STRATEGY,
+  PREVIOUS_CURRENT_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,

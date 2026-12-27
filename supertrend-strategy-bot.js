@@ -9,11 +9,12 @@ const {
 } = require('./supertrend-indicator');
 
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v5';
+const RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v6';
+const PREVIOUS_CURRENT_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v5';
 const PREVIOUS_RESET_REQUEST_ID = 'polymarket-btc5m-momentum-overtake-reset-20261225-v1';
 const PREVIOUS_ACTIVE_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-reset-20261227-v4';
 const PREVIOUS_STRATEGY_ID = 'btc5m-lagging-side-momentum-overtake-v1';
-const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 15, open: 2 });
+const CONFIRMED_RESET_COUNTS = Object.freeze({ closed: 29, open: 1 });
 const PAPER_LEDGER_FILENAME = 'btc-5m-ask-drop-50sh-paper-v1.json';
 const LEGACY_ONE_MINUTE_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v1';
 const LEGACY_THREE_MINUTE_STRATEGY_ID = 'btc5m-binance-3m-supertrend-v2';
@@ -37,12 +38,13 @@ const MAX_CANDLE_AGE_MS = 10_000;
 const MAX_AUDIT_WINDOWS = 288;
 const INITIAL_ENTRY_BUDGET_USD = 150;
 const INITIAL_ENTRY_DELAY_MS = 5_000;
+const INITIAL_ENTRY_PRICE_CAP = 0.30;
 const BUDGET_SPEND_TOLERANCE_USD = 0.01;
 const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 11,
+  version: 12,
   name: 'BTC 5m · Binance 10s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -56,13 +58,15 @@ const STRATEGY = Object.freeze({
   maxEntriesPerWindow: 1,
   initialEntryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
   initialEntryDelayMs: INITIAL_ENTRY_DELAY_MS,
+  initialEntryPriceCap: INITIAL_ENTRY_PRICE_CAP,
+  initialEntryPriceCapInclusive: false,
   maxQuoteAgeMs: MAX_QUOTE_AGE_MS,
   maxCandleAgeMs: MAX_CANDLE_AGE_MS,
   executionOrderType: 'PAPER_MARKET_FOK',
   exitOrderType: 'OFFICIAL_MARKET_RESOLUTION',
   btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 10-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. Then make one initial paper buy in the current completed 10-second Supertrend direction, using a $150 total budget including fees. There is no price cap; enough fresh visible ask depth must exist to spend the full budget, otherwise keep waiting while the signal remains active.',
+  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. Then make one initial paper buy in the active completed 10-second Supertrend direction only when every ask used is strictly below $0.30. Require enough fresh visible ask depth below $0.30 to spend the full $150 budget including fees; otherwise keep waiting for that signal side until the window ends.',
   flipRule: 'Do not sell or add positions after an intra-window Supertrend signal change. Keep the initial position unchanged through the 5-minute window.',
   exitRule: 'Keep the initial position open through the 5-minute window and settle it at official market resolution. No recovery entry, loss-recovery target, or extra profit target is used.',
   warning: 'PAPER ONLY. Supertrend signals can whipsaw, Binance is not the Polymarket Chainlink settlement source, and paper results do not guarantee profit.',
@@ -142,6 +146,7 @@ function planBudgetBuy({
   budgetUsd,
   fees,
   maxPrice = Infinity,
+  maxPriceExclusive = false,
 }) {
   if (!q || !Array.isArray(q.asks) || !Number.isFinite(budgetUsd) || budgetUsd <= 0) return null;
   let shares = 0;
@@ -151,7 +156,7 @@ function planBudgetBuy({
   for (const level of q.asks) {
     const price = Number(level.price);
     if (!Number.isFinite(price) || price <= 0 || price >= 1) continue;
-    if (price > maxPrice + EPS) break;
+    if (maxPriceExclusive ? price >= maxPrice - EPS : price > maxPrice + EPS) break;
     const available = Number(availableDepth?.[level.price]?.available) || 0;
     if (available <= EPS) continue;
     const remainingBudget = budgetUsd - cost - entryFees;
@@ -535,9 +540,11 @@ class SupertrendStrategyBot extends CalibratedBot {
       availableDepth: this.tickState.depth[side]?.asks,
       budgetUsd: INITIAL_ENTRY_BUDGET_USD,
       fees,
+      maxPrice: INITIAL_ENTRY_PRICE_CAP,
+      maxPriceExclusive: true,
     });
     if (!plan) {
-      record.status = `Waiting for fresh visible ask depth to spend the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget; there is no price cap.`;
+      record.status = `Waiting for the signalled side to trade strictly below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} with enough fresh ask depth to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget before window close.`;
       return false;
     }
     if (plan.totalSpend > account.cash + EPS) {
@@ -903,6 +910,7 @@ class SupertrendStrategyBot extends CalibratedBot {
 SupertrendStrategyBot.STRATEGY = STRATEGY;
 SupertrendStrategyBot.STARTING_CAPITAL = STARTING_CAPITAL;
 SupertrendStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+SupertrendStrategyBot.PREVIOUS_CURRENT_RESET_REQUEST_ID = PREVIOUS_CURRENT_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID = PREVIOUS_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID = PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_STRATEGY_ID = PREVIOUS_STRATEGY_ID;
@@ -915,6 +923,7 @@ SupertrendStrategyBot.RESET_MODE = 'archive_reset';
 SupertrendStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 SupertrendStrategyBot.INITIAL_ENTRY_BUDGET_USD = INITIAL_ENTRY_BUDGET_USD;
 SupertrendStrategyBot.INITIAL_ENTRY_DELAY_MS = INITIAL_ENTRY_DELAY_MS;
+SupertrendStrategyBot.INITIAL_ENTRY_PRICE_CAP = INITIAL_ENTRY_PRICE_CAP;
 SupertrendStrategyBot.planBudgetBuy = planBudgetBuy;
 SupertrendStrategyBot.WINDOW_MS = WINDOW_MS;
 SupertrendStrategyBot.feeSchedule = feeSchedule;

@@ -128,7 +128,7 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Entry budget</label><strong>$150 all-in</strong></div>
+    <div class="metric"><label>Entry budget / ask limit</label><strong>$150 · &lt;$0.30</strong></div>
     <div class="metric"><label>Supertrend</label><strong id="signalMode">—</strong></div>
   </section>
 
@@ -150,7 +150,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">Wait 5 seconds after window open. Use $150 all-in including fees for the initial entry. No price cap; no adds or sells after a signal flip.</div>
+    <div id="observationNote" class="notice">Wait 5 seconds after window open. Use $150 all-in only when the full buy is strictly below $0.30; otherwise wait until the window ends. No adds or sells after a signal flip.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -167,7 +167,7 @@
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-       <div class="stat"><span>Entry execution</span><b>$150 incl. fees · after 5s</b></div>
+       <div class="stat"><span>Entry execution</span><b>$150 incl. fees · ask &lt;$0.30 · after 5s</b></div>
       <div class="stat"><span>Window exits</span><b id="exitRule">Hold to resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
@@ -198,7 +198,7 @@
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 10-second Binance BTCUSDT candles aggregated from 10 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use $150 all-in including fees on the active 10-second Supertrend side. There is no entry-price cap.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use $150 all-in including fees on the active 10-second Supertrend side only when every ask used is strictly below $0.30. If the full budget cannot fill below the cap, wait for that side to qualify; do not buy above the cap.</small></div></div>
          <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 10-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
         <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep the initial position open to official market resolution. The bot makes no recovery entries and does not add a profit target.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 10-second OHLC, all 10 constituent 1-second bars, and feed/decision times.</small></div></div>
@@ -363,7 +363,7 @@
           ?'No additional buys or sells after a signal flip · hold the initial position to resolution'
           :Number(w.secondsElapsed)<5
         ?`Wait ${5-Number(w.secondsElapsed)}s after window open · then use $150 all-in including fees`
-            :'Initial entry · $150 all-in including fees · no entry-price cap';
+            :'Initial entry · wait for full $150 all-in fill with every ask below $0.30 · window close ends the wait';
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?`${st.signal|| (st.direction==='UP'?'BUY':'SELL')} · ${st.direction}`:'WAITING FOR ATR';
