@@ -130,21 +130,21 @@ function fixture({ now = WINDOW_START + 1_000, eligible = WINDOW_START } = {}) {
   };
 }
 
-test('strategy metadata specifies a five-second wait and one $150 all-in initial entry', () => {
+test('strategy metadata specifies a five-second wait, $150 all-in budget, and no price cap', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 9);
+  assert.equal(STRATEGY.version, 10);
   assert.equal(STRATEGY.chartTimeframe, '30s');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
   assert.equal(STRATEGY.maxEntriesPerWindow, 1);
   assert.equal(STRATEGY.initialEntryBudgetUsd, 150);
   assert.equal(STRATEGY.initialEntryDelayMs, 5_000);
-  assert.equal(STRATEGY.initialEntryPriceCap, 0.50);
+  assert.equal(STRATEGY.initialEntryPriceCap, undefined);
   assert.match(STRATEGY.entryRule, /at least 5 seconds/);
   assert.match(STRATEGY.entryRule, /\$150 total budget including fees/);
-  assert.match(STRATEGY.entryRule, /at or below \$0\.50/);
+  assert.match(STRATEGY.entryRule, /no price cap/);
   assert.equal(STRATEGY.recoverySizing, undefined);
   assert.match(STRATEGY.flipRule, /Do not sell or add positions/);
   assert.match(STRATEGY.flipRule, /initial position unchanged/);
@@ -174,20 +174,23 @@ test('waits five seconds, then spends the $150 all-in budget at the signal price
   assert.equal(position.totalSpend, 150);
   assert.equal(position.entryTick.at, WINDOW_START + 5_000);
   assert.equal(position.entryTick.orderType, 'PAPER_MARKET_FOK');
+  assert.deepEqual(f.bot.accounts['5m'].entryPriceStats.UP,
+    { shares: 375, cost: 150, entries: 1 });
+  assert.deepEqual(f.bot.accounts['5m'].entryPriceStats.DOWN,
+    { shares: 0, cost: 0, entries: 0 });
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].initialSignal, 'UP');
   assert.equal(f.bot.snapshot().supertrend.direction, 'UP');
 });
 
-test('waits above $0.50, then uses the full all-in budget once the ask returns to the cap', () => {
+test('enters after the five-second wait even when the ask is above $0.50', () => {
   const f = fixture();
-  f.tick(WINDOW_START + 5_000, { upQuote: { bid: 0.54, ask: 0.55, size: 1_000 } });
+  f.tick(WINDOW_START + 4_999, { upQuote: { bid: 0.74, ask: 0.75, size: 250 } });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].status, /above the \$0\.50 initial-entry cap; waiting for price to fall/);
 
-  f.tick(WINDOW_START + 6_000, { upQuote: { bid: 0.49, ask: 0.50, size: 500 } });
+  f.tick(WINDOW_START + 5_000, { upQuote: { bid: 0.74, ask: 0.75, size: 250 } });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.50);
-  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.75);
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 200);
   assert.equal(f.bot.accounts['5m'].positions[0].totalSpend, 150);
 });
 
@@ -315,7 +318,7 @@ test('strategy version upgrade preserves the paper ledger, open positions, and r
   const sourceAccount = original.bot.accounts['5m'];
   const saved = {
     strategyId: SupertrendStrategyBot.STRATEGY.id,
-    strategyVersion: 8,
+    strategyVersion: 9,
     historyResetRequestId: SupertrendStrategyBot.RESET_REQUEST_ID,
     accounts: structuredClone(original.bot.accounts),
     events: structuredClone(original.bot.events),
@@ -330,6 +333,7 @@ test('strategy version upgrade preserves the paper ledger, open positions, and r
       clearPending: false,
     },
   };
+  delete saved.accounts['5m'].entryPriceStats;
   const restored = fixture();
   restored.bot.restoreLedger(saved);
 
@@ -337,6 +341,7 @@ test('strategy version upgrade preserves the paper ledger, open positions, and r
   assert.deepEqual(restored.bot.accounts['5m'].positions.map((position) => position.id),
     sourceAccount.positions.map((position) => position.id));
   assert.deepEqual(restored.bot.accounts['5m'].history, sourceAccount.history);
+  assert.deepEqual(restored.bot.accounts['5m'].entryPriceStats, sourceAccount.entryPriceStats);
   assert.deepEqual(restored.bot.ledgerReset, saved.ledgerReset);
   assert.equal(restored.bot.dirty, true);
 });
@@ -350,10 +355,12 @@ test('dashboard state exposes only active 30s signals and the active paper accou
   assert.equal(snapshot.supertrend.timeframe, '30s');
   assert.equal(snapshot.supertrend.atrLength, 10);
   assert.equal(snapshot.supertrend.factor, 3);
-  assert.equal(snapshot.strategy.initialEntryPriceCap, 0.50);
+  assert.equal(snapshot.strategy.initialEntryPriceCap, undefined);
   assert.equal(snapshot.strategy.initialEntryBudgetUsd, 150);
   assert.equal(snapshot.strategy.initialEntryDelayMs, 5_000);
-  assert.equal(snapshot.strategy.version, 9);
+  assert.equal(snapshot.strategy.version, 10);
+  assert.deepEqual(snapshot.accounts['5m'].entryPriceStats.UP,
+    { shares: 375, cost: 150, entries: 1 });
   assert.ok(snapshot.supertrend.candles.length > 0);
   assert.ok(snapshot.supertrend.signals.some((signal) => signal.signal === 'BUY'));
   assert.equal(snapshot.supertrend.signals.find((signal) => signal.signal === 'BUY').closed, true);

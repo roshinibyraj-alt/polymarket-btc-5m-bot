@@ -80,13 +80,15 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   for (const text of [/BTC paper bot/, /ACTIVE PAPER ACCOUNT · 30s/,
     /Active 30-second Supertrend chart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 30-second Binance BTCUSDT candles/, /BUY means UP; SELL means DOWN/,
-    /Wait 5 seconds after the 5-minute window opens/, /\$150 total budget including fees/,
-    /at or below \$0\.50/, /Do not sell or add positions/, /no recovery entries/i,
+    /Wait 5 seconds after the 5-minute window opens/, /\$150 all-in including fees/,
+    /There is no entry-price cap/, /Do not sell or add positions/, /no recovery entries/i,
+    /UP average entry/, /DOWN average entry/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
     assert.match(html, text);
   }
   for (const text of [/30-second warm-up/, /five-tick mean/, /at or below \$0\.40/,
+    /at or below \$0\.50/,
     /Multiple \$100 all-in/, /recovery ladder/, /momentum state/]) assert.doesNotMatch(html, text);
   assert.match(html, /UP · LIVE BID \/ ASK/);
   assert.match(html, /DOWN · LIVE BID \/ ASK/);
@@ -107,6 +109,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
   const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length, 'dashboard IDs are unique');
   const elements = new Map(ids.map((id) => [id, {
     id,
     textContent: '',
@@ -140,7 +143,25 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
     accounts: {
       '5m': {
         settledBalance: 10_000, realizedPnl: 0, wins: 0, losses: 0,
-        positions: [], history: [], totalClosed: 0, equity: 10_000, equityCurve: [],
+        positions: [{
+          id: 'open-up',
+          side: 'UP',
+          status: 'OPEN',
+          shares: 200,
+          initialShares: 200,
+          entryPrice: 0.75,
+          unrealizedPnl: 0,
+          mark: { bid: 0.41 },
+        }],
+        history: [
+          { id: 'closed-up', side: 'UP', status: 'RESOLVED', shares: 100, initialShares: 100, entryPrice: 0.50, pnl: 2 },
+          { id: 'closed-down', side: 'DOWN', status: 'RESOLVED', shares: 10, initialShares: 10, entryPrice: 0.70, pnl: -1 },
+        ],
+        entryPriceStats: {
+          UP: { shares: 400, cost: 210, entries: 10 },
+          DOWN: { shares: 10, cost: 7, entries: 1 },
+        },
+        totalClosed: 2, equity: 10_001, equityCurve: [],
       },
     },
     currentWindow: {
@@ -150,11 +171,11 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       secondsElapsed: 30,
       secondsRemaining: 270,
       entriesOpen: true,
-      status: 'Bought 333.33 UP shares for $150.00 all-in at or below $0.50 · holding to resolution.',
+      status: 'Bought 200.00 UP shares for $150.00 all-in · holding to resolution.',
       signalAtOpen: 'UP',
       activeSignal: 'UP',
-      entryCount: 1,
-      audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', shares: 333.33, entryPrice: 0.45, fees: 0, totalSpend: 150 }],
+        entryCount: 1,
+        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', shares: 200, entryPrice: 0.75, fees: 0, totalSpend: 150 }],
       intraWindowFlip: false,
     },
     supertrend: {
@@ -196,6 +217,8 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.equal(elements.get('signalMode').textContent, 'BUY · UP');
   assert.equal(elements.get('summaryTitle').textContent, 'ACTIVE PAPER ACCOUNT · 30s');
   assert.equal(elements.get('summarySignal').textContent, 'BUY · UP');
+  assert.equal(elements.get('avgUpEntry').textContent, '$0.525');
+  assert.equal(elements.get('avgDownEntry').textContent, '$0.700');
   assert.equal(elements.has('accountTabShadow'), false);
   assert.equal(elements.get('activeSignal').textContent, 'BUY → UP');
   assert.equal(elements.get('upMid').textContent, '$0.950 / $0.960');
@@ -218,6 +241,15 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   await refreshInterval();
   assert.equal(elements.get('upMid').textContent, '$0.930 / $0.940');
   assert.equal(elements.get('downMid').textContent, '$0.060 / $0.070');
+  delete state.accounts['5m'].entryPriceStats;
+  await refreshInterval();
+  assert.equal(elements.get('avgUpEntry').textContent, '$0.667');
+  assert.equal(elements.get('avgDownEntry').textContent, '$0.700');
+  state.accounts['5m'].positions = [];
+  state.accounts['5m'].history = [];
+  await refreshInterval();
+  assert.equal(elements.get('avgUpEntry').textContent, '—');
+  assert.equal(elements.get('avgDownEntry').textContent, '—');
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

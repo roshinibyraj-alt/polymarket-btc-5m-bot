@@ -30,12 +30,16 @@ test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
-test('dashboard explains the five-second wait, $150 all-in cap, and no flip trades', () => {
+test('dashboard explains the five-second wait, uncapped $150 all-in entry, and no flip trades', () => {
   assert.match(html, /Wait 5 seconds after the 5-minute window opens/);
-  assert.match(html, /\$150 total budget including fees/);
-  assert.match(html, /at or below \$0\.50/);
+  assert.match(html, /\$150 all-in including fees/);
+  assert.match(html, /There is no entry-price cap/);
   assert.match(html, /Do not sell or add positions/);
   assert.match(html, /no recovery entries/);
+  assert.match(html, /UP average entry/);
+  assert.match(html, /DOWN average entry/);
+  assert.match(html, /shares\+=amount;cost\+=amount\*entry/);
+  assert.doesNotMatch(html, /at or below \$0\.50/);
   assert.match(html, /legacy recovery bet/);
   assert.doesNotMatch(html, /sell only when full exit is net profitable|flip closes only at positive net P&amp;L/);
 });

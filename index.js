@@ -10,8 +10,10 @@ const startServer = require('./server');
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
+const PREVIOUS_ACTIVE_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 const PAPER_LEDGER_FILENAME = SupertrendStrategyBot.PAPER_LEDGER_FILENAME;
 const CONFIRMED_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_RESET_COUNTS;
+const RESET_MODE = SupertrendStrategyBot.RESET_MODE;
 // The older strategy's ledger (with its own archives and temp files).
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
@@ -24,7 +26,7 @@ function countArchivedOpenPositions(oldState) {
   return positions.filter((position) => {
     const status = String(position?.status || 'OPEN').toUpperCase();
     const remainingShares = Number(position?.remainingShares ?? position?.shares ?? 1);
-    return ['OPEN', 'PENDING_RESOLUTION'].includes(status)
+    return ['OPEN', 'PENDING_RESOLUTION', 'AWAITING_RESOLUTION'].includes(status)
       && Number.isFinite(remainingShares) && remainingShares > 1e-7;
   }).length;
 }
@@ -218,9 +220,16 @@ async function permanentlyClearAndStartFresh(bot, store, details) {
 // The only existing ledger this reset may overwrite.
 function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
-  return saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
-    && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID
-    && Array.isArray(account?.positions) && Array.isArray(account?.history);
+  const previousStrategyLedger = saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
+    && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID;
+  const previousActiveSupertrendLedger = saved?.strategyId === STRATEGY.id
+    && saved.historyResetRequestId === PREVIOUS_ACTIVE_RESET_REQUEST_ID;
+  const ledgerShapeIsValid = Number(account?.initialCapital) === STRATEGY.startingCapital
+    && Number.isFinite(Number(account?.cash)) && Number(account.cash) >= 0
+    && Array.isArray(account?.positions)
+    && Array.isArray(account?.history)
+    && Array.isArray(account?.equityCurve);
+  return (previousStrategyLedger || previousActiveSupertrendLedger) && ledgerShapeIsValid;
 }
 
 // Runs to completion before the bot starts. Existing history is reset only with
@@ -271,7 +280,8 @@ async function initializeLedger(bot, store, stateDir, approval) {
       return;
     }
     const resetDetails = {
-      previousRequestId: PREVIOUS_RESET_REQUEST_ID,
+      previousRequestId: saved.historyResetRequestId,
+      previousStrategyId: saved.strategyId,
       clearedClosed: counts.previousClosed,
       clearedOpen: counts.previousOpen,
     };
@@ -368,7 +378,9 @@ module.exports = {
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_ACTIVE_RESET_REQUEST_ID,
   CONFIRMED_RESET_COUNTS,
+  RESET_MODE,
   countCurrentOpenPositions,
   PREVIOUS_STRATEGY_ID: SupertrendStrategyBot.PREVIOUS_STRATEGY_ID,
   CLEAR_APPROVAL,

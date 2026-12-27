@@ -23,6 +23,59 @@
     .chart{width:100%;height:150px;display:block;background:#0b1826;border:1px solid var(--line);border-radius:11px}.foot{color:var(--muted);font-size:10px;text-align:center;padding:5px 2px 10px}.reset{font-size:10px;color:var(--muted);margin-top:8px;overflow-wrap:anywhere}
     .accountShell{padding:9px;border-color:#36536d}.accountSummary{padding:13px;border:1px solid #31556b;border-radius:13px;background:linear-gradient(145deg,#123032,#102033)}.accountHeading{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.accountTitle{font-size:12px;font-weight:1000;letter-spacing:.07em}.accountSubtitle{font-size:11px;color:var(--muted);margin-top:4px}.accountSignalRow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:11px 0 9px}.accountSignal label,.summaryMetric label{display:block;color:var(--muted);font-size:10px;font-weight:950;text-transform:uppercase;letter-spacing:.06em}.accountSignal strong{display:block;font-size:clamp(23px,6vw,30px);font-weight:1000;line-height:1.1;margin-top:4px}.positionCount{text-align:right;white-space:nowrap}.positionCount strong{display:block;font-size:18px;margin-top:4px}.summaryMetrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.summaryMetric{min-width:0;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.summaryMetric strong{display:block;margin-top:3px;font-size:clamp(17px,4.7vw,22px);font-weight:1000;overflow-wrap:anywhere}.summaryRecord{font-size:11px;color:var(--muted);margin-top:9px}.summaryPositions{margin-top:8px;padding:9px 10px;border-radius:10px;background:#091723aa;border:1px solid #3a586c}.summaryPosition{display:flex;justify-content:space-between;gap:8px;padding:4px 0;font-size:12px}.summaryPosition+.summaryPosition{border-top:1px solid #ffffff18}.summaryPosition b{font-weight:950}.summaryPosition span{color:var(--muted);text-align:right}.windowQuick .windowLine{display:flex;justify-content:space-between;align-items:center;gap:8px}.windowQuick h2{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:62vw}.windowQuick .quickClock{font-size:12px;color:var(--muted);margin-top:4px}.quickQuotes{margin-top:9px}.quickQuotes .side{padding:9px}.quickQuotes .price{font-size:clamp(20px,5vw,26px)}.quickQuotes .detail{font-size:10px}.advanced{margin-top:10px}.advanced>summary{padding:14px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(150deg,var(--panel2),var(--panel));font-size:14px}.advanced[open]>summary{border-radius:14px 14px 0 0;margin-bottom:8px}.advancedBody>.card{margin-bottom:9px}.advanced .foot{margin-top:5px}
     @media(min-width:650px){main{padding:22px 18px 38px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.card{padding:15px}.chart{height:180px}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.accountShell{padding:11px}.accountSummary{padding:17px}.summaryMetrics{grid-template-columns:repeat(4,minmax(0,1fr))}.windowQuick h2{max-width:480px}}
+    :root{color-scheme:light;--bg:#edf1eb;--panel:#fbfcf8;--panel2:#f5f8f2;--line:#d6dfd7;--text:#1b302e;--muted:#617572;--green:#16765d;--red:#b64f53;--amber:#94661b;--blue:#356b91;--purple:#77578b;--active:#147c72}
+    body{background:radial-gradient(ellipse at 12% -15%,#d5e6dc 0,var(--bg) 54%);color:var(--text);font:550 14px/1.5 ui-sans-serif,system-ui,-apple-system,sans-serif;letter-spacing:-.01em}
+    main{max-width:900px;padding:14px 12px 34px}
+    .top{margin:3px 2px 14px;align-items:center}
+    h1{font-family:Georgia,"Times New Roman",serif;font-size:clamp(28px,7vw,38px);font-weight:700;letter-spacing:-.055em;color:#193632}
+    h2{font-size:15px;font-weight:850;letter-spacing:-.02em}h3{font-size:10px;font-weight:850}
+    .sub{font-size:11px;letter-spacing:.01em}
+    .topBadges{flex-direction:row;align-items:center;gap:5px}
+    .badge{background:#f7faf6;border-color:#d4dfd6;color:#536c66;padding:5px 8px;font-size:9px;letter-spacing:.07em}
+    .badge.good{background:#e7f3ec;color:#176c53;border-color:#acd0bb}.badge.warn{background:#fbf3df;color:#8d681d;border-color:#e7d6a8}.badge.bad{background:#f9e9e8;color:#a94449;border-color:#e2b9b5}
+    .card{background:var(--panel);border:1px solid var(--line);border-radius:15px;padding:13px;margin-bottom:10px;box-shadow:0 5px 17px #28473a0b}
+    .metrics{gap:7px;margin-bottom:10px}.metric,.stat,.side{background:#f4f7f2;border-color:#dce4dc}
+    .metric{border-radius:11px;padding:10px}.metric label,.summaryMetric label,.accountSignal label{font-size:9px;letter-spacing:.08em;color:#6b807b}
+    .metric strong{font-size:clamp(16px,4.4vw,21px);color:#203b37}
+    .notice{background:#f3f7f3;border-color:#dce4dc;color:#38524d;font-size:11px}
+    .notice.warn{background:#fbf5e6;border-color:#e9d9b3;color:#745d2d}.notice.good{background:#eaf4ed;border-color:#c6ddce;color:#315d49}
+    .accountShell{background:#f8fbf7;border-color:#cad9ce;padding:9px}
+    .accountSummary{background:linear-gradient(145deg,#e8f2eb,#f8fbf7);border:1px solid #c9dbcf;padding:13px}
+    .accountTitle{font-size:9px;font-weight:950;letter-spacing:.11em;color:#527067}
+    .accountSubtitle{font-size:10px}
+    .accountSignalRow{padding:13px 0 11px}
+    .accountSignal strong{font-family:Georgia,"Times New Roman",serif;font-size:clamp(26px,7vw,34px);letter-spacing:-.04em}
+    .positionCount strong{font-family:inherit;font-size:21px}
+    .summaryMetrics{gap:6px}
+    .summaryMetric{background:#f9fbf8;border-color:#d7e2d9;border-radius:9px;padding:9px}
+    .summaryMetric strong{font-size:clamp(16px,4.5vw,21px);color:#1e3934}
+    .summaryRecord{font-size:10px}
+    .summaryPositions{background:#f8faf7;border-color:#dce5dc}
+    .summaryPosition{font-size:11px}.summaryPosition b{font-weight:850}
+    .windowQuick{border-top:3px solid #338372}
+    .windowQuick h2{max-width:65vw;font-size:14px}
+    .windowQuick .quickClock{font-size:11px}
+    .quickQuotes{margin-top:10px}
+    .side{border-radius:11px;padding:10px}
+    .side h3{letter-spacing:.08em}
+    .price{font-variant-numeric:tabular-nums;font-weight:850;letter-spacing:-.04em}
+    .detail{font-size:10px}
+    .grid{gap:6px}.stat{border-radius:9px;padding:8px;font-size:10px}
+    .stat b{font-size:11px;font-variant-numeric:tabular-nums}
+    .progress{background:#e2e9e1;border-color:#d5dfd6}.progress i{background:#338b72;transition:width .2s}
+    .row{border-bottom-color:#e0e7e0;padding:9px 0}
+    .rowMain b{font-size:11px}.rowMain small{font-size:10px}
+    .empty{font-size:11px}
+    .chart{height:160px;background:#f5f8f4;border-color:#dce4dc}
+    details>summary:after{color:#53746b}
+    .advanced{margin-top:11px}
+    .advanced>summary{background:#e3ebe4;border-color:#d0dcd2;border-radius:11px;padding:13px;font-size:12px;color:#35544c}
+    .advanced[open]>summary{border-radius:11px;margin-bottom:10px}
+    .advancedBody>.card{margin-bottom:10px}
+    .foot{font-size:9px;letter-spacing:.08em}
+    .reset{font-size:10px}
+    @media(max-width:380px){main{padding-left:9px;padding-right:9px}.card{padding:10px}.top{align-items:flex-start}.topBadges{flex-direction:column;align-items:flex-end}.accountSignalRow{gap:4px}.summaryMetric{padding:8px}.summaryMetrics{gap:5px}.quickQuotes .side{padding:8px}.quickQuotes .price{font-size:20px}}
+    @media(min-width:650px){.summaryMetrics{grid-template-columns:repeat(4,minmax(0,1fr))}.chart{height:190px}.accountSummary{padding:17px}}
   </style>
 </head>
 <body>
@@ -47,6 +100,10 @@
         <div class="summaryMetric"><label>Available cash</label><strong id="summaryCash">—</strong></div>
         <div class="summaryMetric"><label>Realized net</label><strong id="summaryRealized">—</strong></div>
         <div class="summaryMetric"><label>Open P&amp;L</label><strong id="summaryOpenPnl">—</strong></div>
+      </div>
+      <div id="averageEntries" class="summaryPositions" style="margin-top:7px">
+        <div class="summaryPosition"><b>UP average entry · all windows</b><span id="avgUpEntry">—</span></div>
+        <div class="summaryPosition"><b>DOWN average entry · all windows</b><span id="avgDownEntry">—</span></div>
       </div>
       <div id="summaryRecord" class="summaryRecord">0 closed trades · 0 wins · 0 losses</div>
       <div id="summaryPositions" class="summaryPositions"><div class="empty">No open positions</div></div>
@@ -93,7 +150,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">Wait 5 seconds after window open. Then use a $150 all-in initial entry at or below $0.50; signal flips do not add or sell positions.</div>
+    <div id="observationNote" class="notice">Wait 5 seconds after window open. Use $150 all-in including fees for the initial entry. No price cap; no adds or sells after a signal flip.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -110,7 +167,7 @@
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-      <div class="stat"><span>Entry execution</span><b>$150 all-in · ≤ $0.50 · after 5s</b></div>
+       <div class="stat"><span>Entry execution</span><b>$150 incl. fees · after 5s</b></div>
       <div class="stat"><span>Window exits</span><b id="exitRule">Hold to resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
@@ -141,8 +198,8 @@
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 30-second Binance BTCUSDT candles aggregated from 30 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use a $150 total budget including fees on the active 30-second Supertrend side. Every ask used must be at or below $0.50, and full budget depth must be visible; otherwise wait while the signal remains active.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 30-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use $150 all-in including fees on the active 30-second Supertrend side. There is no entry-price cap.</small></div></div>
+         <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 30-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
         <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep the initial position open to official market resolution. The bot makes no recovery entries and does not add a profit target.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 30-second OHLC, all 30 constituent 1-second bars, and feed/decision times.</small></div></div>
       </div>
@@ -223,6 +280,27 @@
   function renderAccountSummary(s){
     const hold=s.resetHold,account=s.accounts?.['5m']||{},indicator=s.supertrend||{};
     const positions=hold?(hold.activeOpenPositions||[]):(account.positions||[]);
+    const ledgerEntries=[...(account.positions||[]),...(account.history||[])];
+    const averageEntry=side=>{
+      if(hold)return null;
+      const stored=account.entryPriceStats?.[side];
+      if(stored){
+        const shares=n(stored.shares),cost=n(stored.cost);
+        return shares>0&&cost!=null?cost/shares:null;
+      }
+      let shares=0,cost=0;
+      for(const p of ledgerEntries){
+        if(p.side!==side)continue;
+        const amount=n(p.initialShares)||n(p.shares)||n(p.remainingShares);
+        const entry=n(p.entryPrice);
+        if(amount==null||amount<=0||entry==null)continue;
+        shares+=amount;cost+=amount*entry;
+      }
+      return shares?cost/shares:null;
+    };
+    const upAverage=averageEntry('UP'),downAverage=averageEntry('DOWN');
+    $('avgUpEntry').textContent=upAverage==null?'—':price(upAverage);
+    $('avgDownEntry').textContent=downAverage==null?'—':price(downAverage);
     const direction=indicator.direction==='UP'||indicator.direction==='DOWN'?indicator.direction:null;
     $('summaryTitle').textContent='ACTIVE PAPER ACCOUNT · 30s';
     $('summarySubtitle').textContent=hold?'Saved ledger preserved · paper processing paused'
@@ -252,7 +330,7 @@
     $('summaryPositions').innerHTML=positions.length?positions.slice(0,2).map(p=>{
       if(hold)return `<div class="summaryPosition"><b>${esc(p.side||'Position')} · ${Number(p.shares||p.remainingShares||0).toFixed(0)} shares</b><span>Saved · not loaded</span></div>`;
       const pnl=n(p.unrealizedPnl),mark=p.mark?.bid;
-      const details=[`Entry ${price(p.entryPrice)}`,mark==null?'mark pending':`bid ${price(mark)}`].join(' · ');
+      const details=[`Entry ${price(p.entryPrice)}`,`exposure ${money(Number(p.shares||0)*Number(p.entryPrice||0))}`,mark==null?'mark pending':`bid ${price(mark)}`].join(' · ');
       return `<div class="summaryPosition"><b>${esc(p.side)} · ${Number(p.shares||0).toFixed(0)} shares</b><span>${details} · ${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):`<div class="empty">${hold?'No saved open positions':'No open positions'}</div>`;
     if(positions.length>2)$('summaryPositions').insertAdjacentHTML('beforeend',`<div class="summaryRecord">+ ${positions.length-2} more positions in details</div>`);
@@ -284,8 +362,8 @@
         :w.entryCount>0
           ?'No additional buys or sells after a signal flip · hold the initial position to resolution'
           :Number(w.secondsElapsed)<5
-            ?`Wait ${5-Number(w.secondsElapsed)}s after window open · then use $150 all-in at or below $0.50`
-            :'Initial entry · $150 all-in only when the full visible ask-depth fill is at or below $0.50';
+        ?`Wait ${5-Number(w.secondsElapsed)}s after window open · then use $150 all-in including fees`
+            :'Initial entry · $150 all-in including fees · no entry-price cap';
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?`${st.signal|| (st.direction==='UP'?'BUY':'SELL')} · ${st.direction}`:'WAITING FOR ATR';

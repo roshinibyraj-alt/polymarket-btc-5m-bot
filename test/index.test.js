@@ -7,11 +7,14 @@ const os = require('node:os');
 const path = require('node:path');
 const {
   startApplication,
+  countArchivedOpenPositions,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
+  PREVIOUS_ACTIVE_RESET_REQUEST_ID,
   PREVIOUS_STRATEGY_ID,
   CONFIRMED_RESET_COUNTS,
+  RESET_MODE,
   CLEAR_APPROVAL,
   STRATEGY,
 } = require('../index');
@@ -38,6 +41,54 @@ const oldLedger = () => ({
   windowSchedules: {},
   shadowComparison: { status: 'COLLECTING', observedWindows: 48 },
   ledgerReset: { requestId: PREVIOUS_RESET_REQUEST_ID, clearPending: false },
+});
+
+const previousActiveLedger = () => ({
+  strategyId: STRATEGY.id,
+  strategyVersion: 9,
+  historyResetRequestId: PREVIOUS_ACTIVE_RESET_REQUEST_ID,
+  accounts: { '5m': {
+    initialCapital: 10_000,
+    cash: 9_700,
+    positions: [
+      {
+        id: 'pre-reset-open',
+        strategyId: STRATEGY.id,
+        side: 'UP',
+        status: 'OPEN',
+        shares: 200,
+        initialShares: 200,
+        cost: 150,
+        entryFees: 0,
+      },
+      {
+        id: 'pre-reset-awaiting',
+        strategyId: STRATEGY.id,
+        side: 'DOWN',
+        status: 'AWAITING_RESOLUTION',
+        shares: 200,
+        initialShares: 200,
+        cost: 150,
+        entryFees: 0,
+      },
+    ],
+    history: Array.from({ length: CONFIRMED_RESET_COUNTS.closed }, (_, index) => ({
+      id: `pre-reset-closed-${index + 1}`,
+      strategyId: STRATEGY.id,
+      side: index % 2 ? 'DOWN' : 'UP',
+      status: 'RESOLVED',
+      initialShares: 100,
+      shares: 100,
+      cost: 50,
+      entryFees: 0,
+    })),
+    equityCurve: [{ at: 1, equity: 10_000 }],
+    totalClosed: 355,
+  } },
+  events: [{ at: 1, message: 'previous active Supertrend ledger' }],
+  tradeSequence: 355,
+  windowSchedules: {},
+  ledgerReset: { requestId: PREVIOUS_ACTIVE_RESET_REQUEST_ID, mode: 'archive_reset' },
 });
 
 const currentSupertrendLedger = () => ({
@@ -88,11 +139,12 @@ const currentSupertrendLedger = () => ({
   shadowComparison: { status: 'COLLECTING' },
   ledgerReset: {
     requestId: CLEAR_APPROVAL,
-    mode: 'permanent_clear',
-    clearedClosed: 202,
-    clearedOpen: 0,
-    clearedShadowClosed: 1,
-    resetScope: 'active_and_shadow',
+    mode: 'archive_reset',
+    permanentClear: false,
+    clearedClosed: 355,
+    clearedOpen: 2,
+    archivedClosed: 355,
+    archivedOpen: 2,
     clearPending: false,
   },
 });
@@ -129,10 +181,18 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('active Supertrend strategy retains its original reset marker', () => {
   assert.equal(STRATEGY.id, 'btc5m-binance-30s-supertrend-v6');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261226-v3');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261227-v4');
+  assert.equal(PREVIOUS_ACTIVE_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261226-v3');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
-  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 202, open: 0 });
+  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 355, open: 2 });
+  assert.equal(RESET_MODE, 'archive_reset');
+});
+
+test('archive counts include positions waiting for official resolution', () => {
+  assert.equal(countArchivedOpenPositions({
+    accounts: { '5m': { positions: [{ id: 'awaiting', status: 'AWAITING_RESOLUTION', shares: 20 }] } },
+  }), 1);
 });
 
 test('profitable-flip strategy migration preserves the deployed v5 ledger and reset marker', () => withDirectory(async (directory, boot) => {
@@ -219,8 +279,10 @@ test('startup deletes legacy shadow state while preserving the active paper ledg
     'threeMinuteShadowSignals', 'shadowSchedules', 'shadowTradeSequence', 'shadowComparison',
   ]) assert.equal(saved[key], undefined, `${key} is removed from persisted state`);
   assert.equal(saved.ledgerReset.requestId, CLEAR_APPROVAL);
-  assert.equal(saved.ledgerReset.clearedClosed, 202);
-  assert.equal(saved.ledgerReset.clearedOpen, 0);
+  assert.equal(saved.ledgerReset.clearedClosed, 355);
+  assert.equal(saved.ledgerReset.clearedOpen, 2);
+  assert.equal(saved.ledgerReset.archivedClosed, 355);
+  assert.equal(saved.ledgerReset.archivedOpen, 2);
   assert.equal(saved.ledgerReset.clearedShadowClosed, undefined);
   assert.equal(saved.ledgerReset.resetScope, undefined);
   assert.equal((await fs.readdir(directory)).some((name) => name.includes('.archive-')), false);
@@ -234,12 +296,12 @@ test('previous strategy ledger is held and untouched without the exact reset app
     const bot = await boot(approval);
     assert.ok(bot.resetHold);
     assert.equal(bot.running, false);
-    assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [202, 0]);
+    assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [355, 2]);
     assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   }
 }));
 
-test('approved permanent reset clears the confirmed ledger and old BTC archives', () => withDirectory(async (directory, boot) => {
+test('approved archive reset preserves a copy and starts a fresh ledger', () => withDirectory(async (directory, boot) => {
   const priorLedger = oldLedger();
   await write(directory, priorLedger);
   const sideFiles = [
@@ -267,15 +329,71 @@ test('approved permanent reset clears the confirmed ledger and old BTC archives'
   assert.equal(ledgerAtScan.historyResetRequestId, CLEAR_APPROVAL);
   assert.deepEqual(ledgerAtScan.accounts['5m'], {
     initialCapital: 10_000, cash: 10_000, positions: [], history: [], equityCurve: [],
+    entryPriceStats: {
+      UP: { shares: 0, cost: 0, entries: 0 },
+      DOWN: { shares: 0, cost: 0, entries: 0 },
+    },
   });
   assert.equal(ledgerAtScan.shadowComparison, undefined);
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
-    ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen],
-   ['permanent_clear', true, 202, 0]);
+    ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen,
+    ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
+   ['archive_reset', false, 355, 2, 355, 2]);
+  assert.equal(ledgerAtScan.ledgerReset.previousStrategyId, PREVIOUS_STRATEGY_ID);
   assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
   assert.ok(ledgerAtScan.ledgerReset.clearCompletedAt);
+  const archiveName = `paper-ledger-archive-${CLEAR_APPROVAL}.json`;
+  assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, archiveName), 'utf8')), priorLedger);
   assert.deepEqual((await fs.readdir(directory)).sort(),
-    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME, unrelatedArchive].sort());
+    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME, unrelatedArchive, oldArchive, archiveName].sort());
+}));
+
+test('approved active-Supertrend reset archives the current ledger and clears only active state', () => withDirectory(async (directory, boot) => {
+  const priorLedger = previousActiveLedger();
+  await write(directory, priorLedger);
+  let ledgerAtScan;
+  const bot = await boot(CLEAR_APPROVAL, {
+    ...marketData,
+    getBtcMarket: async () => {
+      ledgerAtScan = await read(directory);
+      return null;
+    },
+  });
+  bot.stop();
+  while (bot.busy) await delay();
+  await bot.saveChain;
+
+  const archiveName = `paper-ledger-archive-${CLEAR_APPROVAL}.json`;
+  const archived = JSON.parse(await fs.readFile(path.join(directory, archiveName), 'utf8'));
+  assert.deepEqual(archived, priorLedger);
+  assert.equal(ledgerAtScan.strategyId, STRATEGY.id);
+  assert.equal(ledgerAtScan.strategyVersion, STRATEGY.version);
+  assert.equal(ledgerAtScan.historyResetRequestId, CLEAR_APPROVAL);
+  assert.deepEqual(ledgerAtScan.accounts['5m'], {
+    initialCapital: 10_000,
+    cash: 10_000,
+    positions: [],
+    history: [],
+    equityCurve: [],
+    entryPriceStats: {
+      UP: { shares: 0, cost: 0, entries: 0 },
+      DOWN: { shares: 0, cost: 0, entries: 0 },
+    },
+  });
+  assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
+    ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen,
+    ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
+  ['archive_reset', false, 355, 2, 355, 2]);
+  assert.equal(ledgerAtScan.ledgerReset.previousRequestId, PREVIOUS_ACTIVE_RESET_REQUEST_ID);
+  assert.equal(ledgerAtScan.ledgerReset.previousStrategyId, STRATEGY.id);
+  assert.equal(ledgerAtScan.ledgerReset.archiveName, archiveName);
+  assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
+
+  const saved = await read(directory);
+  assert.equal(saved.accounts['5m'].initialCapital, 10_000);
+  assert.equal(saved.accounts['5m'].cash, 10_000);
+  assert.deepEqual(saved.accounts['5m'].positions, []);
+  assert.deepEqual(saved.accounts['5m'].history, []);
 }));
 
 test('the reset approval is idempotent on restart and preserves new strategy trades', () => withDirectory(async (directory, boot) => {
@@ -303,7 +421,7 @@ test('the reset approval is idempotent on restart and preserves new strategy tra
     assert.equal(bot.resetHold, null);
     assert.equal(bot.accounts['5m'].cash, 9300);
     assert.equal(bot.accounts['5m'].history.length, 1);
-    assert.equal(bot.ledgerReset.clearedClosed, 202);
+    assert.equal(bot.ledgerReset.clearedClosed, 355);
   }
 }));
 
@@ -314,7 +432,7 @@ test('approved reset pauses without touching a ledger whose counts changed', () 
   const before = await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8');
   const bot = await boot(CLEAR_APPROVAL);
   assert.ok(bot.resetHold);
-  assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [203, 0]);
+  assert.deepEqual([bot.resetHold.previousClosed, bot.resetHold.previousOpen], [356, 2]);
   assert.match(bot.resetHold.reason, /Nothing was archived or reset/);
   assert.equal(await fs.readFile(path.join(directory, PAPER_LEDGER_FILENAME), 'utf8'), before);
   assert.deepEqual((await fs.readdir(directory)).sort(), [PAPER_LEDGER_FILENAME]);
