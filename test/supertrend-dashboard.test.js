@@ -30,6 +30,14 @@ test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
+test('dashboard explains the initial-only price cap and uncapped recovery sizing', () => {
+  assert.match(html, /entire visible ask-depth fill is at or below \$0\.40/);
+  assert.match(html, /without the \$0\.40 cap/);
+  assert.match(html, /Never sell positions intra-window/);
+  assert.match(html, /recovery target/);
+  assert.doesNotMatch(html, /sell only when full exit is net profitable|flip closes only at positive net P&amp;L/);
+});
+
 test('dashboard script parses and every direct DOM reference exists', () => {
   assert.doesNotThrow(() => new vm.Script(script));
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]));

@@ -34,11 +34,12 @@ const MAX_QUOTE_AGE_MS = 3_000;
 const MAX_CANDLE_AGE_MS = 15_000;
 const MAX_AUDIT_WINDOWS = 288;
 const TARGET_SHARES = 300;
+const INITIAL_ENTRY_PRICE_CAP = 0.40;
 const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 6,
+  version: 7,
   name: 'BTC 5m · Binance 30s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -50,16 +51,18 @@ const STRATEGY = Object.freeze({
   atrLength: DEFAULT_ATR_LENGTH,
   factor: DEFAULT_FACTOR,
   targetShares: TARGET_SHARES,
-  maxEntriesPerWindow: 1,
+  maxEntriesPerWindow: 10,
+  initialEntryPriceCap: INITIAL_ENTRY_PRICE_CAP,
+  recoverySizing: 'Size each opposite-signal entry so its net profit at resolution offsets the current window P&L deficit if that side wins; bounded by available paper cash and visible ask depth.',
   maxQuoteAgeMs: MAX_QUOTE_AGE_MS,
   maxCandleAgeMs: MAX_CANDLE_AGE_MS,
   executionOrderType: 'PAPER_MARKET_FOK',
-  exitOrderType: 'PAPER_MARKETABLE_SELL',
+  exitOrderType: 'OFFICIAL_MARKET_RESOLUTION',
   btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 30-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'At each 5-minute market open, buy exactly 300 shares of the direction from the latest completed Binance BTCUSDT 30-second Supertrend candle (BUY means UP; SELL means DOWN). Require fresh quotes and full visible ask depth.',
-  flipRule: 'If a completed 30-second candle prints the opposite Supertrend signal during the 5-minute window, sell the full open position only when the available bid depth produces positive net P&L after fees; otherwise keep holding. Do not open the new direction until the next 5-minute window.',
-  exitRule: 'A Supertrend flip exits only when the full position can be sold for positive net P&L after entry and exit fees. Otherwise hold to a later profitable opposite signal or official market resolution.',
+  entryRule: 'For the first entry in each eligible 5-minute window, buy exactly 300 shares in the current completed 30-second Supertrend direction only when the entire visible ask-depth fill is at or below $0.40. If not, wait while the signal remains active.',
+  flipRule: 'Do not sell on an intra-window signal change. When a new completed 30-second Supertrend signal changes direction after an entry, calculate a recovery buy on the newly signalled side without the $0.40 filter. Require fresh quotes and enough visible ask depth to fully size the recovery.',
+  exitRule: 'Keep all positions open through the 5-minute window and settle them at official market resolution. Recovery size is calculated to offset the current window loss if the newly signalled side wins; no extra profit target is added.',
   warning: 'PAPER ONLY. Supertrend signals can whipsaw, Binance is not the Polymarket Chainlink settlement source, and paper results do not guarantee profit.',
 });
 
@@ -85,13 +88,14 @@ function takerFee(shares, price, fees) {
   return Number((shares * fees.rate * Math.pow(price * (1 - price), fees.exponent)).toFixed(5));
 }
 
-function planFixedShareBuy({ quote: q, availableDepth, shares: targetShares, fees }) {
+function planFixedShareBuy({ quote: q, availableDepth, shares: targetShares, fees, maxPrice = Infinity }) {
   if (!q || q.bestAsk == null || !Number.isFinite(targetShares) || targetShares <= 0) return null;
   let shares = 0;
   let cost = 0;
   let entryFees = 0;
   const fills = [];
   for (const level of q.asks || []) {
+    if (Number(level.price) > maxPrice + EPS) break;
     const available = Number(availableDepth?.[level.price]?.available) || 0;
     if (available <= EPS) continue;
     const quantity = Math.min(targetShares - shares, available);
@@ -112,6 +116,51 @@ function planFixedShareBuy({ quote: q, availableDepth, shares: targetShares, fee
     entryPrice: cost / targetShares,
     fills,
   };
+}
+
+function planRecoveryBuy({ quote: q, availableDepth, requiredNetProfit, fees, maxSpend }) {
+  if (!q || !Array.isArray(q.asks) || !Number.isFinite(requiredNetProfit)
+    || requiredNetProfit <= EPS || !Number.isFinite(maxSpend) || maxSpend <= 0) return null;
+  let shares = 0;
+  let cost = 0;
+  let entryFees = 0;
+  let recoveredNet = 0;
+  const fills = [];
+  for (const level of q.asks) {
+    const price = Number(level.price);
+    if (!Number.isFinite(price) || price <= 0 || price >= 1) continue;
+    const available = Number(availableDepth?.[level.price]?.available) || 0;
+    if (available <= EPS) continue;
+    const feePerShare = fees.rate * Math.pow(price * (1 - price), fees.exponent);
+    const netProfitPerShare = 1 - price - feePerShare;
+    if (netProfitPerShare <= EPS) continue;
+    const remainingTarget = requiredNetProfit - recoveredNet;
+    const needed = Math.ceil((remainingTarget / netProfitPerShare - 1e-10) * 10_000) / 10_000;
+    const quantity = Math.min(available, needed);
+    if (quantity <= EPS) continue;
+    const fee = takerFee(quantity, price, fees);
+    const nextCost = cost + quantity * price;
+    const nextFees = entryFees + fee;
+    if (nextCost + nextFees > maxSpend + EPS) return null;
+    fills.push({ price, shares: quantity, fee });
+    shares += quantity;
+    cost = nextCost;
+    entryFees = nextFees;
+    recoveredNet += quantity - quantity * price - fee;
+    if (recoveredNet + EPS >= requiredNetProfit) {
+      return {
+        shares,
+        cost: Number(cost.toFixed(8)),
+        fees: Number(entryFees.toFixed(5)),
+        totalSpend: Number((cost + entryFees).toFixed(5)),
+        entryPrice: cost / shares,
+        fills,
+        requiredNetProfit: Number(requiredNetProfit.toFixed(8)),
+        projectedNetProfit: Number(recoveredNet.toFixed(8)),
+      };
+    }
+  }
+  return null;
 }
 
 function normalizeTrend(value) {
@@ -195,6 +244,9 @@ class SupertrendStrategyBot extends CalibratedBot {
         flipSignal: null,
         exitPending: false,
         entryCount: 0,
+        recoveryCount: 0,
+        lastEntrySignal: null,
+        initialEntryPositionId: null,
         audit: [],
       };
       const keys = Object.keys(this.windowSchedules).sort((a, b) => Number(b) - Number(a));
@@ -206,6 +258,9 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.intraWindowFlip = Boolean(schedule.intraWindowFlip);
     schedule.exitPending = Boolean(schedule.exitPending);
     schedule.entryCount = Number(schedule.entryCount) || 0;
+    schedule.recoveryCount = Number(schedule.recoveryCount) || 0;
+    schedule.lastEntrySignal ||= schedule.entrySignal || null;
+    schedule.initialEntryPositionId ||= schedule.entryPositionId || null;
     schedule.audit ||= [];
     schedule.initialized = Boolean(schedule.initialized);
     return schedule;
@@ -229,10 +284,9 @@ class SupertrendStrategyBot extends CalibratedBot {
       return `${event.signal} printed on the completed ${event.timeframe || ACTIVE_TIMEFRAME} BTC candle.`;
     }
     if (event.type === 'SUPERTREND_ENTRY') {
-      return `Bought ${event.shares} ${event.side} shares at the five-minute window open.`;
-    }
-    if (event.type === 'SUPERTREND_FLIP_EXIT') {
-      return `Sold ${event.sharesSold} ${event.side} after a profitable opposite Supertrend signal.`;
+      return event.entryType === 'RECOVERY'
+        ? `Bought ${Number(event.shares).toFixed(2)} ${event.side} recovery shares; modeled target $${Number(event.requiredNetProfit || 0).toFixed(2)}.`
+        : `Bought ${event.shares} ${event.side} initial shares under the $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} price cap.`;
     }
     if (event.type === 'RESOLUTION') {
       return `${event.side} resolved ${event.winner}; paper P&L ${Number(event.pnl) >= 0 ? '+' : ''}$${Number(event.pnl).toFixed(2)}.`;
@@ -342,8 +396,8 @@ class SupertrendStrategyBot extends CalibratedBot {
       && q.exchangeAt <= now + 1_000 && now - q.exchangeAt <= MAX_QUOTE_AGE_MS;
   }
 
-  currentPosition(windowStart) {
-    return this.accounts['5m'].positions.find((position) =>
+  currentPositions(windowStart) {
+    return this.accounts['5m'].positions.filter((position) =>
       Number(position.windowStart) === Number(windowStart));
   }
 
@@ -356,34 +410,34 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.initialized = true;
   }
 
-  planProfitableFlipExit(position, q, availableDepth) {
-    const fills = [];
-    let remaining = Number(position.shares);
-    let netProceeds = 0;
-    const fees = {
-      rate: Number(position.feeRate) || 0,
-      exponent: Number(position.feeExponent) || 1,
-    };
-    for (const level of q.bids || []) {
-      const available = Number(availableDepth?.[level.price]?.available) || 0;
-      if (available <= EPS || remaining <= EPS) continue;
-      const shares = Math.min(remaining, available);
-      const fee = takerFee(shares, level.price, fees);
-      const proceeds = shares * level.price - fee;
-      fills.push({ price: level.price, shares, fee, proceeds });
-      netProceeds += proceeds;
-      remaining -= shares;
+  projectedWindowPnl(account, windowStart, winningSide) {
+    let pnl = 0;
+    for (const trade of account.history || []) {
+      if (Number(trade.windowStart) === Number(windowStart)) {
+        pnl += Number(trade.pnl) || 0;
+      }
     }
-    if (remaining > EPS) {
-      return { enoughDepth: false, fills: [], projectedNetPnl: null };
+    for (const position of account.positions || []) {
+      if (Number(position.windowStart) !== Number(windowStart)) continue;
+      const payout = position.side === winningSide ? Number(position.shares) : 0;
+      pnl += payout
+        + (Number(position.proceeds) || 0)
+        - (Number(position.cost) || 0)
+        - (Number(position.entryFees ?? position.fees) || 0);
     }
-    const projectedNetPnl = Number((
-      Number(position.proceeds || 0)
-      + netProceeds
-      - Number(position.cost || 0)
-      - Number(position.entryFees || 0)
-    ).toFixed(8));
-    return { enoughDepth: true, fills, projectedNetPnl };
+    return Number(pnl.toFixed(8));
+  }
+
+  latestWindowEntrySide(schedule, account, windowStart) {
+    if (schedule.lastEntrySignal || schedule.entrySignal) {
+      return schedule.lastEntrySignal || schedule.entrySignal;
+    }
+    const trades = [
+      ...(account.history || []),
+      ...(account.positions || []),
+    ].filter((trade) => Number(trade.windowStart) === Number(windowStart))
+      .sort((a, b) => Number(a.openedAt) - Number(b.openedAt));
+    return trades.at(-1)?.side || null;
   }
 
   consider(timeframe, now) {
@@ -411,10 +465,15 @@ class SupertrendStrategyBot extends CalibratedBot {
     const latest = rows.at(-1) || null;
     const activeSignal = latest?.trend || null;
     const candleFresh = this.feedFresh(now);
-    const position = this.currentPosition(market.start);
+    const account = this.accounts['5m'];
+    const positions = this.currentPositions(market.start);
+    const lastEntrySignal = this.latestWindowEntrySide(schedule, account, market.start);
+    const hasWindowEntry = Boolean(lastEntrySignal)
+      || schedule.entryCount > 0
+      || account.history.some((trade) => Number(trade.windowStart) === Number(market.start));
 
     const entryWindowEligible = Number(market.start) >= this.firstEligibleWindowStart;
-    if (!entryWindowEligible && !position) {
+    if (!entryWindowEligible && !hasWindowEntry) {
       record.status = 'Waiting for the next full five-minute window after activation.';
       return;
     }
@@ -425,81 +484,107 @@ class SupertrendStrategyBot extends CalibratedBot {
       return;
     }
 
-    const oppositeSignalActive = position
-      && Number(latest.endAt) > Number(market.start)
-      && activeSignal !== position.side;
-    if (oppositeSignalActive) {
-      schedule.intraWindowFlip = true;
-      schedule.flipAt ||= Number(latest.endAt);
-      schedule.flipSignal ||= activeSignal === 'UP' ? 'BUY' : 'SELL';
-      schedule.exitSignalAt = Number(latest.endAt);
-      schedule.exitSignal = activeSignal === 'UP' ? 'BUY' : 'SELL';
-      this.tryFlipExit(position, market, now, schedule);
+    if (hasWindowEntry) {
+      if (!lastEntrySignal || activeSignal === lastEntrySignal) {
+        record.status = positions.length
+          ? `Holding ${positions.length} position(s) through resolution · waiting for a new Supertrend signal.`
+          : `Window entry already resolved or closed · waiting for a new Supertrend signal.`;
+        return;
+      }
+      const side = activeSignal;
+      const q = record.quotes[side];
+      if (!this.isFresh(q, market, side, now)) {
+        record.status = `New ${side} signal · waiting for a fresh book to size the recovery bet.`;
+        return;
+      }
+      const scenarioPnl = this.projectedWindowPnl(account, market.start, side);
+      const requiredNetProfit = Math.max(0, -scenarioPnl);
+      if (requiredNetProfit <= EPS) {
+        schedule.lastRecoveryCheck = {
+          at: now,
+          signal: side,
+          signalCandleEndAt: Number(latest.endAt),
+          scenarioPnl,
+          requiredNetProfit: 0,
+          result: 'NO_RECOVERY_NEEDED',
+        };
+        record.status = `New ${side} signal · no recovery stake is needed if ${side} wins this window.`;
+        return;
+      }
+      const fees = feeSchedule(market);
+      if (!fees) {
+        record.status = 'New signal · waiting for the market fee schedule before calculating recovery size.';
+        return;
+      }
+      this.tryEntry(market, side, latest, now, schedule, {
+        entryType: 'RECOVERY',
+        requiredNetProfit,
+        scenarioPnl,
+      });
       return;
     }
 
-    if (schedule.intraWindowFlip && !position) {
-      record.status = 'Supertrend flipped during this window; next entry waits for the next window.';
-      return;
-    }
-    if (position) {
-      position.exitPending = false;
-      if (position.status === 'EXIT_PENDING_SUPERTREND_FLIP') position.status = 'OPEN';
-      schedule.exitPending = false;
-      record.status = schedule.intraWindowFlip
-        ? `Holding ${position.side} · signal is back in line; exits require positive net P&L.`
-        : `Holding ${position.side} · Supertrend ${activeSignal}; exits require positive net P&L.`;
-      return;
-    }
     if (!entryWindowEligible) {
       record.status = 'Waiting for the next full five-minute window after activation.';
-      return;
-    }
-    if (schedule.entryPositionId) {
-      record.status = 'This window position is closed; next entry waits for the next window.';
       return;
     }
     if (!schedule.initialSignal) {
       record.status = 'No valid Supertrend signal at window open; waiting for the next window.';
       return;
     }
-    if (activeSignal !== schedule.initialSignal && latest.endAt > market.start) {
-      schedule.intraWindowFlip = true;
-      record.status = 'Supertrend changed before entry; next entry waits for the next window.';
-      return;
-    }
-    const side = schedule.initialSignal;
+    const side = activeSignal;
     const q = record.quotes[side];
     if (!this.isFresh(q, market, side, now)) {
-      record.status = `Waiting for a fresh ${side} book to buy 300 shares.`;
+      record.status = `Waiting for a fresh ${side} book before the initial entry.`;
       return;
     }
-    this.tryEntry(market, side, latest, now, schedule);
+    if (Number(q.bestAsk) > INITIAL_ENTRY_PRICE_CAP + EPS) {
+      record.status = `${side} ask ${Number(q.bestAsk).toFixed(2)} is above the $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} initial-entry cap; waiting for price to fall.`;
+      return;
+    }
+    this.tryEntry(market, side, latest, now, schedule, { entryType: 'INITIAL' });
     schedule.entryAttempted = true;
   }
 
-  tryEntry(market, side, indicator, now, schedule) {
+  tryEntry(market, side, indicator, now, schedule, {
+    entryType = 'INITIAL',
+    requiredNetProfit = 0,
+    scenarioPnl = 0,
+  } = {}) {
     const record = this.records['5m'];
     const account = this.accounts['5m'];
     const q = record.quotes[side];
     const fees = feeSchedule(market);
     if (!fees) {
       record.status = 'Waiting for the market fee schedule.';
-      return;
+      return false;
     }
-    const plan = planFixedShareBuy({
-      quote: q,
-      availableDepth: this.tickState.depth[side]?.asks,
-      shares: TARGET_SHARES,
-      fees,
-    });
+    const plan = entryType === 'RECOVERY'
+      ? planRecoveryBuy({
+        quote: q,
+        availableDepth: this.tickState.depth[side]?.asks,
+        requiredNetProfit,
+        fees,
+        maxSpend: account.cash,
+      })
+      : planFixedShareBuy({
+        quote: q,
+        availableDepth: this.tickState.depth[side]?.asks,
+        shares: TARGET_SHARES,
+        fees,
+        maxPrice: INITIAL_ENTRY_PRICE_CAP,
+      });
     if (!plan) {
-      record.status = `Waiting for full visible ask depth for ${TARGET_SHARES} shares.`;
-      return;
+      record.status = entryType === 'RECOVERY'
+        ? `Waiting for full visible ask depth and paper cash to cover the $${requiredNetProfit.toFixed(2)} recovery target.`
+        : `Waiting for full visible ask depth for ${TARGET_SHARES} shares at or below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)}.`;
+      return false;
     }
     if (plan.totalSpend > account.cash + EPS) {
-      record.status = 'Insufficient paper cash for the full 300-share entry.';
-      return;
+      record.status = entryType === 'RECOVERY'
+        ? 'Insufficient paper cash for the fully sized recovery bet.'
+        : 'Insufficient paper cash for the full 300-share initial entry.';
+      return false;
     }
     for (const fill of plan.fills) {
       this.tickState.depth[side].asks[fill.price].available -= fill.shares;
@@ -517,12 +602,20 @@ class SupertrendStrategyBot extends CalibratedBot {
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
       status: 'OPEN',
+      entryType,
       shares: plan.shares,
       initialShares: plan.shares,
       cost: plan.cost,
       initialCost: plan.cost,
       entryPrice: plan.entryPrice,
-      targetShares: TARGET_SHARES,
+      targetShares: entryType === 'INITIAL' ? TARGET_SHARES : plan.shares,
+      recoveryTarget: entryType === 'RECOVERY' ? {
+        requiredNetProfit: plan.requiredNetProfit,
+        projectedNetProfit: plan.projectedNetProfit,
+        scenarioPnlBefore: scenarioPnl,
+        scenarioPnlAfter: Number((scenarioPnl + plan.projectedNetProfit).toFixed(8)),
+        winningSide: side,
+      } : null,
       totalSpend: plan.totalSpend,
       feeRate: fees.rate,
       feeExponent: fees.exponent,
@@ -565,23 +658,43 @@ class SupertrendStrategyBot extends CalibratedBot {
     account.cash = Math.max(0, account.cash - plan.totalSpend);
     position.mark = this.mark(position, q, now);
     account.positions.unshift(position);
-    schedule.entryPositionId = position.id;
-    schedule.entryCount = 1;
-    schedule.entrySignal = side;
-    schedule.entryAt = now;
+    schedule.entryPositionId ||= position.id;
+    if (entryType === 'INITIAL') {
+      schedule.initialEntryPositionId = position.id;
+      schedule.entrySignal ||= side;
+      schedule.entryAt ||= now;
+    } else {
+      schedule.recoveryCount += 1;
+      schedule.lastRecoveryAt = now;
+      schedule.lastRecoveryRequiredNetProfit = plan.requiredNetProfit;
+      schedule.lastRecoveryScenarioPnl = scenarioPnl;
+    }
+    schedule.lastEntrySignal = side;
+    schedule.lastEntryAt = now;
+    schedule.entryCount += 1;
     schedule.exitPending = false;
-    record.status = `Bought 300 ${side} shares · holding for a profitable flip or resolution.`;
+    record.status = entryType === 'RECOVERY'
+      ? `Placed ${plan.shares.toFixed(2)} ${side} recovery shares · no price cap · holding to resolution.`
+      : `Bought 300 ${side} shares at or below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} · holding to resolution.`;
     this.audit(market.start, {
       type: 'SUPERTREND_ENTRY',
+      entryType,
       timeframe: ACTIVE_TIMEFRAME,
       at: now,
       side,
-      shares: TARGET_SHARES,
+      shares: plan.shares,
       entryPrice: plan.entryPrice,
       bestAsk: q.bestAsk,
       totalSpend: plan.totalSpend,
       fees: plan.fees,
       fills: plan.fills,
+      requiredNetProfit: plan.requiredNetProfit ?? null,
+      projectedNetProfit: plan.projectedNetProfit ?? null,
+      scenarioPnlBefore: entryType === 'RECOVERY' ? scenarioPnl : null,
+      scenarioPnlAfter: entryType === 'RECOVERY'
+        ? Number((scenarioPnl + plan.projectedNetProfit).toFixed(8))
+        : null,
+      priceCap: entryType === 'INITIAL' ? INITIAL_ENTRY_PRICE_CAP : null,
       signal: side === 'UP' ? 'BUY' : 'SELL',
       signalCandle: {
         startAt: Number(indicator.startAt),
@@ -604,83 +717,11 @@ class SupertrendStrategyBot extends CalibratedBot {
       feedUpdatedAt: Number(this.candleFeed?.updatedAt ?? this.candleFeed?.lastSuccessAt) || null,
       lotId: position.id,
     });
-    this.log(`Supertrend ${side === 'UP' ? 'BUY' : 'SELL'}: bought exactly ${TARGET_SHARES} ${side} shares in PAPER mode.`);
-  }
-
-  tryFlipExit(position, market, now, schedule) {
-    const record = this.records['5m'];
-    const q = record.quotes[position.side];
-    if (!this.isFresh(q, market, position.side, now)) {
-      schedule.exitPending = false;
-      position.exitPending = false;
-      if (position.status === 'EXIT_PENDING_SUPERTREND_FLIP') position.status = 'OPEN';
-      record.status = `Signal reversed · holding ${position.side} until a fresh book confirms a profitable full exit.`;
-      return;
-    }
-    const availableDepth = this.tickState.depth[position.side]?.bids || {};
-    const plan = this.planProfitableFlipExit(position, q, availableDepth);
-    position.mark = this.mark(position, q, now);
-    if (!plan.enoughDepth) {
-      schedule.exitPending = false;
-      position.exitPending = false;
-      if (position.status === 'EXIT_PENDING_SUPERTREND_FLIP') position.status = 'OPEN';
-      record.status = `Signal reversed · holding ${position.side}; not enough visible bids to verify a full profitable exit.`;
-      return;
-    }
-    if (plan.projectedNetPnl <= EPS) {
-      schedule.exitPending = false;
-      position.exitPending = false;
-      if (position.status === 'EXIT_PENDING_SUPERTREND_FLIP') position.status = 'OPEN';
-      record.status = `Signal reversed · holding ${position.side}; full exit would net ${plan.projectedNetPnl >= 0 ? '+' : '−'}$${Math.abs(plan.projectedNetPnl).toFixed(2)} after fees.`;
-      return;
-    }
-    const fills = [];
-    for (const fill of plan.fills) {
-      const depth = availableDepth[fill.price];
-      depth.available -= fill.shares;
-      position.shares -= fill.shares;
-      position.exitFees = Number((position.exitFees + fill.fee).toFixed(5));
-      position.fees = Number((position.fees + fill.fee).toFixed(5));
-      position.proceeds = Number((position.proceeds + fill.proceeds).toFixed(8));
-      this.accounts['5m'].cash += fill.proceeds;
-      fills.push({ ...fill, at: now });
-    }
-    position.sales.push(...fills);
-    position.exitTriggeredAt = now;
-    position.exitReason = 'SUPERTREND_FLIP_PROFIT';
     this.dirty = true;
-    if (position.shares <= EPS) {
-      position.shares = 0;
-      position.closedAt = now;
-      position.pnl = position.proceeds - position.cost - position.entryFees;
-      position.payout = position.proceeds;
-      position.exitPrice = (position.proceeds + position.exitFees) / position.initialShares;
-      position.status = 'CLOSED_ON_PROFITABLE_SUPERTREND_FLIP';
-      position.shares = position.initialShares;
-      position.mark = null;
-      const account = this.accounts['5m'];
-      account.positions = account.positions.filter((item) => item.id !== position.id);
-      account.history.unshift(position);
-      schedule.exitPending = false;
-      schedule.positionClosedAt = now;
-      record.status = `Sold ${position.initialShares} ${position.side} shares after a profitable Supertrend flip.`;
-      this.audit(market.start, {
-        type: 'SUPERTREND_FLIP_EXIT',
-        at: now,
-        side: position.side,
-        sharesSold: position.initialShares,
-        remainingShares: 0,
-        signal: schedule.exitSignal || schedule.flipSignal,
-        flipAt: schedule.exitSignalAt || schedule.flipAt,
-        proceeds: position.proceeds,
-        exitFees: position.exitFees,
-        pnl: position.pnl,
-        fills,
-        lotId: position.id,
-      });
-      this.log(`Profitable Supertrend flip sold ${position.initialShares} ${position.side} shares; paper net P&L $${position.pnl.toFixed(2)}.`);
-      return;
-    }
+    this.log(entryType === 'RECOVERY'
+      ? `Supertrend recovery ${side}: bought ${plan.shares.toFixed(2)} shares to cover a $${plan.requiredNetProfit.toFixed(2)} conditional recovery target in PAPER mode.`
+      : `Supertrend initial ${side}: bought exactly ${TARGET_SHARES} shares at or below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} in PAPER mode.`);
+    return true;
   }
 
   async settle(now) {
@@ -729,7 +770,8 @@ class SupertrendStrategyBot extends CalibratedBot {
     this.lastProcessedCandleEndAt = migratingTimeframe
       ? null
       : Number(saved.lastProcessedCandleEndAt) || null;
-    this.dirty = this.dirty || removingShadowData || migratingTimeframe;
+    this.dirty = this.dirty || removingShadowData || migratingTimeframe
+      || Number(saved?.strategyVersion) !== STRATEGY.version;
     if (removingShadowData) {
       this.log('Removed the retired shadow strategy data; the active paper ledger was preserved.');
     }
@@ -842,6 +884,8 @@ class SupertrendStrategyBot extends CalibratedBot {
       sourceBars: candle.sourceBars,
     }));
     const schedule = market ? this.windowSchedules[String(market.start)] : null;
+    const windowEntries = (schedule?.audit || []).filter((event) =>
+      event.type === 'SUPERTREND_ENTRY');
     const elapsedMs = market ? Math.max(0, now - Number(market.start)) : 0;
     const feed = {
       status: 'UNAVAILABLE',
@@ -882,14 +926,21 @@ class SupertrendStrategyBot extends CalibratedBot {
         end: Number(market.end),
         secondsElapsed: Math.floor(elapsedMs / 1000),
         secondsRemaining: Math.max(0, Math.ceil((Number(market.end) - now) / 1000)),
-        entriesOpen: !this.resetHold && Number(market.start) >= this.firstEligibleWindowStart
-          && now < Number(market.end),
+        entriesOpen: !this.resetHold && now < Number(market.end)
+          && (Number(market.start) >= this.firstEligibleWindowStart
+            || Number(schedule?.entryCount) > 0),
         status: record.status,
         targetShares: TARGET_SHARES,
+        initialEntryPriceCap: INITIAL_ENTRY_PRICE_CAP,
         signalAtOpen: schedule?.initialSignal || null,
         activeSignal: currentSignal?.trend || null,
         entryPositionId: schedule?.entryPositionId || null,
         entryCount: schedule?.entryCount || 0,
+        totalEntryShares: Number(windowEntries.reduce((sum, event) =>
+          sum + (Number(event.shares) || 0), 0).toFixed(4)),
+        recoveryCount: schedule?.recoveryCount || 0,
+        lastEntrySignal: schedule?.lastEntrySignal || schedule?.entrySignal || null,
+        lastRecoveryCheck: schedule?.lastRecoveryCheck || null,
         flipAt: schedule?.flipAt || null,
         flipSignal: schedule?.flipSignal || null,
         exitPending: schedule?.exitPending || false,

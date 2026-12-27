@@ -80,7 +80,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   for (const text of [/BTC paper bot/, /ACTIVE PAPER ACCOUNT · 30s/,
     /Active 30-second Supertrend chart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 30-second Binance BTCUSDT candles/, /BUY means UP; SELL means DOWN/,
-    /exactly 300/, /next five-minute window/,
+    /exactly 300/, /at or below \$0\.40/, /recovery buy/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
     assert.match(html, text);
@@ -93,7 +93,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   assert.doesNotMatch(html, /SHADOW|3-minute|threeMinuteShadow|shadowChart|shadowCapital/);
   assert.match(html, /quotePair\(quotes\.UP,sameWindow\)/);
   assert.match(html, /quotePair\(quotes\.DOWN,sameWindow\)/);
-  assert.match(html, /Signal flipped to/);
+  assert.match(html, /No intra-window selling/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</details>'), 'the detailed dashboard is a collapsible last section');
   assert.match(main.slice(main.lastIndexOf('<section')), /Current window audit[\s\S]*id="audit"/);

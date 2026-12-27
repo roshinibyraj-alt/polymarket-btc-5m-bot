@@ -93,7 +93,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">At each five-minute open, buy 300 shares on the active Supertrend side.</div>
+    <div id="observationNote" class="notice">Initial entry requires a signalled-side ask at or below $0.40; later signal flips use calculated recovery size.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -110,8 +110,8 @@
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-      <div class="stat"><span>Entry execution</span><b>Paper FOK · exactly 300</b></div>
-      <div class="stat"><span>Flip exit</span><b id="exitRule">Sell only for positive net P&amp;L</b></div>
+      <div class="stat"><span>Entry execution</span><b>Initial 300 · ≤ $0.40</b></div>
+      <div class="stat"><span>Window exits</span><b id="exitRule">Hold to resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
     <div class="sub" id="btcFeed">Binance BTCUSDT feed: waiting</div>
@@ -141,9 +141,9 @@
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 30-second Binance BTCUSDT candles aggregated from 30 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Window entry</b><small>At each new five-minute Polymarket window, buy exactly 300 shares in the active 30-second direction: BUY means UP; SELL means DOWN. Require fresh book data and full visible ask depth.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Signal flip</b><small>If an opposite 30-second BUY/SELL marker prints during the window, market-sell available bids immediately. Retry any remainder on fresh bid updates. Do not enter the new side until the next five-minute window.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Resolution</b><small>Any unsold shares remain open for official market resolution. No recovery sizing or live order signing is enabled.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Buy exactly 300 shares in the active 30-second Supertrend direction only when the entire visible ask-depth fill is at or below $0.40. If the ask is higher, wait for it to fall while the signal remains active.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Signal flip</b><small>Never sell positions intra-window. On a new opposite 30-second signal, calculate a recovery buy on that side with no $0.40 price filter. The size targets the current window's deficit if that side wins.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep every position open to official market resolution. Recovery sizing is conditional, bounded by paper cash and visible ask depth, and has no extra profit target.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 30-second OHLC, all 30 constituent 1-second bars, and feed/decision times.</small></div></div>
       </div>
       <div class="notice" style="margin-top:8px">PAPER ONLY. Supertrend can whipsaw in sideways markets. Binance is not the venue’s Chainlink settlement source, and simulated fills do not guarantee live execution or profit.</div>
@@ -279,13 +279,13 @@
     $('clock').textContent=w.start?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s left`:'—';
     const hasDirection=st.direction==='UP'||st.direction==='DOWN';
     $('observeProgress').style.width=`${Math.min(100,Math.max(0,(w.secondsElapsed||0)/300*100))}%`;
-    $('observationNote').textContent=w.intraWindowFlip
-      ? `Signal flipped to ${w.flipSignal||'opposite direction'} at ${time(w.flipAt)} · sell only when full exit is net profitable`
-      :!w.entriesOpen&&Number(w.secondsRemaining)>0
+    $('observationNote').textContent=!w.entriesOpen&&Number(w.secondsRemaining)>0
         ?`This window is already underway · next entry window opens ${time(w.end)}`
-        :'Window open · buy 300 shares on the latest completed 30-second Supertrend direction';
-    $('phase').textContent=!w.start?'WAITING':w.intraWindowFlip?'FLIP · PROFIT CHECK':w.entriesOpen?(openInWindow?'POSITION OPEN':'READY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
-    $('phase').className='badge '+(w.intraWindowFlip?'warn':w.entriesOpen?'good':'warn');
+        :w.entryCount>0
+          ?'No intra-window selling · new opposite signals can trigger calculated recovery buys without the $0.40 cap'
+          :'Initial entry · 300 shares only when the signalled-side ask is at or below $0.40';
+    $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
+    $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?`${st.signal|| (st.direction==='UP'?'BUY':'SELL')} · ${st.direction}`:'WAITING FOR ATR';
     $('upMid').textContent=quotePair(quotes.UP,sameWindow);$('downMid').textContent=quotePair(quotes.DOWN,sameWindow);
     $('upQuoteMeta').textContent=quoteMeta(quotes.UP,sameWindow,n(live.now)||n(s.now)||Date.now());
@@ -295,7 +295,7 @@
     $('currentGap').textContent=price(st.line);$('projectedGap').textContent=btcMoney(st.atr);
     $('crossTime').textContent=w.flipAt?`${w.flipSignal} · ${time(w.flipAt)}`:'No flip';
     $('remaining').textContent=w.secondsRemaining==null?'—':`${w.secondsRemaining}s`;
-    $('entryCounts').textContent=w.entryCount?`${w.entryCount*300} · ${openInWindow?'open':'closed'}`:'0';
+    $('entryCounts').textContent=w.entryCount?`${Number(w.totalEntryShares||0).toFixed(2)} shares · ${w.entryCount} entries`:'0';
     $('slope').textContent=`${(st.candles||[]).length} on chart`;
     $('persistence').textContent=price(sameWindow&&hasDirection?quotes[st.direction]?.bestAsk:null);
     $('btcMove').textContent=`${feed.currentPrice?Number(feed.currentPrice).toLocaleString():'—'} · ${feed.status||'waiting'}`;
@@ -307,14 +307,11 @@
     $('indicatorMeta').textContent=`${st.timeframe||'30s'} · ATR ${st.atrLength||10} · factor ${st.factor||3} · active trading signal · ${st.feedFresh?'live Binance feed':'feed stale'}`;
     $('signalBadge').textContent=hasDirection?(st.direction==='UP'?'BUY · UP':'SELL · DOWN'):'WAITING';
     $('signalBadge').className='badge '+(st.direction==='UP'?'good':st.direction==='DOWN'?'bad':'warn');
-    $('exitRule').textContent=w.exitPending?'Waiting to verify full exit':'Sell only for positive net P&L';
+    $('exitRule').textContent='No intra-window selling';
     drawSupertrend(st.candles||[]);
-    const stateColor=w.intraWindowFlip?'warn':hasDirection?'good':'warn';
+    const stateColor=hasDirection?'good':'warn';
     $('decision').className=`notice ${stateColor}`;
-    $('decision').textContent=w.intraWindowFlip
-      ? `${w.flipSignal||'Opposite signal'} printed · hold unless a full exit has positive net P&L after fees; no opposite-side entry this window.`
-      : w.entryPositionId?`Position open · ${w.activeSignal==='UP'?'BUY / UP':'SELL / DOWN'} remains active; a flip closes only at positive net P&L.`
-        :w.status||'Waiting for a fresh Supertrend signal and executable 300-share book.';
+    $('decision').textContent=w.status||'Waiting for a fresh Supertrend signal and executable paper book.';
     $('quickWindowTitle').textContent=w.title||'Finding current BTC window';
     $('quickClock').textContent=w.start
       ?`${Math.floor(w.secondsElapsed/60)}:${String(w.secondsElapsed%60).padStart(2,'0')} elapsed · ${w.secondsRemaining}s remaining`
@@ -337,8 +334,10 @@
       ?`<div class="empty">The saved ledger is preserved but not loaded: ${hold.activeOpen??hold.previousOpen??0} open position(s). Paper processing is paused.</div>`
       :(a.positions||[]).length?a.positions.map(p=>{
       const pnl=n(p.unrealizedPnl);
-      const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Hold for profitable flip or resolution';
-      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} / ${Number(p.initialShares).toFixed(2)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.supertrend?.signal||'signal')} · ATR ${btcMoney(p.supertrend?.atr)} · ${p.exitPending?'flip exit pending · retrying':state}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
+      const state=p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution':'Held to resolution';
+      const entryLabel=p.entryType==='RECOVERY'?'recovery bet':p.entryType==='INITIAL'?'initial entry':'existing position';
+      const recoveryInfo=p.recoveryTarget?` · recovery target ${money(p.recoveryTarget.requiredNetProfit)} if ${esc(p.side)} wins`:'';
+      return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${Number(p.shares).toFixed(2)} shares · ${entryLabel} · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.supertrend?.signal||'signal')} · ATR ${btcMoney(p.supertrend?.atr)} · ${state}${recoveryInfo}</small></div><span class="${pnl==null?'amber':pnl>=0?'green':'red'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
     }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=hold?`${hold.activeClosed??hold.previousClosed??0} preserved`:`${a.totalClosed||0} resolved`;
     $('history').innerHTML=hold
@@ -360,9 +359,7 @@
       const detail=e.type==='SUPERTREND_SIGNAL'
         ?`${esc(e.signal)} · ${eventTimeframe} OHLC ${price(e.open)} / ${price(e.high)} / ${price(e.low)} / ${price(e.close)} · ATR ${btcMoney(e.atr)} · line ${price(e.supertrend)} · closed ${e.closed?'yes':'unknown'} · ${esc(e.source||'Binance')} · decided ${time(e.decisionAt)}`
         :e.type==='SUPERTREND_ENTRY'
-          ?`${Number(e.shares).toFixed(0)} shares · entry ${price(e.entryPrice)} · fees ${money(e.fees)} · full-depth FOK · ${eventTimeframe} signal candle ${time(e.signalCandle?.endAt||e.signalCandleEndAt)} closed ${e.signalCandle?.closed?'yes':e.signalCandleEndAt?'yes':'unknown'} at ${price(e.signalCandle?.close)}`
-          :e.type.startsWith('SUPERTREND_FLIP_EXIT')
-            ?`${Number(e.sharesSold||0).toFixed(2)} shares sold · remaining ${Number(e.remainingShares||0).toFixed(2)} · fees ${money(e.exitFees)}`
+          ?`${e.entryType==='RECOVERY'?'Recovery':'Initial'} · ${Number(e.shares).toFixed(2)} shares · entry ${price(e.entryPrice)} · fees ${money(e.fees)} · target ${e.requiredNetProfit==null?'—':money(e.requiredNetProfit)} · modeled result ${e.scenarioPnlAfter==null?'—':money(e.scenarioPnlAfter)} · ${eventTimeframe} signal candle ${time(e.signalCandle?.endAt||e.signalCandleEndAt)} closed ${e.signalCandle?.closed?'yes':e.signalCandleEndAt?'yes':'unknown'} at ${price(e.signalCandle?.close)}`
             :e.reason||'';
       return `<div class="row"><div class="rowMain"><small>${time(e.at)} · ${esc(e.side||'BTC')} · ${esc(e.type)} · ${esc(detail)}</small></div></div>`;
     }).join(''):'<div class="empty">No Supertrend events in this window</div>';
