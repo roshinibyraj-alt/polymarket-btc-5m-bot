@@ -82,8 +82,8 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
     /complete UTC-aligned 10-second Binance BTCUSDT candles/,
     /BUY signal means DOWN entry; SELL signal means UP entry/,
     /Wait 5 seconds after the 5-minute window opens/, /\$150 all-in including fees/,
-    /every ask used is strictly below \$0\.30/, /otherwise wait until the window ends/i,
-    /Do not sell or add positions/, /no recovery entries/i,
+    /signal side’s ask is at or below \$0\.30/, /asks no higher than \$0\.70/,
+    /best bid reaches or falls below \$0\.30/, /No recovery entries/i,
     /UP average entry/, /DOWN average entry/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
@@ -98,7 +98,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   assert.doesNotMatch(html, /SHADOW|3-minute|threeMinuteShadow|shadowChart|shadowCapital/);
   assert.match(html, /quotePair\(quotes\.UP,sameWindow\)/);
   assert.match(html, /quotePair\(quotes\.DOWN,sameWindow\)/);
-  assert.match(html, /No intra-window selling/);
+  assert.match(html, /Stop at \$0\.30 bid; otherwise resolution/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</details>'), 'the detailed dashboard is a collapsible last section');
   assert.match(main.slice(main.lastIndexOf('<section')), /Current window audit[\s\S]*id="audit"/);
@@ -231,7 +231,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.match(elements.get('evaluations').innerHTML, /10s OHLC/);
   assert.match(elements.get('evaluations').innerHTML, /Decision/);
   assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
-  assert.match(elements.get('observationNote').textContent, /No additional buys or sells after a signal flip/);
+  assert.match(elements.get('observationNote').textContent, /No additional entries after a signal flip/);
   assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed \/ 0 open active trades/);
   quoteState = {
     ...quoteState,

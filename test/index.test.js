@@ -11,6 +11,7 @@ const {
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_CURRENT_RESET_REQUEST_ID,
+  OLDER_CURRENT_RESET_REQUEST_ID,
   PREVIOUS_RESET_REQUEST_ID,
   PREVIOUS_ACTIVE_RESET_REQUEST_ID,
   PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID,
@@ -46,6 +47,22 @@ const oldLedger = () => ({
   shadowComparison: { status: 'COLLECTING', observedWindows: 48 },
   ledgerReset: { requestId: PREVIOUS_RESET_REQUEST_ID, clearPending: false },
 });
+
+const confirmedOldLedger = () => {
+  const saved = oldLedger();
+  saved.accounts['5m'].positions = saved.accounts['5m'].positions.slice(0, 1);
+  saved.accounts['5m'].history = Array.from({ length: 28 }, (_, index) => ({
+    id: `confirmed-closed-${index + 1}`,
+    strategyId: PREVIOUS_STRATEGY_ID,
+    side: index % 2 ? 'DOWN' : 'UP',
+    status: 'RESOLVED',
+    initialShares: 100,
+    shares: 100,
+    cost: 40,
+    entryFees: 0.5,
+  }));
+  return saved;
+};
 
 const previousActiveLedger = () => ({
   strategyId: PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID,
@@ -173,15 +190,16 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('active Supertrend strategy uses the 10-second signal and a new reset marker', () => {
   assert.equal(STRATEGY.id, 'btc5m-binance-10s-supertrend-v7');
-  assert.equal(STRATEGY.version, 13);
+  assert.equal(STRATEGY.version, 14);
   assert.equal(STRATEGY.chartTimeframe, '10s');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261227-v6');
-  assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v5');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261228-v7');
+  assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v6');
+  assert.equal(OLDER_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v5');
   assert.equal(PREVIOUS_ACTIVE_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v4');
   assert.equal(PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID, 'btc5m-binance-30s-supertrend-v6');
   assert.equal(PREVIOUS_STRATEGY_ID, 'btc5m-lagging-side-momentum-overtake-v1');
   assert.equal(PREVIOUS_RESET_REQUEST_ID, 'polymarket-btc5m-momentum-overtake-reset-20261225-v1');
-  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 29, open: 1 });
+  assert.deepEqual(CONFIRMED_RESET_COUNTS, { closed: 28, open: 1 });
   assert.equal(RESET_MODE, 'archive_reset');
 });
 
@@ -298,7 +316,7 @@ test('previous strategy ledger is held and untouched without the exact reset app
 }));
 
 test('approved archive reset preserves a copy and starts a fresh ledger', () => withDirectory(async (directory, boot) => {
-  const priorLedger = oldLedger();
+  const priorLedger = confirmedOldLedger();
   await write(directory, priorLedger);
   const sideFiles = [
     `${PAPER_LEDGER_FILENAME}.archive-old`,
@@ -334,7 +352,7 @@ test('approved archive reset preserves a copy and starts a fresh ledger', () => 
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
     ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen,
     ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
-   ['archive_reset', false, 15, 2, 15, 2]);
+   ['archive_reset', false, 28, 1, 28, 1]);
   assert.equal(ledgerAtScan.ledgerReset.previousStrategyId, PREVIOUS_STRATEGY_ID);
   assert.equal(ledgerAtScan.ledgerReset.clearPending, false);
   assert.ok(ledgerAtScan.ledgerReset.clearCompletedAt);
@@ -346,6 +364,17 @@ test('approved archive reset preserves a copy and starts a fresh ledger', () => 
 
 test('approved active-Supertrend reset archives the current ledger and clears only active state', () => withDirectory(async (directory, boot) => {
   const priorLedger = previousActiveLedger();
+  priorLedger.accounts['5m'].positions = priorLedger.accounts['5m'].positions.slice(0, 1);
+  priorLedger.accounts['5m'].history = Array.from({ length: 28 }, (_, index) => ({
+    id: `pre-reset-closed-${index + 1}`,
+    strategyId: PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID,
+    side: index % 2 ? 'DOWN' : 'UP',
+    status: 'RESOLVED',
+    initialShares: 100,
+    shares: 100,
+    cost: 50,
+    entryFees: 0,
+  }));
   await write(directory, priorLedger);
   let ledgerAtScan;
   const bot = await boot(CLEAR_APPROVAL, {
@@ -379,7 +408,7 @@ test('approved active-Supertrend reset archives the current ledger and clears on
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
     ledgerAtScan.ledgerReset.clearedClosed, ledgerAtScan.ledgerReset.clearedOpen,
     ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
-  ['archive_reset', false, 15, 2, 15, 2]);
+    ['archive_reset', false, 28, 1, 28, 1]);
   assert.equal(ledgerAtScan.ledgerReset.previousRequestId, PREVIOUS_ACTIVE_RESET_REQUEST_ID);
   assert.equal(ledgerAtScan.ledgerReset.previousStrategyId, PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID);
   assert.equal(ledgerAtScan.ledgerReset.archiveName, archiveName);
@@ -393,7 +422,7 @@ test('approved active-Supertrend reset archives the current ledger and clears on
 }));
 
 test('the reset approval is idempotent on restart and preserves new strategy trades', () => withDirectory(async (directory, boot) => {
-  await write(directory, oldLedger());
+  await write(directory, confirmedOldLedger());
   const first = await boot(CLEAR_APPROVAL);
   first.stop();
   while (first.busy) await delay();
@@ -417,13 +446,23 @@ test('the reset approval is idempotent on restart and preserves new strategy tra
     assert.equal(bot.resetHold, null);
     assert.equal(bot.accounts['5m'].cash, 9300);
     assert.equal(bot.accounts['5m'].history.length, 1);
-    assert.equal(bot.ledgerReset.clearedClosed, 15);
+    assert.equal(bot.ledgerReset.clearedClosed, 28);
   }
 }));
 
-test('archive reset preserves the entire prior ledger when its counts change', () => withDirectory(async (directory, boot) => {
-  const changed = oldLedger();
-  changed.accounts['5m'].history.push({ id: 'closed-after-confirmation' });
+test('archive reset preserves all current activity even when counts changed before startup', () => withDirectory(async (directory, boot) => {
+  const changed = currentSupertrendLedger();
+  changed.historyResetRequestId = PREVIOUS_CURRENT_RESET_REQUEST_ID;
+  changed.ledgerReset.requestId = PREVIOUS_CURRENT_RESET_REQUEST_ID;
+  changed.accounts['5m'].history = Array.from({ length: 29 }, (_, index) => ({
+    id: `closed-${index + 1}`,
+    strategyId: STRATEGY.id,
+    side: index % 2 ? 'DOWN' : 'UP',
+    status: 'RESOLVED',
+    initialShares: 100,
+    cost: 40,
+    entryFees: 0.5,
+  }));
   await write(directory, changed);
   let ledgerAtScan;
   const bot = await boot(CLEAR_APPROVAL, {
@@ -437,13 +476,13 @@ test('archive reset preserves the entire prior ledger when its counts change', (
   while (bot.busy) await delay();
   await bot.saveChain;
   assert.equal(bot.resetHold, null);
-  assert.equal(ledgerAtScan.accounts['5m'].cash, 10_000);
-  assert.equal(ledgerAtScan.accounts['5m'].history.length, 0);
-  assert.equal(ledgerAtScan.accounts['5m'].positions.length, 0);
-  assert.deepEqual([ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
-    [16, 2]);
   const archiveName = `paper-ledger-archive-${CLEAR_APPROVAL}.json`;
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, archiveName), 'utf8')), changed);
+  assert.deepEqual([ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen], [29, 1]);
+  assert.equal(ledgerAtScan.accounts['5m'].initialCapital, 10_000);
+  assert.equal(ledgerAtScan.accounts['5m'].cash, 10_000);
+  assert.deepEqual(ledgerAtScan.accounts['5m'].history, []);
+  assert.deepEqual(ledgerAtScan.accounts['5m'].positions, []);
 }));
 
 test('approved reset archives the current Supertrend ledger and captures later activity', () => withDirectory(async (directory, boot) => {
@@ -460,7 +499,7 @@ test('approved reset archives the current Supertrend ledger and captures later a
       initialCapital: 10_000,
       cash: 8_000,
       positions: [position],
-      history: Array.from({ length: 29 }, (_, index) => ({
+      history: Array.from({ length: 27 }, (_, index) => ({
         id: `confirmed-closed-${index + 1}`, strategyId: STRATEGY.id, side: 'DOWN',
         status: 'RESOLVED', initialShares: 100, cost: 40, entryFees: 0.5,
       })),
@@ -492,7 +531,7 @@ test('approved reset archives the current Supertrend ledger and captures later a
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, archiveName), 'utf8')), priorLedger);
   assert.equal(ledgerAtScan.historyResetRequestId, CLEAR_APPROVAL);
   assert.deepEqual([ledgerAtScan.ledgerReset.archivedClosed, ledgerAtScan.ledgerReset.archivedOpen],
-    [30, 1]);
+    [28, 1]);
   assert.equal(ledgerAtScan.accounts['5m'].cash, 10_000);
   assert.equal(ledgerAtScan.accounts['5m'].history.length, 0);
   assert.equal(ledgerAtScan.accounts['5m'].positions.length, 0);

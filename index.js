@@ -10,6 +10,7 @@ const startServer = require('./server');
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
 const PREVIOUS_CURRENT_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_CURRENT_RESET_REQUEST_ID;
+const OLDER_CURRENT_RESET_REQUEST_ID = SupertrendStrategyBot.OLDER_CURRENT_RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID;
@@ -224,6 +225,8 @@ function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
   const previousCurrentLedger = saved?.strategyId === STRATEGY.id
     && saved.historyResetRequestId === PREVIOUS_CURRENT_RESET_REQUEST_ID;
+  const olderCurrentLedger = saved?.strategyId === STRATEGY.id
+    && saved.historyResetRequestId === OLDER_CURRENT_RESET_REQUEST_ID;
   const previousStrategyLedger = saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID;
   const previousActiveSupertrendLedger = saved?.strategyId === PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID
@@ -233,7 +236,7 @@ function isClearableLedger(saved) {
     && Array.isArray(account?.positions)
     && Array.isArray(account?.history)
     && Array.isArray(account?.equityCurve);
-  return (previousCurrentLedger || previousStrategyLedger || previousActiveSupertrendLedger)
+  return (previousCurrentLedger || olderCurrentLedger || previousStrategyLedger || previousActiveSupertrendLedger)
     && ledgerShapeIsValid;
 }
 
@@ -382,6 +385,7 @@ module.exports = {
   countArchivedClosedTrades,
   STRATEGY,
   PREVIOUS_CURRENT_RESET_REQUEST_ID,
+  OLDER_CURRENT_RESET_REQUEST_ID,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,

@@ -130,11 +130,11 @@ function fixture({ now = WINDOW_START + 1_000, eligible = WINDOW_START } = {}) {
   };
 }
 
-test('strategy metadata specifies the strict $0.30 ask cap, five-second wait, and $150 budget', () => {
+test('strategy metadata specifies the $0.30 signal trigger, $0.70 buy cap, stop, and $150 budget', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 13);
+  assert.equal(STRATEGY.version, 14);
   assert.equal(STRATEGY.chartTimeframe, '10s');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
@@ -142,22 +142,25 @@ test('strategy metadata specifies the strict $0.30 ask cap, five-second wait, an
   assert.equal(STRATEGY.initialEntryBudgetUsd, 150);
   assert.equal(STRATEGY.initialEntryDelayMs, 5_000);
   assert.equal(STRATEGY.maxCandleAgeMs, 10_000);
-  assert.equal(STRATEGY.initialEntryPriceCap, 0.30);
-  assert.equal(STRATEGY.initialEntryPriceCapInclusive, false);
+  assert.equal(STRATEGY.signalSideTriggerPrice, 0.30);
+  assert.equal(STRATEGY.initialEntryPriceCap, 0.70);
+  assert.equal(STRATEGY.initialEntryPriceCapInclusive, true);
+  assert.equal(STRATEGY.stopLossBid, 0.30);
   assert.equal(STRATEGY.signalSideRule, 'OPPOSITE');
   assert.match(STRATEGY.entryRule, /at least 5 seconds/);
   assert.match(STRATEGY.entryRule, /BUY signal means DOWN entry and SELL signal means UP entry/);
+  assert.match(STRATEGY.entryRule, /signal side has a fresh best ask at or below \$0\.30/);
+  assert.match(STRATEGY.entryRule, /asks at or below \$0\.70/);
   assert.match(STRATEGY.entryRule, /full \$150 budget including fees/);
-  assert.match(STRATEGY.entryRule, /strictly below \$0\.30/);
   assert.match(STRATEGY.entryRule, /until the window ends/);
   assert.equal(STRATEGY.recoverySizing, undefined);
   assert.match(STRATEGY.flipRule, /Do not sell or add positions/);
-  assert.match(STRATEGY.flipRule, /initial position unchanged/);
+  assert.match(STRATEGY.flipRule, /\$0\.30 stop-loss/);
   assert.match(STRATEGY.exitRule, /official market resolution/);
   assert.match(STRATEGY.exitRule, /No recovery entry/);
 });
 
-test('waits five seconds, then spends the $150 budget below the strict ask cap', () => {
+test('waits five seconds for the signal trigger, then buys the opposite side at the inclusive cap', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
@@ -165,49 +168,61 @@ test('waits five seconds, then spends the $150 budget below the strict ask cap',
   f.tick(WINDOW_START + 4_999);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   f.tick(WINDOW_START + 5_000, {
-    downQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   const [position] = f.bot.accounts['5m'].positions;
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(position.side, 'DOWN');
-  assert.equal(position.shares, 600);
-  assert.equal(position.initialShares, 600);
+  assert.equal(position.shares, 214.2857);
+  assert.equal(position.initialShares, 214.2857);
   assert.equal(position.supertrend.signal, 'BUY');
   assert.equal(position.supertrend.direction, 'UP');
   assert.equal(position.supertrend.entrySide, 'DOWN');
   assert.equal(position.entryType, 'INITIAL');
-  assert.equal(position.entryPrice, 0.25);
+  assert.ok(Math.abs(position.entryPrice - 0.70) < 1e-9);
   assert.equal(position.entryBudgetUsd, 150);
-  assert.equal(position.totalSpend, 150);
+  assert.ok(Math.abs(position.totalSpend - 150) < 0.01);
   assert.equal(position.entryTick.at, WINDOW_START + 5_000);
+  assert.equal(position.entryTick.signalSide, 'UP');
+  assert.equal(position.entryTick.signalSideAsk, 0.30);
   assert.equal(position.entryTick.orderType, 'PAPER_MARKET_FOK');
   assert.deepEqual(f.bot.accounts['5m'].entryPriceStats.UP,
     { shares: 0, cost: 0, entries: 0 });
   assert.deepEqual(f.bot.accounts['5m'].entryPriceStats.DOWN,
-    { shares: 600, cost: 150, entries: 1 });
+    { shares: 214.2857, cost: 149.99999, entries: 1 });
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].initialSignal, 'UP');
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].lastEntrySignalDirection, 'UP');
   assert.equal(f.bot.snapshot().supertrend.direction, 'UP');
   assert.equal(f.bot.snapshot().currentWindow.activeEntrySide, 'DOWN');
 });
 
-test('waits through above-cap asks, excludes exactly $0.30, then buys below the cap', () => {
+test('requires signal ask at or below $0.30 and opposite ask at or below $0.70', () => {
   const f = fixture();
   f.tick(WINDOW_START + 4_999, { downQuote: { bid: 0.74, ask: 0.75, size: 250 } });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
 
   f.tick(WINDOW_START + 5_000, {
-    upQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
-    downQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    upQuote: { bid: 0.30, ask: 0.31, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
-  assert.match(f.bot.records['5m'].status, /strictly below \$0\.30/);
+  assert.match(f.bot.records['5m'].status, /signal side to reach an ask at or below \$0\.30/);
 
-  f.tick(WINDOW_START + 6_000, { downQuote: { bid: 0.28, ask: 0.29, size: 1_000 } });
+  f.tick(WINDOW_START + 6_000, {
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.70, ask: 0.71, size: 1_000 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].status, /opposite DOWN side to fill.*at or below \$0\.70/);
+
+  f.tick(WINDOW_START + 7_000, {
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
+  });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.equal(f.bot.accounts['5m'].positions[0].entryPrice, 0.29);
+  assert.ok(Math.abs(f.bot.accounts['5m'].positions[0].entryPrice - 0.70) < 1e-9);
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'DOWN');
-  assert.ok(f.bot.accounts['5m'].positions[0].shares > 500);
   assert.ok(Math.abs(f.bot.accounts['5m'].positions[0].totalSpend - 150) <= 0.01);
 });
 
@@ -215,7 +230,8 @@ test('SELL signal buys UP when the opposite-side ask qualifies', () => {
   const f = fixture();
   appendTenSecondDrop(f.feed.candles);
   f.tick(WINDOW_START + 15_000, {
-    upQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    upQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
+    downQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
   });
 
   const [position] = f.bot.accounts['5m'].positions;
@@ -232,7 +248,8 @@ test('includes entry fees inside the $150 all-in budget', () => {
   f.market.feesEnabled = true;
   f.market.feeSchedule = { rate: 0.02, exponent: 1 };
   f.tick(WINDOW_START + 5_000, {
-    downQuote: { bid: 0.28, ask: 0.29, size: 1_000 },
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.64, ask: 0.65, size: 1_000 },
   });
   const [position] = f.bot.accounts['5m'].positions;
   assert.ok(position);
@@ -261,29 +278,85 @@ test('active strategy rejects one-minute bars instead of silently using the old 
 
 test('waits rather than partially filling when visible depth cannot use the full $150 budget', () => {
   const f = fixture();
-  f.tick(WINDOW_START + 5_000, { downQuote: { bid: 0.28, ask: 0.29, size: 500 } });
+  f.tick(WINDOW_START + 5_000, {
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 200 },
+  });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.match(f.bot.records['5m'].status, /full \$150\.00 all-in budget/);
-  f.tick(WINDOW_START + 6_000, { downQuote: { bid: 0.28, ask: 0.29, size: 600 } });
+  f.tick(WINDOW_START + 6_000, {
+    downQuote: { bid: 0.69, ask: 0.70, size: 220 },
+  });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.ok(f.bot.accounts['5m'].positions[0].shares > 500);
+  assert.ok(f.bot.accounts['5m'].positions[0].shares > 200);
 });
 
-test('does not sweep above $0.30 to complete an otherwise short eligible fill', () => {
+test('does not sweep above $0.70 to complete an otherwise short eligible fill', () => {
   const f = fixture();
-  const quote = quoteFor(f.market, 'DOWN', WINDOW_START + 5_000, { bid: 0.28, ask: 0.29, size: 100 });
-  quote.asks = [{ price: 0.29, size: 100 }, { price: 0.31, size: 2_000 }];
+  f.bot.records['5m'].quotes.UP = quoteFor(f.market, 'UP', WINDOW_START + 5_000, {
+    bid: 0.29, ask: 0.30, size: 1_000,
+  });
+  const quote = quoteFor(f.market, 'DOWN', WINDOW_START + 5_000, { bid: 0.68, ask: 0.69, size: 100 });
+  quote.asks = [{ price: 0.69, size: 100 }, { price: 0.71, size: 2_000 }];
   f.bot.records['5m'].quotes.DOWN = quote;
   f.tick(WINDOW_START + 5_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.equal(f.bot.accounts['5m'].cash, 10_000);
-  assert.match(f.bot.records['5m'].status, /strictly below \$0\.30/);
+  assert.match(f.bot.records['5m'].status, /at or below \$0\.70/);
+});
+
+test('stops and records the position when its best bid reaches exactly $0.30', () => {
+  const f = fixture();
+  f.tick(WINDOW_START + 5_000, {
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
+  });
+  const [position] = f.bot.accounts['5m'].positions;
+  f.tick(WINDOW_START + 6_000, {
+    downQuote: { bid: 0.30, ask: 0.31, size: 1_000 },
+  });
+
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 1);
+  assert.equal(position.status, 'STOPPED');
+  assert.equal(position.exitReason, 'STOP_LOSS');
+  assert.equal(position.exitPrice, 0.30);
+  assert.equal(position.sales.reduce((sum, fill) => sum + fill.shares, 0), position.initialShares);
+  assert.ok(position.pnl < 0);
+  assert.ok(f.bot.snapshot().currentWindow.audit.some((event) =>
+    event.type === 'SUPERTREND_STOP_TRIGGER' && event.threshold === 0.30));
+  assert.ok(f.bot.snapshot().currentWindow.audit.some((event) =>
+    event.type === 'SUPERTREND_STOPPED'));
+});
+
+test('keeps a partial stop pending until later bid depth sells the remaining shares', () => {
+  const f = fixture();
+  f.tick(WINDOW_START + 5_000, {
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
+  });
+  const position = f.bot.accounts['5m'].positions[0];
+  f.tick(WINDOW_START + 6_000, {
+    downQuote: { bid: 0.30, ask: 0.31, size: 100 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions.length, 1);
+  assert.equal(position.status, 'STOP_PENDING');
+  assert.equal(position.shares, 114.2857);
+
+  f.tick(WINDOW_START + 7_000, {
+    downQuote: { bid: 0.29, ask: 0.30, size: 220 },
+  });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.accounts['5m'].history.length, 1);
+  assert.equal(position.status, 'STOPPED');
+  assert.ok(position.sales.reduce((sum, fill) => sum + fill.shares, 0) >= position.initialShares - 0.0001);
 });
 
 test('a signal flip neither sells nor adds a position', () => {
   const f = fixture();
   f.tick(WINDOW_START + 5_000, {
-    downQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   const original = f.bot.accounts['5m'].positions[0];
   appendTenSecondDrop(f.feed.candles);
@@ -291,6 +364,7 @@ test('a signal flip neither sells nor adds a position', () => {
   assert.equal(printed.marker, 'SELL');
   f.tick(WINDOW_START + CANDLE_MS + 5_000, {
     upQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
@@ -301,8 +375,7 @@ test('a signal flip neither sells nor adds a position', () => {
   assert.equal(f.bot.snapshot().currentWindow.intraWindowFlip, true);
   assert.equal(f.bot.snapshot().currentWindow.audit.filter((event) =>
     event.type === 'SUPERTREND_ENTRY').length, 1);
-  assert.equal(f.bot.records['5m'].status,
-    'Supertrend changed to DOWN · no selling or additional entry; holding through resolution.');
+  assert.match(f.bot.records['5m'].status, /Position open · waiting for a fresh DOWN bid|Holding DOWN · stop-loss at or below \$0\.30 bid/);
   assert.ok(!f.bot.snapshot().currentWindow.audit.some((event) =>
     event.type.startsWith('SUPERTREND_FLIP_EXIT')));
 });
@@ -310,7 +383,8 @@ test('a signal flip neither sells nor adds a position', () => {
 test('repeated signal flips do not add or sell positions during a window', () => {
   const f = fixture();
   f.tick(WINDOW_START + 5_000, {
-    downQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   appendTenSecondDrop(f.feed.candles);
   f.tick(WINDOW_START + CANDLE_MS + 5_000, {
@@ -319,7 +393,7 @@ test('repeated signal flips do not add or sell positions during a window', () =>
   appendTenSecondRise(f.feed.candles);
   assert.equal(calculateSupertrend(f.feed.candles).at(-1).marker, 'BUY');
   f.tick(WINDOW_START + 2 * CANDLE_MS + 5_000, {
-    downQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    downQuote: { bid: 0.31, ask: 0.32, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
@@ -341,7 +415,8 @@ test('does not enter a window that was already underway when the bot activated',
 test('a preserved open position stays unchanged after a signal flip following restart', () => {
   const f = fixture();
   f.tick(WINDOW_START + 5_000, {
-    downQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
   f.bot.firstEligibleWindowStart = WINDOW_START + WINDOW_MS;
@@ -394,19 +469,22 @@ test('strategy version upgrade preserves the paper ledger, open positions, and r
 test('dashboard state exposes only active 10s signals and the active paper account', () => {
   const f = fixture();
   f.tick(WINDOW_START + 5_000, {
-    downQuote: { bid: 0.24, ask: 0.25, size: 1_000 },
+    upQuote: { bid: 0.29, ask: 0.30, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
   });
   const snapshot = f.bot.snapshot();
   assert.equal(snapshot.supertrend.timeframe, '10s');
   assert.equal(snapshot.supertrend.atrLength, 10);
   assert.equal(snapshot.supertrend.factor, 3);
-  assert.equal(snapshot.strategy.initialEntryPriceCap, 0.30);
+  assert.equal(snapshot.strategy.signalSideTriggerPrice, 0.30);
+  assert.equal(snapshot.strategy.initialEntryPriceCap, 0.70);
+  assert.equal(snapshot.strategy.stopLossBid, 0.30);
   assert.equal(snapshot.strategy.initialEntryBudgetUsd, 150);
   assert.equal(snapshot.strategy.initialEntryDelayMs, 5_000);
-  assert.equal(snapshot.strategy.version, 13);
+  assert.equal(snapshot.strategy.version, 14);
   assert.equal(snapshot.strategy.signalSideRule, 'OPPOSITE');
   assert.deepEqual(snapshot.accounts['5m'].entryPriceStats.DOWN,
-    { shares: 600, cost: 150, entries: 1 });
+    { shares: 214.2857, cost: 149.99999, entries: 1 });
   assert.ok(snapshot.supertrend.candles.length > 0);
   assert.ok(snapshot.supertrend.signals.some((signal) => signal.signal === 'BUY'));
   assert.equal(snapshot.supertrend.signals.find((signal) => signal.signal === 'BUY').closed, true);

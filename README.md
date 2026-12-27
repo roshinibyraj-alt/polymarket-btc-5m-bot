@@ -6,7 +6,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 - The active signal uses completed, UTC-aligned Binance BTCUSDT 10-second candles aggregated from 10 closed one-second bars, with TradingView-style Supertrend, ATR length `10`, and factor `3`.
 - Wait at least `5` seconds after an eligible five-minute window opens, then buy opposite the active 10-second Supertrend signal (`BUY` → DOWN; `SELL` → UP).
-- The initial order buys the side opposite the active Supertrend signal, uses `$150` total including fees, and only consumes asks strictly below `$0.30`. Require enough fresh visible depth below that cap to fill the full budget; do not partially fill or sweep above the cap. If the opposite side or qualifying depth is unavailable, keep waiting until the five-minute window ends.
+- After the five-second window delay, wait for the active Supertrend signal side's ask to reach `$0.30` or below, then buy the opposite side at asks no higher than `$0.70`. Spend `$150` all-in including fees and require a full fill. Stop by selling at available bids when the bought side's best bid reaches `$0.30`; otherwise hold to official resolution.
 - Do not sell or add positions after an intra-window signal change. Keep the initial position open through the five-minute window and settle at official market resolution. No recovery entries or extra profit target are used.
 - After deployment or restart, wait for the next full five-minute window instead of entering a window already in progress.
 

@@ -128,7 +128,7 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Entry budget / ask limit</label><strong>$150 · &lt;$0.30</strong></div>
+    <div class="metric"><label>Entry budget / max buy ask</label><strong>$150 · ≤$0.70</strong></div>
     <div class="metric"><label>Supertrend</label><strong id="signalMode">—</strong></div>
   </section>
 
@@ -150,7 +150,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">Wait 5 seconds after window open. Buy opposite the Supertrend signal with $150 all-in only when the full buy is strictly below $0.30; otherwise wait until the window ends. No adds or sells after a signal flip.</div>
+    <div id="observationNote" class="notice">Wait 5 seconds after window open. When the signal-side ask reaches $0.30 or below, buy the opposite side at $0.70 or below. Stop at a $0.30 bid.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -163,12 +163,12 @@
       <div class="stat"><span>Window flip</span><b id="crossTime">—</b></div>
       <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
       <div class="stat"><span>Indicator candles</span><b id="slope">—</b></div>
-      <div class="stat"><span>Entry-side ask</span><b id="persistence">—</b></div>
+      <div class="stat"><span>Opposite-side entry ask</span><b id="persistence">—</b></div>
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-       <div class="stat"><span>Entry execution</span><b>Opposite signal · $150 incl. fees · ask &lt;$0.30 · after 5s</b></div>
-      <div class="stat"><span>Window exits</span><b id="exitRule">Hold to resolution</b></div>
+       <div class="stat"><span>Entry execution</span><b>Signal ask ≤$0.30 · opposite ask ≤$0.70 · $150 incl. fees</b></div>
+      <div class="stat"><span>Window exits</span><b id="exitRule">Stop at $0.30 bid; otherwise resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
     <div class="sub" id="btcFeed">Binance BTCUSDT feed: waiting</div>
@@ -198,9 +198,9 @@
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 10-second Binance BTCUSDT candles aggregated from 10 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Initial entry</b><small>Buy the opposite side of the active signal: BUY signal means DOWN entry; SELL signal means UP entry. Wait 5 seconds after the 5-minute window opens, then use $150 all-in including fees only when every ask used is strictly below $0.30. If the full budget cannot fill below the cap, wait for the opposite side to qualify; do not buy above the cap.</small></div></div>
-         <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 10-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep the initial position open to official market resolution. The bot makes no recovery entries and does not add a profit target.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Initial entry</b><small>Wait 5 seconds after the 5-minute window opens. When the active signal side’s ask is at or below $0.30, buy the opposite side with $150 all-in including fees, using asks no higher than $0.70 and requiring a full fill. BUY signal means DOWN entry; SELL signal means UP entry.</small></div></div>
+         <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not add entries or sell solely because the 10-second Supertrend changes direction. The $0.30 stop remains active.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Stop and resolution</b><small>When the bought side’s best bid reaches or falls below $0.30, sell against available bids and keep trying to sell any remaining shares. If the stop does not trigger, hold to official market resolution. No recovery entries or profit target.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 10-second OHLC, all 10 constituent 1-second bars, and feed/decision times.</small></div></div>
       </div>
       <div class="notice" style="margin-top:8px">PAPER ONLY. Supertrend can whipsaw in sideways markets. Binance is not the venue’s Chainlink settlement source, and simulated fills do not guarantee live execution or profit.</div>
@@ -343,7 +343,7 @@
     const live=s.liveQuotes||{},quotes=live.quotes||{};
     const sameWindow=!!w.start&&Number(live.windowStart)===Number(w.start);
     const openInWindow=(a.positions||[]).some(p=>Number(p.windowStart)===Number(w.start)
-      &&['OPEN','AWAITING_RESOLUTION'].includes(p.status));
+      &&['OPEN','STOP_PENDING','AWAITING_RESOLUTION'].includes(p.status));
     $('status').textContent=hold?'RESET HOLD':s.status||'UNKNOWN';
     $('status').className='badge '+(!hold&&String(s.status).toUpperCase()==='RUNNING'?'good':'warn');
     $('modeBadge').textContent=s.strategy?.liveTradingEnabled?'LIVE ORDERS':'PAPER ONLY';
@@ -362,10 +362,10 @@
     $('observationNote').textContent=!w.entriesOpen&&Number(w.secondsRemaining)>0
         ?`This window is already underway · next entry window opens ${time(w.end)}`
         :w.entryCount>0
-          ?'No additional buys or sells after a signal flip · hold the initial position to resolution'
+          ?'No additional entries after a signal flip · stop at $0.30 bid or hold to resolution'
           :Number(w.secondsElapsed)<5
         ?`Wait ${5-Number(w.secondsElapsed)}s after window open · then buy opposite the signal`
-            :'Initial entry · buy opposite the signal with a full $150 all-in fill below $0.30 · window close ends the wait';
+            :'Initial entry · wait for signal-side ask ≤$0.30, then buy opposite at ask ≤$0.70 with a full $150 all-in fill';
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?signalEntryLabel(st.direction):'WAITING FOR ATR';
@@ -389,7 +389,7 @@
     $('indicatorMeta').textContent=`${st.timeframe||'10s'} · ATR ${st.atrLength||10} · factor ${st.factor||3} · active trading signal · ${st.feedFresh?'live Binance feed':'feed stale'}`;
     $('signalBadge').textContent=hasDirection?(st.direction==='UP'?'BUY → DOWN':'SELL → UP'):'WAITING';
     $('signalBadge').className='badge '+(st.direction==='UP'?'good':st.direction==='DOWN'?'bad':'warn');
-    $('exitRule').textContent='No intra-window selling';
+    $('exitRule').textContent='Stop at $0.30 bid; otherwise resolution';
     drawSupertrend(st.candles||[]);
     const stateColor=hasDirection?'good':'warn';
     $('decision').className=`notice ${stateColor}`;

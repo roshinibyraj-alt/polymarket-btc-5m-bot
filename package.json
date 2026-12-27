@@ -2,7 +2,7 @@
   "name": "polymarket-btc-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy trading opposite 10-second Supertrend signals below a strict $0.30 cap.",
+  "description": "Paper-only BTC 5-minute strategy: signal-side $0.30 trigger, opposite-side $0.70 buy cap, $0.30 stop.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
