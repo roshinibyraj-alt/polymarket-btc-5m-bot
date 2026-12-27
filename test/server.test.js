@@ -80,12 +80,13 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   for (const text of [/BTC paper bot/, /ACTIVE PAPER ACCOUNT · 30s/,
     /Active 30-second Supertrend chart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 30-second Binance BTCUSDT candles/, /BUY means UP; SELL means DOWN/,
-    /exactly 300/, /at or below \$0\.40/, /fixed 300 shares/,
+    /Wait 5 seconds after the 5-minute window opens/, /\$150 total budget including fees/,
+    /at or below \$0\.50/, /Do not sell or add positions/, /no recovery entries/i,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
     assert.match(html, text);
   }
-  for (const text of [/30-second warm-up/, /five-tick mean/, /below \$0\.50/,
+  for (const text of [/30-second warm-up/, /five-tick mean/, /at or below \$0\.40/,
     /Multiple \$100 all-in/, /recovery ladder/, /momentum state/]) assert.doesNotMatch(html, text);
   assert.match(html, /UP · LIVE BID \/ ASK/);
   assert.match(html, /DOWN · LIVE BID \/ ASK/);
@@ -149,11 +150,11 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       secondsElapsed: 30,
       secondsRemaining: 270,
       entriesOpen: true,
-      status: 'Bought exactly 300 shares.',
+      status: 'Bought 333.33 UP shares for $150.00 all-in at or below $0.50 · holding to resolution.',
       signalAtOpen: 'UP',
       activeSignal: 'UP',
       entryCount: 1,
-      audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', shares: 300, entryPrice: 0.45, fees: 0 }],
+      audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', shares: 333.33, entryPrice: 0.45, fees: 0, totalSpend: 150 }],
       intraWindowFlip: false,
     },
     supertrend: {
@@ -204,6 +205,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.match(elements.get('evaluations').innerHTML, /30s OHLC/);
   assert.match(elements.get('evaluations').innerHTML, /Decision/);
   assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
+  assert.match(elements.get('observationNote').textContent, /No additional buys or sells after a signal flip/);
   assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed \/ 0 open active trades/);
   quoteState = {
     ...quoteState,

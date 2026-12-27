@@ -71,7 +71,7 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Entry size</label><strong>300 shares</strong></div>
+    <div class="metric"><label>Entry budget</label><strong>$150 all-in</strong></div>
     <div class="metric"><label>Supertrend</label><strong id="signalMode">—</strong></div>
   </section>
 
@@ -93,7 +93,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">The first 300-share entry is capped at $0.40. Later signal flips add a fixed 300 shares; no loss-recovery sizing is used.</div>
+    <div id="observationNote" class="notice">Wait 5 seconds after window open. Then use a $150 all-in initial entry at or below $0.50; signal flips do not add or sell positions.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -110,7 +110,7 @@
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-      <div class="stat"><span>Entry execution</span><b>Initial 300 · ≤ $0.40</b></div>
+      <div class="stat"><span>Entry execution</span><b>$150 all-in · ≤ $0.50 · after 5s</b></div>
       <div class="stat"><span>Window exits</span><b id="exitRule">Hold to resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
@@ -141,9 +141,9 @@
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 30-second Binance BTCUSDT candles aggregated from 30 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Buy exactly 300 shares in the active 30-second Supertrend direction only when the entire visible ask-depth fill is at or below $0.40. If the ask is higher, wait for it to fall while the signal remains active.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Signal flip</b><small>Never sell positions intra-window. On a new opposite 30-second signal, add exactly 300 shares on that side without the initial $0.40 price cap. The size never changes to offset earlier losses.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep every position open to official market resolution. Signal-flip entries require fresh quotes, full 300-share visible ask depth, and enough paper cash. No recovery target or extra profit target is used.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Initial entry</b><small>BUY means UP; SELL means DOWN. Wait 5 seconds after the 5-minute window opens, then use a $150 total budget including fees on the active 30-second Supertrend side. Every ask used must be at or below $0.50, and full budget depth must be visible; otherwise wait while the signal remains active.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not sell or add positions when the 30-second Supertrend changes direction. Keep the initial position unchanged.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Resolution</b><small>Keep the initial position open to official market resolution. The bot makes no recovery entries and does not add a profit target.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 30-second OHLC, all 30 constituent 1-second bars, and feed/decision times.</small></div></div>
       </div>
       <div class="notice" style="margin-top:8px">PAPER ONLY. Supertrend can whipsaw in sideways markets. Binance is not the venue’s Chainlink settlement source, and simulated fills do not guarantee live execution or profit.</div>
@@ -282,8 +282,10 @@
     $('observationNote').textContent=!w.entriesOpen&&Number(w.secondsRemaining)>0
         ?`This window is already underway · next entry window opens ${time(w.end)}`
         :w.entryCount>0
-          ?'No intra-window selling · new opposite signals add fixed 300-share entries without loss-recovery sizing'
-          :'Initial entry · 300 shares only when the signalled-side ask is at or below $0.40';
+          ?'No additional buys or sells after a signal flip · hold the initial position to resolution'
+          :Number(w.secondsElapsed)<5
+            ?`Wait ${5-Number(w.secondsElapsed)}s after window open · then use $150 all-in at or below $0.50`
+            :'Initial entry · $150 all-in only when the full visible ask-depth fill is at or below $0.50';
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?`${st.signal|| (st.direction==='UP'?'BUY':'SELL')} · ${st.direction}`:'WAITING FOR ATR';
