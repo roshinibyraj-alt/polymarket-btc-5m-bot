@@ -130,19 +130,23 @@ function fixture({ now = WINDOW_START + 1_000, eligible = WINDOW_START } = {}) {
   };
 }
 
-test('strategy metadata is paper-only with an initial cap and calculated recovery sizing', () => {
+test('strategy metadata is paper-only with fixed-size signal flips and no loss recovery sizing', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 7);
+  assert.equal(STRATEGY.version, 8);
   assert.equal(STRATEGY.chartTimeframe, '30s');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
   assert.equal(STRATEGY.targetShares, 300);
   assert.equal(STRATEGY.initialEntryPriceCap, 0.40);
   assert.match(STRATEGY.entryRule, /at or below \$0\.40/);
-  assert.match(STRATEGY.flipRule, /without the \$0\.40 filter/);
+  assert.equal(STRATEGY.recoverySizing, undefined);
+  assert.match(STRATEGY.flipRule, /exactly 300 shares/);
+  assert.match(STRATEGY.flipRule, /no loss-recovery sizing/);
+  assert.doesNotMatch(STRATEGY.flipRule, /calculate a recovery buy/);
   assert.match(STRATEGY.exitRule, /official market resolution/);
+  assert.match(STRATEGY.exitRule, /No loss-recovery target/);
 });
 
 test('buys exactly 300 initial shares when the signalled ask equals the $0.40 cap', () => {
@@ -197,7 +201,7 @@ test('requires all 300 initial shares to be available at or below the price cap'
   assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
 });
 
-test('a signal flip keeps the original position open and buys calculated recovery shares without the cap', () => {
+test('a signal flip keeps the original position open and adds exactly 300 shares without recovery sizing', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   const original = f.bot.accounts['5m'].positions[0];
@@ -210,24 +214,26 @@ test('a signal flip keeps the original position open and buys calculated recover
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.equal(original.status, 'OPEN');
-  const recovery = f.bot.accounts['5m'].positions.find((position) => position.entryType === 'RECOVERY');
-  assert.ok(recovery);
-  assert.equal(recovery.side, 'DOWN');
-  assert.equal(recovery.entryPrice, 0.70);
-  assert.ok(Math.abs(recovery.shares - 400) < 0.001);
-  assert.equal(recovery.recoveryTarget.requiredNetProfit, 120);
-  assert.ok(recovery.recoveryTarget.scenarioPnlAfter >= 0);
+  const flip = f.bot.accounts['5m'].positions.find((position) => position.entryType === 'SIGNAL_FLIP');
+  assert.ok(flip);
+  assert.equal(flip.side, 'DOWN');
+  assert.equal(flip.entryPrice, 0.70);
+  assert.equal(flip.shares, 300);
+  assert.equal(flip.targetShares, 300);
+  assert.equal(flip.recoveryTarget, undefined);
   const schedule = f.bot.windowSchedules[String(WINDOW_START)];
   assert.equal(schedule.entryCount, 2);
-  assert.equal(schedule.recoveryCount, 1);
+  assert.equal(schedule.recoveryCount, undefined);
   assert.equal(f.bot.snapshot().currentWindow.intraWindowFlip, true);
   assert.ok(f.bot.snapshot().currentWindow.audit.some((event) =>
-    event.type === 'SUPERTREND_ENTRY' && event.entryType === 'RECOVERY'));
+    event.type === 'SUPERTREND_ENTRY' && event.entryType === 'SIGNAL_FLIP'));
+  assert.ok(f.bot.snapshot().currentWindow.audit.some((event) =>
+    event.type === 'SUPERTREND_ENTRY' && event.shares === 300 && event.requiredNetProfit == null));
   assert.ok(!f.bot.snapshot().currentWindow.audit.some((event) =>
     event.type.startsWith('SUPERTREND_FLIP_EXIT')));
 });
 
-test('each later signal can add a recovery position, all remain open until resolution', () => {
+test('each later signal can add a fixed 300-share position, all remain open until resolution', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   appendThirtySecondDrop(f.feed.candles);
@@ -242,25 +248,26 @@ test('each later signal can add a recovery position, all remain open until resol
   assert.equal(f.bot.accounts['5m'].positions.length, 3);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.equal(f.bot.accounts['5m'].positions[0].side, 'UP');
-  assert.equal(f.bot.accounts['5m'].positions[0].entryType, 'RECOVERY');
-  assert.equal(f.bot.accounts['5m'].positions[0].recoveryTarget.requiredNetProfit, 100);
+  assert.equal(f.bot.accounts['5m'].positions[0].entryType, 'SIGNAL_FLIP');
+  assert.ok(f.bot.accounts['5m'].positions.every((position) => position.shares === 300));
+  assert.ok(f.bot.accounts['5m'].positions.every((position) => position.recoveryTarget === undefined));
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].entryCount, 3);
 });
 
-test('recovery waits for enough full depth to cover the modeled deficit without partial entry', () => {
+test('signal-flip entry waits for full 300-share depth without partial entry', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   appendThirtySecondDrop(f.feed.candles);
   f.tick(WINDOW_START + CANDLE_MS + 1_000, {
-    downQuote: { bid: 0.69, ask: 0.70, size: 399 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 299 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
-  assert.match(f.bot.records['5m'].status, /full visible ask depth and paper cash/);
+  assert.match(f.bot.records['5m'].status, /full visible ask depth for 300 fixed-size signal-flip shares/);
   f.tick(WINDOW_START + CANDLE_MS + 2_000, {
-    downQuote: { bid: 0.69, ask: 0.70, size: 400 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 300 },
   });
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
-  assert.equal(f.bot.accounts['5m'].positions[0].shares, 400);
+  assert.equal(f.bot.accounts['5m'].positions[0].shares, 300);
 });
 
 test('does not enter a window that was already underway when the bot activated', () => {
@@ -270,7 +277,7 @@ test('does not enter a window that was already underway when the bot activated',
   assert.match(f.bot.records['5m'].status, /next full five-minute window/);
 });
 
-test('a preserved open position remains eligible for recovery entries after restart', () => {
+test('a preserved open position remains eligible for fixed-size signal-flip entries after restart', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000);
   assert.equal(f.bot.accounts['5m'].positions.length, 1);
@@ -282,7 +289,40 @@ test('a preserved open position remains eligible for recovery entries after rest
   assert.equal(f.bot.accounts['5m'].positions.length, 2);
   assert.equal(f.bot.accounts['5m'].history.length, 0);
   assert.ok(f.bot.accounts['5m'].positions.every((position) => position.status === 'OPEN'));
+  assert.ok(f.bot.accounts['5m'].positions.every((position) => position.shares === 300));
   assert.equal(f.bot.windowSchedules[String(WINDOW_START)].entryCount, 2);
+});
+
+test('strategy version upgrade preserves the paper ledger, open positions, and reset marker', () => {
+  const original = fixture();
+  original.tick(WINDOW_START + 1_000);
+  const sourceAccount = original.bot.accounts['5m'];
+  const saved = {
+    strategyId: SupertrendStrategyBot.STRATEGY.id,
+    strategyVersion: 7,
+    historyResetRequestId: SupertrendStrategyBot.RESET_REQUEST_ID,
+    accounts: structuredClone(original.bot.accounts),
+    events: structuredClone(original.bot.events),
+    tradeSequence: original.bot.tradeSequence,
+    windowSchedules: structuredClone(original.bot.windowSchedules),
+    ledgerReset: {
+      requestId: 'preserved-paper-reset-marker',
+      at: WINDOW_START - 100,
+      initialCapital: 10_000,
+      mode: 'permanent_clear',
+      permanentClear: true,
+      clearPending: false,
+    },
+  };
+  const restored = fixture();
+  restored.bot.restoreLedger(saved);
+
+  assert.equal(restored.bot.accounts['5m'].cash, sourceAccount.cash);
+  assert.deepEqual(restored.bot.accounts['5m'].positions.map((position) => position.id),
+    sourceAccount.positions.map((position) => position.id));
+  assert.deepEqual(restored.bot.accounts['5m'].history, sourceAccount.history);
+  assert.deepEqual(restored.bot.ledgerReset, saved.ledgerReset);
+  assert.equal(restored.bot.dirty, true);
 });
 
 test('dashboard state exposes only active 30s signals and the active paper account', () => {
@@ -293,6 +333,7 @@ test('dashboard state exposes only active 30s signals and the active paper accou
   assert.equal(snapshot.supertrend.atrLength, 10);
   assert.equal(snapshot.supertrend.factor, 3);
   assert.equal(snapshot.strategy.initialEntryPriceCap, 0.40);
+  assert.equal(snapshot.strategy.version, 8);
   assert.ok(snapshot.supertrend.candles.length > 0);
   assert.ok(snapshot.supertrend.signals.some((signal) => signal.signal === 'BUY'));
   assert.equal(snapshot.supertrend.signals.find((signal) => signal.signal === 'BUY').closed, true);

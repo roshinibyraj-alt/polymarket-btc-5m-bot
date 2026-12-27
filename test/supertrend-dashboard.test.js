@@ -30,11 +30,13 @@ test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
-test('dashboard explains the initial-only price cap and uncapped recovery sizing', () => {
+test('dashboard explains the initial cap and fixed-size signal flips without recovery sizing', () => {
   assert.match(html, /entire visible ask-depth fill is at or below \$0\.40/);
-  assert.match(html, /without the \$0\.40 cap/);
+  assert.match(html, /add exactly 300 shares on that side without the initial \$0\.40 price cap/);
   assert.match(html, /Never sell positions intra-window/);
-  assert.match(html, /recovery target/);
+  assert.match(html, /size never changes to offset earlier losses/);
+  assert.match(html, /No recovery target/);
+  assert.match(html, /legacy recovery bet/);
   assert.doesNotMatch(html, /sell only when full exit is net profitable|flip closes only at positive net P&amp;L/);
 });
 

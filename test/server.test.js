@@ -80,7 +80,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   for (const text of [/BTC paper bot/, /ACTIVE PAPER ACCOUNT · 30s/,
     /Active 30-second Supertrend chart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 30-second Binance BTCUSDT candles/, /BUY means UP; SELL means DOWN/,
-    /exactly 300/, /at or below \$0\.40/, /recovery buy/,
+    /exactly 300/, /at or below \$0\.40/, /fixed 300 shares/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
     assert.match(html, text);
