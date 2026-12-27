@@ -44,7 +44,7 @@ const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 12,
+  version: 13,
   name: 'BTC 5m · Binance 10s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -66,7 +66,8 @@ const STRATEGY = Object.freeze({
   exitOrderType: 'OFFICIAL_MARKET_RESOLUTION',
   btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 10-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. Then make one initial paper buy in the active completed 10-second Supertrend direction only when every ask used is strictly below $0.30. Require enough fresh visible ask depth below $0.30 to spend the full $150 budget including fees; otherwise keep waiting for that signal side until the window ends.',
+  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. Buy the side opposite the active completed 10-second Supertrend signal: BUY signal means DOWN entry and SELL signal means UP entry. Require every ask used to be strictly below $0.30 and enough fresh visible ask depth to spend the full $150 budget including fees; otherwise keep waiting for that opposite side until the window ends.',
+  signalSideRule: 'OPPOSITE',
   flipRule: 'Do not sell or add positions after an intra-window Supertrend signal change. Keep the initial position unchanged through the 5-minute window.',
   exitRule: 'Keep the initial position open through the 5-minute window and settle it at official market resolution. No recovery entry, loss-recovery target, or extra profit target is used.',
   warning: 'PAPER ONLY. Supertrend signals can whipsaw, Binance is not the Polymarket Chainlink settlement source, and paper results do not guarantee profit.',
@@ -194,6 +195,11 @@ function normalizeTrend(value) {
   return value === 'BUY' ? 'UP' : value === 'SELL' ? 'DOWN' : value;
 }
 
+function oppositeSide(value) {
+  const direction = normalizeTrend(value);
+  return direction === 'UP' ? 'DOWN' : direction === 'DOWN' ? 'UP' : null;
+}
+
 const SHADOW_LEDGER_FIELDS = Object.freeze([
   'lastProcessedShadowCandleEndAt',
   'threeMinuteShadowSignals',
@@ -272,6 +278,8 @@ class SupertrendStrategyBot extends CalibratedBot {
         exitPending: false,
         entryCount: 0,
         lastEntrySignal: null,
+        entrySignalDirection: null,
+        lastEntrySignalDirection: null,
         initialEntryPositionId: null,
         audit: [],
       };
@@ -285,6 +293,8 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.exitPending = Boolean(schedule.exitPending);
     schedule.entryCount = Number(schedule.entryCount) || 0;
     schedule.lastEntrySignal ||= schedule.entrySignal || null;
+    schedule.entrySignalDirection ||= null;
+    schedule.lastEntrySignalDirection ||= null;
     schedule.initialEntryPositionId ||= schedule.entryPositionId || null;
     schedule.audit ||= [];
     schedule.initialized = Boolean(schedule.initialized);
@@ -311,10 +321,10 @@ class SupertrendStrategyBot extends CalibratedBot {
 
   auditMessage(event) {
     if (event.type === 'SUPERTREND_SIGNAL') {
-      return `${event.signal} printed on the completed ${event.timeframe || ACTIVE_TIMEFRAME} BTC candle.`;
+      return `${event.signal} printed on the completed ${event.timeframe || ACTIVE_TIMEFRAME} BTC candle; entry side ${event.entrySide} is opposite.`;
     }
     if (event.type === 'SUPERTREND_ENTRY') {
-      return `Bought ${Number(event.shares).toFixed(2)} ${event.side} initial shares for $${Number(event.totalSpend || 0).toFixed(2)} all-in after the 5-second wait.`;
+      return `Bought ${Number(event.shares).toFixed(2)} ${event.side} initial shares against the ${event.signal} signal for $${Number(event.totalSpend || 0).toFixed(2)} all-in after the 5-second wait.`;
     }
     if (event.type === 'RESOLUTION') {
       return `${event.side} resolved ${event.winner}; paper P&L ${Number(event.pnl) >= 0 ? '+' : ''}$${Number(event.pnl).toFixed(2)}.`;
@@ -372,6 +382,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       timeframe: ACTIVE_TIMEFRAME,
       signal,
       side: normalizeTrend(signal),
+      entrySide: oppositeSide(signal),
       at: Number(candle.endAt),
       candleStartAt: Number(candle.startAt),
       candleEndAt: Number(candle.endAt),
@@ -478,6 +489,9 @@ class SupertrendStrategyBot extends CalibratedBot {
     const account = this.accounts['5m'];
     const positions = this.currentPositions(market.start);
     const lastEntrySignal = this.latestWindowEntrySide(schedule, account, market.start);
+    const lastEntrySignalDirection = schedule.lastEntrySignalDirection
+      || schedule.entrySignalDirection
+      || lastEntrySignal;
     const hasWindowEntry = Boolean(lastEntrySignal)
       || schedule.entryCount > 0
       || account.history.some((trade) => Number(trade.windowStart) === Number(market.start));
@@ -499,7 +513,8 @@ class SupertrendStrategyBot extends CalibratedBot {
     }
 
     if (hasWindowEntry) {
-      const signalChanged = Boolean(lastEntrySignal) && activeSignal !== lastEntrySignal;
+      const signalChanged = Boolean(lastEntrySignalDirection)
+        && activeSignal !== lastEntrySignalDirection;
       record.status = signalChanged
         ? `Supertrend changed to ${activeSignal} · no selling or additional entry; holding through resolution.`
         : positions.length
@@ -516,17 +531,18 @@ class SupertrendStrategyBot extends CalibratedBot {
       record.status = 'No valid Supertrend signal at window open; waiting for the next window.';
       return;
     }
-    const side = activeSignal;
+    const signalDirection = activeSignal;
+    const side = oppositeSide(signalDirection);
     const q = record.quotes[side];
     if (!this.isFresh(q, market, side, now)) {
-      record.status = `Waiting for a fresh ${side} book before the initial entry.`;
+      record.status = `Waiting for a fresh ${side} book against the ${signalDirection} Supertrend signal.`;
       return;
     }
-    this.tryEntry(market, side, latest, now, schedule);
+    this.tryEntry(market, side, latest, now, schedule, signalDirection);
     schedule.entryAttempted = true;
   }
 
-  tryEntry(market, side, indicator, now, schedule) {
+  tryEntry(market, side, indicator, now, schedule, signalDirection = oppositeSide(side)) {
     const record = this.records['5m'];
     const account = this.accounts['5m'];
     const q = record.quotes[side];
@@ -544,7 +560,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       maxPriceExclusive: true,
     });
     if (!plan) {
-      record.status = `Waiting for the signalled side to trade strictly below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} with enough fresh ask depth to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget before window close.`;
+      record.status = `Waiting for the opposite of the ${signalDirection} signal (${side}) to trade strictly below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} with enough fresh ask depth to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget before window close.`;
       return false;
     }
     if (plan.totalSpend > account.cash + EPS) {
@@ -585,8 +601,9 @@ class SupertrendStrategyBot extends CalibratedBot {
       fills: plan.fills,
       sales: [],
       supertrend: {
-        signal: side === 'UP' ? 'BUY' : 'SELL',
-        direction: side,
+        signal: signalDirection === 'UP' ? 'BUY' : 'SELL',
+        direction: signalDirection,
+        entrySide: side,
         timeframe: ACTIVE_TIMEFRAME,
         candleStartAt: Number(indicator.startAt),
         candleEndAt: Number(indicator.endAt),
@@ -624,6 +641,8 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.lastEntrySignal = side;
     schedule.lastEntryAt = now;
     schedule.entryCount += 1;
+    schedule.entrySignalDirection ||= signalDirection;
+    schedule.lastEntrySignalDirection = signalDirection;
     schedule.exitPending = false;
     record.status = `Bought ${plan.shares.toFixed(2)} ${side} shares for $${plan.totalSpend.toFixed(2)} all-in · holding to resolution.`;
     this.audit(market.start, {
@@ -639,7 +658,8 @@ class SupertrendStrategyBot extends CalibratedBot {
       entryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
       fees: plan.fees,
       fills: plan.fills,
-      signal: side === 'UP' ? 'BUY' : 'SELL',
+      signal: signalDirection === 'UP' ? 'BUY' : 'SELL',
+      signalDirection,
       signalCandle: {
         startAt: Number(indicator.startAt),
         endAt: Number(indicator.endAt),
@@ -662,7 +682,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       lotId: position.id,
     });
     this.dirty = true;
-    this.log(`Supertrend initial ${side}: bought ${plan.shares.toFixed(2)} shares for $${plan.totalSpend.toFixed(2)} all-in in PAPER mode.`);
+    this.log(`Supertrend ${signalDirection} signal: bought opposite ${side} ${plan.shares.toFixed(2)} shares for $${plan.totalSpend.toFixed(2)} all-in in PAPER mode.`);
     return true;
   }
 
@@ -886,12 +906,16 @@ class SupertrendStrategyBot extends CalibratedBot {
         initialEntryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
         initialEntryDelayMs: INITIAL_ENTRY_DELAY_MS,
         signalAtOpen: schedule?.initialSignal || null,
+        entrySideAtOpen: oppositeSide(schedule?.initialSignal),
         activeSignal: currentSignal?.trend || null,
+        activeEntrySide: oppositeSide(currentSignal?.trend),
         entryPositionId: schedule?.entryPositionId || null,
         entryCount: schedule?.entryCount || 0,
         totalEntryShares: Number(windowEntries.reduce((sum, event) =>
           sum + (Number(event.shares) || 0), 0).toFixed(4)),
         lastEntrySignal: schedule?.lastEntrySignal || schedule?.entrySignal || null,
+        entrySignalDirection: schedule?.entrySignalDirection || null,
+        lastEntrySignalDirection: schedule?.lastEntrySignalDirection || null,
         flipAt: schedule?.flipAt || null,
         flipSignal: schedule?.flipSignal || null,
         exitPending: schedule?.exitPending || false,

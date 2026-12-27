@@ -79,7 +79,8 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   assert.equal(response.status, 200);
   for (const text of [/BTC paper bot/, /ACTIVE PAPER ACCOUNT · 10s/,
     /Active 10-second Supertrend chart/, /Printed BUY \/ SELL markers/,
-    /complete UTC-aligned 10-second Binance BTCUSDT candles/, /BUY means UP; SELL means DOWN/,
+    /complete UTC-aligned 10-second Binance BTCUSDT candles/,
+    /BUY signal means DOWN entry; SELL signal means UP entry/,
     /Wait 5 seconds after the 5-minute window opens/, /\$150 all-in including fees/,
     /every ask used is strictly below \$0\.30/, /otherwise wait until the window ends/i,
     /Do not sell or add positions/, /no recovery entries/i,
@@ -172,11 +173,12 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       secondsElapsed: 30,
       secondsRemaining: 270,
       entriesOpen: true,
-      status: 'Bought 200.00 UP shares for $150.00 all-in · holding to resolution.',
+      status: 'Bought 200.00 DOWN shares for $150.00 all-in · holding to resolution.',
       signalAtOpen: 'UP',
       activeSignal: 'UP',
+      activeEntrySide: 'DOWN',
         entryCount: 1,
-        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', shares: 200, entryPrice: 0.75, fees: 0, totalSpend: 150 }],
+        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'DOWN', signal: 'BUY', shares: 200, entryPrice: 0.25, fees: 0, totalSpend: 150 }],
       intraWindowFlip: false,
     },
     supertrend: {
@@ -215,13 +217,13 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(missingIds, []);
-  assert.equal(elements.get('signalMode').textContent, 'BUY · UP');
+  assert.equal(elements.get('signalMode').textContent, 'BUY signal → DOWN entry');
   assert.equal(elements.get('summaryTitle').textContent, 'ACTIVE PAPER ACCOUNT · 10s');
-  assert.equal(elements.get('summarySignal').textContent, 'BUY · UP');
+  assert.equal(elements.get('summarySignal').textContent, 'BUY signal → DOWN entry');
   assert.equal(elements.get('avgUpEntry').textContent, '$0.525');
   assert.equal(elements.get('avgDownEntry').textContent, '$0.700');
   assert.equal(elements.has('accountTabShadow'), false);
-  assert.equal(elements.get('activeSignal').textContent, 'BUY → UP');
+  assert.equal(elements.get('activeSignal').textContent, 'BUY signal → DOWN entry');
   assert.equal(elements.get('upMid').textContent, '$0.950 / $0.960');
   assert.equal(elements.get('downMid').textContent, '$0.040 / $0.050');
   assert.match(elements.get('upQuoteMeta').textContent, /Live/);

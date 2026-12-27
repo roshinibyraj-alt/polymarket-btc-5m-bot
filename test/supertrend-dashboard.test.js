@@ -31,9 +31,11 @@ test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
-test('dashboard explains the strict $0.30 entry cap, five-second wait, and no flip trades', () => {
+test('dashboard explains opposite-side entries, the strict cap, and no flip trades', () => {
   assert.match(html, /Wait 5 seconds after the 5-minute window opens/);
   assert.match(html, /\$150 all-in including fees/);
+  assert.match(html, /Buy the opposite side of the active signal/);
+  assert.match(html, /BUY signal means DOWN entry; SELL signal means UP entry/);
   assert.match(html, /every ask used is strictly below \$0\.30/);
   assert.match(html, /otherwise wait until the window ends/);
   assert.match(html, /Do not sell or add positions/);
