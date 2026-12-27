@@ -39,15 +39,14 @@ const MAX_CANDLE_AGE_MS = 10_000;
 const MAX_AUDIT_WINDOWS = 288;
 const INITIAL_ENTRY_BUDGET_USD = 150;
 const INITIAL_ENTRY_DELAY_MS = 5_000;
-const SIGNAL_SIDE_TRIGGER_PRICE = 0.30;
-const INITIAL_ENTRY_PRICE_CAP = 0.70;
+const SIGNAL_SIDE_TRIGGER_PRICE = 0.35;
 const STOP_LOSS_BID = 0.30;
 const BUDGET_SPEND_TOLERANCE_USD = 0.01;
 const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 14,
+  version: 15,
   name: 'BTC 5m · Binance 10s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -62,8 +61,7 @@ const STRATEGY = Object.freeze({
   initialEntryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
   initialEntryDelayMs: INITIAL_ENTRY_DELAY_MS,
   signalSideTriggerPrice: SIGNAL_SIDE_TRIGGER_PRICE,
-  initialEntryPriceCap: INITIAL_ENTRY_PRICE_CAP,
-  initialEntryPriceCapInclusive: true,
+  initialEntryPriceCap: null,
   stopLossBid: STOP_LOSS_BID,
   maxQuoteAgeMs: MAX_QUOTE_AGE_MS,
   maxCandleAgeMs: MAX_CANDLE_AGE_MS,
@@ -71,7 +69,7 @@ const STRATEGY = Object.freeze({
   exitOrderType: 'PAPER_MARKET_DEPTH',
   btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 10-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. When the active completed 10-second Supertrend signal side has a fresh best ask at or below $0.30, buy the opposite side (BUY signal means DOWN entry and SELL signal means UP entry) only at asks at or below $0.70. Require enough fresh visible ask depth to spend the full $150 budget including fees; otherwise keep waiting until the window ends.',
+  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. When the active completed 10-second Supertrend signal side has a fresh best ask at or below $0.35, immediately buy the opposite side (BUY signal means DOWN entry and SELL signal means UP entry) at available asks with no opposite-side price cap. Require enough fresh visible ask depth to spend the full $150 budget including fees; do not partially fill, and keep trying updated books if depth is short.',
   signalSideRule: 'OPPOSITE',
   flipRule: 'Do not sell or add positions after an intra-window Supertrend signal change. The original position remains subject to its $0.30 stop-loss and official market resolution.',
   exitRule: 'Sell the position at available paper-market bids when its best bid reaches or falls below $0.30. If the stop is not triggered, settle at official market resolution. No recovery entry or extra profit target is used.',
@@ -574,10 +572,9 @@ class SupertrendStrategyBot extends CalibratedBot {
       availableDepth: this.tickState.depth[side]?.asks,
       budgetUsd: INITIAL_ENTRY_BUDGET_USD,
       fees,
-      maxPrice: INITIAL_ENTRY_PRICE_CAP,
     });
     if (!plan) {
-      record.status = `The ${signalDirection} signal is at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}; waiting for the opposite ${side} side to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget at or below $${INITIAL_ENTRY_PRICE_CAP.toFixed(2)} before window close.`;
+      record.status = `The ${signalDirection} signal is at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}; attempting the opposite ${side} side immediately, with no price cap, but waiting for enough fresh ask depth to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget.`;
       return false;
     }
     if (plan.totalSpend > account.cash + EPS) {
@@ -680,7 +677,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       signal: signalDirection === 'UP' ? 'BUY' : 'SELL',
       signalDirection,
       signalSideAsk,
-      maxEntryAsk: INITIAL_ENTRY_PRICE_CAP,
+      maxEntryAsk: null,
       signalCandle: {
         startAt: Number(indicator.startAt),
         endAt: Number(indicator.endAt),
@@ -1021,7 +1018,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         initialEntryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
         initialEntryDelayMs: INITIAL_ENTRY_DELAY_MS,
         signalSideTriggerPrice: SIGNAL_SIDE_TRIGGER_PRICE,
-        maxEntryAsk: INITIAL_ENTRY_PRICE_CAP,
+        maxEntryAsk: null,
         stopLossBid: STOP_LOSS_BID,
         signalAtOpen: schedule?.initialSignal || null,
         entrySideAtOpen: oppositeSide(schedule?.initialSignal),
@@ -1066,7 +1063,6 @@ SupertrendStrategyBot.RESET_MODE = 'archive_reset';
 SupertrendStrategyBot.PAPER_LEDGER_FILENAME = PAPER_LEDGER_FILENAME;
 SupertrendStrategyBot.INITIAL_ENTRY_BUDGET_USD = INITIAL_ENTRY_BUDGET_USD;
 SupertrendStrategyBot.INITIAL_ENTRY_DELAY_MS = INITIAL_ENTRY_DELAY_MS;
-SupertrendStrategyBot.INITIAL_ENTRY_PRICE_CAP = INITIAL_ENTRY_PRICE_CAP;
 SupertrendStrategyBot.SIGNAL_SIDE_TRIGGER_PRICE = SIGNAL_SIDE_TRIGGER_PRICE;
 SupertrendStrategyBot.STOP_LOSS_BID = STOP_LOSS_BID;
 SupertrendStrategyBot.planBudgetBuy = planBudgetBuy;

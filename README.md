@@ -6,8 +6,8 @@ Paper only. The service does not sign or submit live orders and refuses to start
 
 - The active signal uses completed, UTC-aligned Binance BTCUSDT 10-second candles aggregated from 10 closed one-second bars, with TradingView-style Supertrend, ATR length `10`, and factor `3`.
 - Wait at least `5` seconds after an eligible five-minute window opens, then buy opposite the active 10-second Supertrend signal (`BUY` → DOWN; `SELL` → UP).
-- After the five-second window delay, wait for the active Supertrend signal side's ask to reach `$0.30` or below, then buy the opposite side at asks no higher than `$0.70`. Spend `$150` all-in including fees and require a full fill. Stop by selling at available bids when the bought side's best bid reaches `$0.30`; otherwise hold to official resolution.
-- Do not sell or add positions after an intra-window signal change. Keep the initial position open through the five-minute window and settle at official market resolution. No recovery entries or extra profit target are used.
+- After the five-second window delay, wait for the active Supertrend signal side's ask to reach `$0.35` or below, then immediately buy the opposite side at available asks with no price cap. Spend `$150` all-in including fees and require a full fill.
+- Stop by selling at available bids when the bought side's best bid reaches `$0.30`; otherwise hold to official resolution. Do not sell or add positions after a signal change, and do not use recovery entries or an extra profit target.
 - After deployment or restart, wait for the next full five-minute window instead of entering a window already in progress.
 
 ## Signals and audit
@@ -15,7 +15,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 - The dashboard shows only the active 10-second indicator, its paper account, current window, and audit history.
 - `/api/state` and `/api/dashboard-state` expose the active indicator, chart candles, signal markers, active window, and position state.
 - `/api/audit` preserves decision-time 10-second signal candles and their ten source bars, plus paper entry/exit fills.
-- The dashboard shows the opposite signal-to-entry mapping, `$150` all-in budget, strict `<$0.30` ask cap, five-second wait, UP/DOWN average entry prices, and resolution-only position handling.
+- The dashboard shows the opposite signal-to-entry mapping, `$0.35` signal-side trigger, no opposite-side price cap, `$150` all-in budget, five-second wait, stop, and UP/DOWN average entry prices.
 - Binance BTCUSDT is not Polymarket's Chainlink settlement source. Supertrend can whipsaw in choppy markets; paper results do not guarantee live execution or profit.
 
 ## Paper ledger
