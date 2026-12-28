@@ -40,13 +40,14 @@ const MAX_AUDIT_WINDOWS = 288;
 const INITIAL_ENTRY_BUDGET_USD = 150;
 const INITIAL_ENTRY_DELAY_MS = 5_000;
 const SIGNAL_SIDE_TRIGGER_PRICE = 0.35;
+const MAX_ENTRY_ASK = 0.70;
 const STOP_LOSS_BID = 0.30;
 const BUDGET_SPEND_TOLERANCE_USD = 0.01;
 const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 15,
+  version: 16,
   name: 'BTC 5m · Binance 10s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -61,7 +62,8 @@ const STRATEGY = Object.freeze({
   initialEntryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
   initialEntryDelayMs: INITIAL_ENTRY_DELAY_MS,
   signalSideTriggerPrice: SIGNAL_SIDE_TRIGGER_PRICE,
-  initialEntryPriceCap: null,
+  initialEntryPriceCap: MAX_ENTRY_ASK,
+  maxEntryAsk: MAX_ENTRY_ASK,
   stopLossBid: STOP_LOSS_BID,
   maxQuoteAgeMs: MAX_QUOTE_AGE_MS,
   maxCandleAgeMs: MAX_CANDLE_AGE_MS,
@@ -69,7 +71,7 @@ const STRATEGY = Object.freeze({
   exitOrderType: 'PAPER_MARKET_DEPTH',
   btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 10-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. When the active completed 10-second Supertrend signal side has a fresh best ask at or below $0.35, immediately buy the opposite side (BUY signal means DOWN entry and SELL signal means UP entry) at available asks with no opposite-side price cap. Require enough fresh visible ask depth to spend the full $150 budget including fees; do not partially fill, and keep trying updated books if depth is short.',
+  entryRule: 'Wait at least 5 seconds after each eligible 5-minute window opens. When the active completed 10-second Supertrend signal side has a fresh best ask at or below $0.35, arm the opposite side (BUY signal means DOWN entry and SELL signal means UP entry). Keep that side armed until its fresh best ask reaches $0.70 or lower; if Supertrend changes direction before entry, cancel the pending side and require the new signal side to qualify again. Buy only using asks at or below $0.70, and require enough fresh visible ask depth to spend the full $150 budget including fees; do not partially fill, and keep waiting for updated qualifying books if the price or depth is not sufficient.',
   signalSideRule: 'OPPOSITE',
   flipRule: 'Do not sell or add positions after an intra-window Supertrend signal change. The original position remains subject to its $0.30 stop-loss and official market resolution.',
   exitRule: 'Sell the position at available paper-market bids when its best bid reaches or falls below $0.30. If the stop is not triggered, settle at official market resolution. No recovery entry or extra profit target is used.',
@@ -272,6 +274,9 @@ class SupertrendStrategyBot extends CalibratedBot {
         windowEnd: Number(windowStart) + WINDOW_MS,
         entryAttempted: false,
         entryPositionId: null,
+        armedSignalDirection: null,
+        armedSignalAt: null,
+        armedSignalSideAsk: null,
         initialSignal: null,
         initialSignalAt: null,
         initialized: false,
@@ -299,6 +304,9 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.entrySignalDirection ||= null;
     schedule.lastEntrySignalDirection ||= null;
     schedule.initialEntryPositionId ||= schedule.entryPositionId || null;
+    schedule.armedSignalDirection ||= null;
+    schedule.armedSignalAt ||= null;
+    schedule.armedSignalSideAsk ||= null;
     schedule.audit ||= [];
     schedule.initialized = Boolean(schedule.initialized);
     delete schedule.recoveryCount;
@@ -325,6 +333,12 @@ class SupertrendStrategyBot extends CalibratedBot {
   auditMessage(event) {
     if (event.type === 'SUPERTREND_SIGNAL') {
       return `${event.signal} printed on the completed ${event.timeframe || ACTIVE_TIMEFRAME} BTC candle; entry side ${event.entrySide} is opposite.`;
+    }
+    if (event.type === 'SUPERTREND_ENTRY_ARMED') {
+      return `${event.signalDirection} signal reached the $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)} trigger; waiting for ${event.entrySide} asks at or below $${MAX_ENTRY_ASK.toFixed(2)}.`;
+    }
+    if (event.type === 'SUPERTREND_ENTRY_ARM_CANCELLED') {
+      return `Cancelled the pending ${event.entrySide} entry because Supertrend changed from ${event.signalDirection} to ${event.nextSignalDirection}.`;
     }
     if (event.type === 'SUPERTREND_ENTRY') {
       return `Bought ${Number(event.shares).toFixed(2)} ${event.side} initial shares against the ${event.signal} signal for $${Number(event.totalSpend || 0).toFixed(2)} all-in after the 5-second wait.`;
@@ -538,23 +552,61 @@ class SupertrendStrategyBot extends CalibratedBot {
       record.status = 'No valid Supertrend signal at window open; waiting for the next window.';
       return;
     }
-    const signalDirection = activeSignal;
-    const signalQuote = record.quotes[signalDirection];
-    if (!this.isFresh(signalQuote, market, signalDirection, now)) {
-      record.status = `Waiting for a fresh ${signalDirection} signal-side book at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}.`;
-      return;
+    if (schedule.armedSignalDirection && schedule.armedSignalDirection !== activeSignal) {
+      const previousSignal = schedule.armedSignalDirection;
+      this.audit(market.start, {
+        type: 'SUPERTREND_ENTRY_ARM_CANCELLED',
+        at: now,
+        signalDirection: previousSignal,
+        entrySide: oppositeSide(previousSignal),
+        nextSignalDirection: activeSignal,
+      });
+      schedule.armedSignalDirection = null;
+      schedule.armedSignalAt = null;
+      schedule.armedSignalSideAsk = null;
     }
-    if (signalQuote.bestAsk == null || signalQuote.bestAsk > SIGNAL_SIDE_TRIGGER_PRICE + EPS) {
-      record.status = `Waiting for the ${signalDirection} signal side to reach an ask at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}.`;
-      return;
+    if (!schedule.armedSignalDirection) {
+      const signalQuote = record.quotes[activeSignal];
+      if (!this.isFresh(signalQuote, market, activeSignal, now)) {
+        record.status = `Waiting for a fresh ${activeSignal} signal-side book at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}.`;
+        return;
+      }
+      if (signalQuote.bestAsk == null || signalQuote.bestAsk > SIGNAL_SIDE_TRIGGER_PRICE + EPS) {
+        record.status = `Waiting for the ${activeSignal} signal side to reach an ask at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}.`;
+        return;
+      }
+      schedule.armedSignalDirection = activeSignal;
+      schedule.armedSignalAt = now;
+      schedule.armedSignalSideAsk = signalQuote.bestAsk;
+      this.audit(market.start, {
+        type: 'SUPERTREND_ENTRY_ARMED',
+        at: now,
+        signalDirection: activeSignal,
+        signalSideAsk: signalQuote.bestAsk,
+        entrySide: oppositeSide(activeSignal),
+        maxEntryAsk: MAX_ENTRY_ASK,
+      });
     }
+    const signalDirection = schedule.armedSignalDirection;
     const side = oppositeSide(signalDirection);
     const q = record.quotes[side];
     if (!this.isFresh(q, market, side, now)) {
       record.status = `Waiting for a fresh ${side} book against the ${signalDirection} Supertrend signal.`;
       return;
     }
-    this.tryEntry(market, side, latest, now, schedule, signalDirection, signalQuote.bestAsk);
+    if (q.bestAsk == null || q.bestAsk > MAX_ENTRY_ASK + EPS) {
+      record.status = `The ${signalDirection} signal is at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}; waiting for the opposite ${side} ask to reach $${MAX_ENTRY_ASK.toFixed(2)} or lower.`;
+      return;
+    }
+    this.tryEntry(
+      market,
+      side,
+      latest,
+      now,
+      schedule,
+      signalDirection,
+      schedule.armedSignalSideAsk,
+    );
     schedule.entryAttempted = true;
   }
 
@@ -572,9 +624,10 @@ class SupertrendStrategyBot extends CalibratedBot {
       availableDepth: this.tickState.depth[side]?.asks,
       budgetUsd: INITIAL_ENTRY_BUDGET_USD,
       fees,
+      maxPrice: MAX_ENTRY_ASK,
     });
     if (!plan) {
-      record.status = `The ${signalDirection} signal is at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}; attempting the opposite ${side} side immediately, with no price cap, but waiting for enough fresh ask depth to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget.`;
+      record.status = `The ${signalDirection} signal is at or below $${SIGNAL_SIDE_TRIGGER_PRICE.toFixed(2)}; waiting for enough fresh ${side} ask depth at or below $${MAX_ENTRY_ASK.toFixed(2)} to fill the full $${INITIAL_ENTRY_BUDGET_USD.toFixed(2)} all-in budget.`;
       return false;
     }
     if (plan.totalSpend > account.cash + EPS) {
@@ -637,6 +690,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         side,
         signalSide: signalDirection,
         signalSideAsk,
+        maxEntryAsk: MAX_ENTRY_ASK,
         bestAsk: q.bestAsk,
         bestBid: q.bestBid,
         exchangeAt: q.exchangeAt,
@@ -677,7 +731,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       signal: signalDirection === 'UP' ? 'BUY' : 'SELL',
       signalDirection,
       signalSideAsk,
-      maxEntryAsk: null,
+      maxEntryAsk: MAX_ENTRY_ASK,
       signalCandle: {
         startAt: Number(indicator.startAt),
         endAt: Number(indicator.endAt),
@@ -1018,13 +1072,19 @@ class SupertrendStrategyBot extends CalibratedBot {
         initialEntryBudgetUsd: INITIAL_ENTRY_BUDGET_USD,
         initialEntryDelayMs: INITIAL_ENTRY_DELAY_MS,
         signalSideTriggerPrice: SIGNAL_SIDE_TRIGGER_PRICE,
-        maxEntryAsk: null,
+        maxEntryAsk: MAX_ENTRY_ASK,
         stopLossBid: STOP_LOSS_BID,
         signalAtOpen: schedule?.initialSignal || null,
         entrySideAtOpen: oppositeSide(schedule?.initialSignal),
         activeSignal: currentSignal?.trend || null,
         activeEntrySide: oppositeSide(currentSignal?.trend),
         entryPositionId: schedule?.entryPositionId || null,
+        armedSignalDirection: schedule?.armedSignalDirection || null,
+        armedEntrySide: schedule?.armedSignalDirection
+          ? oppositeSide(schedule.armedSignalDirection)
+          : null,
+        armedAt: schedule?.armedSignalAt || null,
+        armedSignalSideAsk: schedule?.armedSignalSideAsk ?? null,
         entryCount: schedule?.entryCount || 0,
         totalEntryShares: Number(windowEntries.reduce((sum, event) =>
           sum + (Number(event.shares) || 0), 0).toFixed(4)),

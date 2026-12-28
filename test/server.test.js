@@ -82,7 +82,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
     /complete UTC-aligned 10-second Binance BTCUSDT candles/,
     /BUY signal means DOWN entry; SELL signal means UP entry/,
     /Wait 5 seconds after the 5-minute window opens/, /\$150 all-in including fees/,
-    /signal side’s ask is at or below \$0\.35/, /no price cap/,
+    /signal side’s ask is at or below \$0\.35/, /opposite ask ≤\$0\.70/,
     /best bid reaches or falls below \$0\.30/, /No recovery entries/i,
     /UP average entry/, /DOWN average entry/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,

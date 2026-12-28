@@ -31,13 +31,15 @@ test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
-test('dashboard explains the signal trigger, uncapped opposite entry, stop, and no flip trades', () => {
+test('dashboard explains the signal trigger, $0.70 opposite cap, stop, and no flip trades', () => {
   assert.match(html, /Wait 5 seconds after the 5-minute window opens/);
   assert.match(html, /\$150 all-in including fees/);
-  assert.match(html, /When the active signal side’s ask is at or below \$0\.35, immediately buy the opposite side/);
+  assert.match(html, /When the active signal side’s ask is at or below \$0\.35, arm the opposite side and wait for its ask to reach \$0\.70 or below/);
   assert.match(html, /BUY signal means DOWN entry; SELL signal means UP entry/);
   assert.match(html, /signal side’s ask is at or below \$0\.35/);
-  assert.match(html, /no price cap/);
+  assert.match(html, /opposite ask ≤\$0\.70/);
+  assert.match(html, /Use only asks at or below \$0\.70/);
+  assert.match(html, /pending side and require the new signal side to qualify again/);
   assert.match(html, /best bid reaches or falls below \$0\.30/);
   assert.match(html, /Do not add entries or sell solely/);
   assert.match(html, /No recovery entries/);
