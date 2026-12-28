@@ -130,16 +130,18 @@ function fixture({ now = WINDOW_START + 1_000, eligible = WINDOW_START } = {}) {
   };
 }
 
-test('strategy metadata specifies the $0.35 signal trigger, $0.70 opposite ask cap, stop, and $150 budget', () => {
+test('strategy metadata specifies the $0.35 trigger, $0.70 cap, stop, and drawdown stake sizes', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
-  assert.equal(STRATEGY.version, 16);
+  assert.equal(STRATEGY.version, 17);
   assert.equal(STRATEGY.chartTimeframe, '10s');
   assert.equal(STRATEGY.atrLength, 10);
   assert.equal(STRATEGY.factor, 3);
   assert.equal(STRATEGY.maxEntriesPerWindow, 1);
   assert.equal(STRATEGY.initialEntryBudgetUsd, 150);
+  assert.equal(STRATEGY.drawdownEntryBudgetUsd, 300);
+  assert.equal(STRATEGY.drawdownTriggerUsd, 400);
   assert.equal(STRATEGY.initialEntryDelayMs, 5_000);
   assert.equal(STRATEGY.maxCandleAgeMs, 10_000);
   assert.equal(STRATEGY.signalSideTriggerPrice, 0.35);
@@ -153,7 +155,9 @@ test('strategy metadata specifies the $0.35 signal trigger, $0.70 opposite ask c
   assert.match(STRATEGY.entryRule, /arm the opposite side/);
   assert.match(STRATEGY.entryRule, /best ask reaches \$0\.70 or lower/);
   assert.match(STRATEGY.entryRule, /asks at or below \$0\.70/);
-  assert.match(STRATEGY.entryRule, /full \$150 budget including fees/);
+  assert.match(STRATEGY.entryRule, /Use a \$150 all-in entry budget by default/);
+  assert.match(STRATEGY.entryRule, /at least \$400 below that peak, use \$300 all-in per entry/);
+  assert.match(STRATEGY.entryRule, /recovers to the peak, then return to \$150/);
   assert.match(STRATEGY.entryRule, /keep waiting for updated qualifying books/);
   assert.equal(STRATEGY.recoverySizing, undefined);
   assert.match(STRATEGY.flipRule, /Do not sell or add positions/);
@@ -300,6 +304,137 @@ test('includes entry fees inside the $150 all-in budget', () => {
   assert.ok(position.totalSpend >= 149.99);
   assert.equal(position.entryBudgetUsd, 150);
   assert.equal(Number((position.cost + position.entryFees).toFixed(5)), position.totalSpend);
+});
+
+test('drawdown stake switches to $300 and stays there until realized balance regains its peak', () => {
+  const f = fixture();
+  const account = f.bot.accounts['5m'];
+  account.history = [
+    { closedAt: 1, pnl: 500 },
+    { closedAt: 2, pnl: -900 },
+  ];
+
+  const triggered = f.bot.refreshStakeSizing(account, WINDOW_START);
+  assert.equal(triggered.currentRealizedBalance, 9_600);
+  assert.equal(triggered.highWaterMark, 10_500);
+  assert.equal(triggered.drawdownFromPeak, 900);
+  assert.equal(triggered.recoveryActive, true);
+  assert.equal(triggered.recoveryTarget, 10_500);
+  assert.equal(triggered.currentEntryBudgetUsd, 300);
+
+  account.history.unshift({ closedAt: 3, pnl: 600 });
+  const stillRecovering = f.bot.refreshStakeSizing(account, WINDOW_START + 1);
+  assert.equal(stillRecovering.currentRealizedBalance, 10_200);
+  assert.equal(stillRecovering.drawdownFromPeak, 300);
+  assert.equal(stillRecovering.recoveryActive, true);
+  assert.equal(stillRecovering.currentEntryBudgetUsd, 300);
+
+  account.history.unshift({ closedAt: 4, pnl: 300 });
+  const recovered = f.bot.refreshStakeSizing(account, WINDOW_START + 2);
+  assert.equal(recovered.currentRealizedBalance, 10_500);
+  assert.equal(recovered.highWaterMark, 10_500);
+  assert.equal(recovered.recoveryActive, false);
+  assert.equal(recovered.recoveryTarget, null);
+  assert.equal(recovered.currentEntryBudgetUsd, 150);
+});
+
+test('drawdown sizing activates at exactly $400 below the high-water mark', () => {
+  const f = fixture();
+  const account = f.bot.accounts['5m'];
+  account.history = [
+    { closedAt: 1, pnl: 500 },
+    { closedAt: 2, pnl: -400 },
+  ];
+  const sizing = f.bot.refreshStakeSizing(account, WINDOW_START);
+  assert.equal(sizing.highWaterMark, 10_500);
+  assert.equal(sizing.currentRealizedBalance, 10_100);
+  assert.equal(sizing.drawdownFromPeak, 400);
+  assert.equal(sizing.recoveryActive, true);
+  assert.equal(sizing.currentEntryBudgetUsd, 300);
+});
+
+test('the $300 recovery budget is all-in and recorded on the next position', () => {
+  const f = fixture();
+  const account = f.bot.accounts['5m'];
+  account.history = [
+    { closedAt: 1, pnl: 500 },
+    { closedAt: 2, pnl: -900 },
+  ];
+  f.bot.refreshStakeSizing(account, WINDOW_START);
+  f.tick(WINDOW_START + 5_000, {
+    upQuote: { bid: 0.34, ask: 0.35, size: 1_000 },
+    downQuote: { bid: 0.69, ask: 0.70, size: 1_000 },
+  });
+
+  const [position] = account.positions;
+  assert.ok(position);
+  assert.equal(position.entryBudgetUsd, 300);
+  assert.equal(position.stakeMode, 'DRAWDOWN_RECOVERY');
+  assert.ok(position.totalSpend <= 300);
+  assert.ok(position.totalSpend >= 299.99);
+  assert.equal(position.entryTick.entryBudgetUsd, 300);
+  assert.equal(position.entryTick.recoveryTarget, 10_500);
+  assert.ok(f.bot.snapshot().accounts['5m'].stakeSizing.recoveryActive);
+  assert.equal(f.bot.snapshot().currentWindow.entryBudgetUsd, 300);
+});
+
+test('restoring a version-16 ledger reconstructs the peak and recovery mode without resetting records', () => {
+  const original = fixture();
+  const account = original.bot.accounts['5m'];
+  account.history = [
+    {
+      id: 'peak-win',
+      strategyId: SupertrendStrategyBot.STRATEGY.id,
+      side: 'UP',
+      status: 'RESOLVED',
+      initialShares: 1,
+      shares: 1,
+      cost: 1,
+      entryFees: 0,
+      pnl: 500,
+      closedAt: 1,
+    },
+    {
+      id: 'drawdown-loss',
+      strategyId: SupertrendStrategyBot.STRATEGY.id,
+      side: 'DOWN',
+      status: 'STOPPED',
+      initialShares: 1,
+      shares: 1,
+      cost: 1,
+      entryFees: 0,
+      pnl: -900,
+      closedAt: 2,
+    },
+  ];
+  account.cash = 9_600;
+  const resetMarker = {
+    requestId: 'preserved-reset-marker',
+    at: WINDOW_START - 1,
+    initialCapital: 10_000,
+    mode: 'archive_reset',
+  };
+  const saved = {
+    strategyId: SupertrendStrategyBot.STRATEGY.id,
+    strategyVersion: 16,
+    historyResetRequestId: SupertrendStrategyBot.RESET_REQUEST_ID,
+    accounts: structuredClone(original.bot.accounts),
+    events: [],
+    tradeSequence: 0,
+    windowSchedules: {},
+    ledgerReset: resetMarker,
+  };
+  const restored = fixture();
+  restored.bot.restoreLedger(saved);
+  const sizing = restored.bot.snapshot().accounts['5m'].stakeSizing;
+
+  assert.equal(sizing.highWaterMark, 10_500);
+  assert.equal(sizing.currentRealizedBalance, 9_600);
+  assert.equal(sizing.recoveryActive, true);
+  assert.equal(sizing.currentEntryBudgetUsd, 300);
+  assert.deepEqual(restored.bot.accounts['5m'].history.map((trade) => trade.id),
+    ['peak-win', 'drawdown-loss']);
+  assert.deepEqual(restored.bot.ledgerReset, resetMarker);
 });
 
 test('active strategy rejects one-minute bars instead of silently using the old timeframe', () => {
@@ -524,8 +659,10 @@ test('dashboard state exposes only active 10s signals and the active paper accou
   assert.equal(snapshot.strategy.maxEntryAsk, 0.70);
   assert.equal(snapshot.strategy.stopLossBid, 0.30);
   assert.equal(snapshot.strategy.initialEntryBudgetUsd, 150);
+  assert.equal(snapshot.strategy.drawdownEntryBudgetUsd, 300);
+  assert.equal(snapshot.strategy.drawdownTriggerUsd, 400);
   assert.equal(snapshot.strategy.initialEntryDelayMs, 5_000);
-  assert.equal(snapshot.strategy.version, 16);
+  assert.equal(snapshot.strategy.version, 17);
   assert.equal(snapshot.strategy.signalSideRule, 'OPPOSITE');
   assert.deepEqual(snapshot.accounts['5m'].entryPriceStats.DOWN,
     { shares: 214.2857, cost: 149.99999, entries: 1 });

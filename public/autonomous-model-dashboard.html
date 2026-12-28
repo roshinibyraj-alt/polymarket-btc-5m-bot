@@ -106,6 +106,11 @@
         <div class="summaryPosition"><b>DOWN average entry · all windows</b><span id="avgDownEntry">—</span></div>
       </div>
       <div id="summaryRecord" class="summaryRecord">0 closed trades · 0 wins · 0 losses</div>
+      <div id="stakeSizingSummary" class="summaryPositions">
+        <div class="summaryPosition"><b>Next entry stake</b><span id="summaryStake">—</span></div>
+        <div class="summaryPosition"><b>Drawdown from peak</b><span id="summaryDrawdown">—</span></div>
+        <div class="summaryPosition"><b>Peak / recovery target</b><span id="summaryRecoveryTarget">—</span></div>
+      </div>
       <div id="summaryPositions" class="summaryPositions"><div class="empty">No open positions</div></div>
     </div>
   </section>
@@ -128,7 +133,7 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Entry budget / opposite ask</label><strong>$150 · ≤$0.70</strong></div>
+    <div class="metric"><label>Next entry budget / opposite ask</label><strong id="entryBudget">$150 · ≤$0.70</strong></div>
     <div class="metric"><label>Supertrend</label><strong id="signalMode">—</strong></div>
   </section>
 
@@ -150,7 +155,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">Wait 5 seconds after window open. When the signal-side ask reaches $0.35 or below, wait for the opposite ask to reach $0.70 or below, then require a full $150 all-in fill. Stop at a $0.30 bid.</div>
+    <div id="observationNote" class="notice">Wait 5 seconds after window open. When the signal-side ask reaches $0.35 or below, wait for the opposite ask to reach $0.70 or below, then fill the current all-in stake. Stop at a $0.30 bid.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -167,7 +172,7 @@
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-       <div class="stat"><span>Entry execution</span><b>Signal ask ≤$0.35 · opposite ask ≤$0.70 · $150 all-in including fees</b></div>
+       <div class="stat"><span>Entry execution</span><b id="entryExecution">Signal ask ≤$0.35 · opposite ask ≤$0.70 · $150 all-in including fees</b></div>
       <div class="stat"><span>Window exits</span><b id="exitRule">Stop at $0.30 bid; otherwise resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
@@ -198,7 +203,8 @@
     <details><summary>Supertrend strategy details</summary>
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 10-second Binance BTCUSDT candles aggregated from 10 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Initial entry</b><small>Wait 5 seconds after the 5-minute window opens. When the active signal side’s ask is at or below $0.35, arm the opposite side and wait for its ask to reach $0.70 or below. If Supertrend changes before entry, cancel the pending side and require the new signal side to qualify again. Use only asks at or below $0.70 and spend $150 all-in including fees; the full fill must be available and partial entries are not recorded. BUY signal means DOWN entry; SELL signal means UP entry.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry sizing</b><small>Start at $150 all-in including fees. Track the paper ledger’s realized balance high-water mark. If the balance is $400 or more below that peak, use $300 all-in per entry until the realized balance returns to the peak, then return to $150. Open-position marks do not trigger or clear this sizing mode.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry conditions</b><small>Wait 5 seconds after the 5-minute window opens. When the active signal side’s ask is at or below $0.35, arm the opposite side and wait for its ask to reach $0.70 or below. If Supertrend changes before entry, cancel the pending side and require the new signal side to qualify again. Use only asks at or below $0.70; require full visible depth for the current all-in stake and do not record partial entries. BUY signal means DOWN entry; SELL signal means UP entry.</small></div></div>
          <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not add entries or sell solely because the 10-second Supertrend changes direction. The $0.30 stop remains active.</small></div></div>
         <div class="row"><div class="rowMain"><b>Stop and resolution</b><small>When the bought side’s best bid reaches or falls below $0.30, sell against available bids and keep trying to sell any remaining shares. If the stop does not trigger, hold to official market resolution. No recovery entries or profit target.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 10-second OHLC, all 10 constituent 1-second bars, and feed/decision times.</small></div></div>
@@ -281,6 +287,7 @@
   }
   function renderAccountSummary(s){
     const hold=s.resetHold,account=s.accounts?.['5m']||{},indicator=s.supertrend||{};
+    const stake=account.stakeSizing||{};
     const positions=hold?(hold.activeOpenPositions||[]):(account.positions||[]);
     const ledgerEntries=[...(account.positions||[]),...(account.history||[])];
     const averageEntry=side=>{
@@ -329,6 +336,12 @@
     $('summaryRecord').textContent=hold
       ?`${hold.activeClosed??hold.previousClosed??0} saved closed trades · not loaded`
       :`${account.totalClosed||0} closed · ${account.wins||0} wins · ${account.losses||0} losses`;
+    $('summaryStake').textContent=hold?'Not loaded'
+      :`${money(stake.currentEntryBudgetUsd??s.strategy?.initialEntryBudgetUsd??150)} · ${stake.recoveryActive?'recovery size':'base size'}`;
+    $('summaryDrawdown').textContent=hold?'Not loaded'
+      :`${money(stake.drawdownFromPeak??0)} / ${money(stake.drawdownTriggerUsd??400)} trigger`;
+    $('summaryRecoveryTarget').textContent=hold?'Not loaded'
+      :money(stake.recoveryActive?stake.recoveryTarget:stake.highWaterMark);
     $('summaryPositions').innerHTML=positions.length?positions.slice(0,2).map(p=>{
       if(hold)return `<div class="summaryPosition"><b>${esc(p.side||'Position')} · ${Number(p.shares||p.remainingShares||0).toFixed(0)} shares</b><span>Saved · not loaded</span></div>`;
       const pnl=n(p.unrealizedPnl),mark=p.mark?.bid;
@@ -339,7 +352,8 @@
   }
   function render(s){
     renderAccountSummary(s);
-    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},st=s.supertrend||{},hold=s.resetHold,feed=s.btcCandleFeed||{};
+    const a=s.accounts?.['5m']||{},w=s.currentWindow||{},st=s.supertrend||{},hold=s.resetHold,feed=s.btcCandleFeed||{},stake=a.stakeSizing||{};
+    const entryBudget=n(w.entryBudgetUsd)??n(stake.currentEntryBudgetUsd)??n(s.strategy?.initialEntryBudgetUsd)??150;
     const live=s.liveQuotes||{},quotes=live.quotes||{};
     const sameWindow=!!w.start&&Number(live.windowStart)===Number(w.start);
     const openInWindow=(a.positions||[]).some(p=>Number(p.windowStart)===Number(w.start)
@@ -365,7 +379,9 @@
           ?'No additional entries after a signal flip · stop at $0.30 bid or hold to resolution'
           :Number(w.secondsElapsed)<5
         ?`Wait ${5-Number(w.secondsElapsed)}s after window open · then buy opposite the signal`
-            :'Initial entry · wait for signal-side ask ≤$0.35, then opposite ask ≤$0.70 and full $150 all-in depth';
+        :`Initial entry · signal ask ≤$0.35, opposite ask ≤$0.70, full ${money(entryBudget)} all-in depth`;
+    $('entryBudget').textContent=`${money(entryBudget)} · ≤$0.70`;
+    $('entryExecution').textContent=`Signal ask ≤$0.35 · opposite ask ≤$0.70 · ${money(entryBudget)} ${stake.recoveryActive?'drawdown':'base'} all-in including fees`;
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?signalEntryLabel(st.direction):'WAITING FOR ATR';

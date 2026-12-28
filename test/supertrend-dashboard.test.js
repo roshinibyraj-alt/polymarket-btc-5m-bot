@@ -34,6 +34,12 @@ test('detailed charts and history stay collapsed until requested', () => {
 test('dashboard explains the signal trigger, $0.70 opposite cap, stop, and no flip trades', () => {
   assert.match(html, /Wait 5 seconds after the 5-minute window opens/);
   assert.match(html, /\$150 all-in including fees/);
+  assert.match(html, /If the balance is \$400 or more below that peak, use \$300 all-in per entry until the realized balance returns to the peak/);
+  assert.match(html, /id="summaryStake"/);
+  assert.match(html, /id="summaryDrawdown"/);
+  assert.match(html, /id="summaryRecoveryTarget"/);
+  assert.match(html, /id="entryBudget"/);
+  assert.match(html, /id="entryExecution"/);
   assert.match(html, /When the active signal side’s ask is at or below \$0\.35, arm the opposite side and wait for its ask to reach \$0\.70 or below/);
   assert.match(html, /BUY signal means DOWN entry; SELL signal means UP entry/);
   assert.match(html, /signal side’s ask is at or below \$0\.35/);

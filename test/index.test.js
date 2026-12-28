@@ -190,7 +190,7 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('active Supertrend strategy uses the 10-second signal and a new reset marker', () => {
   assert.equal(STRATEGY.id, 'btc5m-binance-10s-supertrend-v7');
-  assert.equal(STRATEGY.version, 16);
+  assert.equal(STRATEGY.version, 17);
   assert.equal(STRATEGY.chartTimeframe, '10s');
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reset-20261228-v7');
   assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v6');
@@ -347,6 +347,12 @@ test('approved archive reset preserves a copy and starts a fresh ledger', () => 
       UP: { shares: 0, cost: 0, entries: 0 },
       DOWN: { shares: 0, cost: 0, entries: 0 },
     },
+    stakeSizing: {
+      highWaterMark: 10_000,
+      recoveryActive: false,
+      recoveryTarget: null,
+      updatedAt: null,
+    },
   });
   assert.equal(ledgerAtScan.shadowComparison, undefined);
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,
@@ -403,6 +409,12 @@ test('approved active-Supertrend reset archives the current ledger and clears on
     entryPriceStats: {
       UP: { shares: 0, cost: 0, entries: 0 },
       DOWN: { shares: 0, cost: 0, entries: 0 },
+    },
+    stakeSizing: {
+      highWaterMark: 10_000,
+      recoveryActive: false,
+      recoveryTarget: null,
+      updatedAt: null,
     },
   });
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,

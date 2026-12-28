@@ -2,7 +2,7 @@
   "name": "polymarket-btc-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy: $0.35 Supertrend trigger, opposite-side entries capped at $0.70, $0.30 stop.",
+  "description": "Paper-only BTC 5-minute Supertrend strategy with $150 base stake, $300 drawdown recovery stake, $0.70 entry cap, and $0.30 stop.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
