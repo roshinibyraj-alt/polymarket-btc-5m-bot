@@ -40,13 +40,13 @@ const MAX_AUDIT_WINDOWS = 288;
 const SHARES_PER_ENTRY = 300;
 const INITIAL_ENTRY_DELAY_MS = 5_000;
 const SIGNAL_SIDE_TRIGGER_PRICE = 0.35;
-const MAX_ENTRY_ASK = 0.70;
+const MAX_ENTRY_ASK = 0.55;
 const STOP_LOSS_BID = 0.30;
 const EPS = 1e-7;
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 19,
+  version: 20,
   name: 'BTC 5m · Binance 10s Supertrend',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -70,7 +70,7 @@ const STRATEGY = Object.freeze({
   exitOrderType: 'PAPER_MARKET_DEPTH',
   btcSource: 'Binance BTCUSDT 1-second klines aggregated into complete UTC-aligned 10-second OHLC candles',
   tokenPriceSource: 'Polymarket CLOB asks and bids for paper fills only',
-  entryRule: 'Use a flat 300-share entry on every eligible five-minute window. Wait at least 5 seconds after the window opens. When the active completed 10-second Supertrend signal side has a fresh best ask at or below $0.35, arm the opposite side (BUY signal means DOWN entry and SELL signal means UP entry). Keep that side armed until its fresh best ask reaches $0.70 or lower; if Supertrend changes direction before entry, cancel the pending side and require the new signal side to qualify again. Buy exactly 300 shares using asks at or below $0.70, require full visible depth and enough cash for the actual cost including fees, and do not partially fill.',
+  entryRule: 'Use a flat 300-share entry on every eligible five-minute window. Wait at least 5 seconds after the window opens. When the active completed 10-second Supertrend signal side has a fresh best ask at or below $0.35, arm the opposite side (BUY signal means DOWN entry and SELL signal means UP entry). Keep that side armed until its fresh best ask reaches $0.55 or lower; if Supertrend changes direction before entry, cancel the pending side and require the new signal side to qualify again. Buy exactly 300 shares using asks at or below $0.55, require full visible depth and enough cash for the actual cost including fees, and do not partially fill.',
   signalSideRule: 'OPPOSITE',
   flipRule: 'Do not sell or add positions after an intra-window Supertrend signal change. The original position remains subject to its $0.30 stop-loss and official market resolution.',
   exitRule: 'Sell the position at available paper-market bids when its best bid reaches or falls below $0.30. If the stop is not triggered, settle at official market resolution. No recovery entry or extra profit target is used.',

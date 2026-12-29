@@ -42,7 +42,7 @@ test('dashboard explains flat share sizing, opposite entries, and stop-loss', ()
   assert.match(html, /BUY means buy DOWN and SELL means buy UP/);
   assert.match(html, /signal side’s ask is at or below \$0\.35/);
   assert.match(html, /Buy exactly 300 shares/);
-  assert.match(html, /opposite ask is at or below \$0\.70/);
+  assert.match(html, /opposite ask is at or below \$0\.55/);
   assert.match(html, /signal flip before entry cancels the pending side/);
   assert.match(html, /best bid reaches or falls below \$0\.30/);
   assert.match(html, /Do not add entries or sell solely/);

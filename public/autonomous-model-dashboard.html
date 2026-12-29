@@ -131,7 +131,7 @@
     <div class="metric"><label>Realized net P&amp;L</label><strong id="realized">—</strong></div>
     <div class="metric"><label>Wins / losses</label><strong id="record">—</strong></div>
     <div class="metric"><label>Open positions</label><strong id="openCount">0</strong></div>
-    <div class="metric"><label>Fixed shares / opposite ask cap</label><strong id="entryBudget">300 · ≤$0.70</strong></div>
+    <div class="metric"><label>Fixed shares / opposite ask cap</label><strong id="entryBudget">300 · ≤$0.55</strong></div>
     <div class="metric"><label>Supertrend</label><strong id="signalMode">—</strong></div>
   </section>
 
@@ -153,7 +153,7 @@
   <section class="card">
     <div class="head"><div><h2 id="windowTitle">Finding current BTC window</h2><div id="clock" class="sub">—</div></div><span id="phase" class="badge">WAITING</span></div>
     <div class="progress"><i id="observeProgress"></i></div>
-    <div id="observationNote" class="notice">Wait 5 seconds after window open. A signal-side ask at or below $0.35 arms the opposite side; buy 300 shares at an opposite-side ask at or below $0.70. Stop at a $0.30 bid or settle at resolution.</div>
+    <div id="observationNote" class="notice">Wait 5 seconds after window open. A signal-side ask at or below $0.35 arms the opposite side; buy 300 shares at an opposite-side ask at or below $0.55. Stop at a $0.30 bid or settle at resolution.</div>
     <div class="quotes" style="margin-top:8px">
         <div class="side"><h3>UP · LIVE BID / ASK</h3><div id="upMid" class="price blue">— / —</div><div id="upQuoteMeta" class="detail">Waiting for CLOB book</div></div>
         <div class="side"><h3>DOWN · LIVE BID / ASK</h3><div id="downMid" class="price purple">— / —</div><div id="downQuoteMeta" class="detail">Waiting for CLOB book</div></div>
@@ -170,7 +170,7 @@
       <div class="stat"><span>Shares filled this window</span><b id="entryCounts">0</b></div>
       <div class="stat"><span>Live BTC spot</span><b id="btcMove">—</b></div>
       <div class="stat"><span>Binance 1s feed freshness</span><b id="sampleCount">—</b></div>
-       <div class="stat"><span>Entry execution</span><b id="entryExecution">Buy opposite side · 300 shares · ask ≤$0.70</b></div>
+       <div class="stat"><span>Entry execution</span><b id="entryExecution">Buy opposite side · 300 shares · ask ≤$0.55</b></div>
        <div class="stat"><span>Window exits</span><b id="exitRule">Stop at $0.30 bid · otherwise resolution</b></div>
     </div>
     <div id="decision" class="notice warn" style="margin-top:8px">Waiting for current-window Supertrend data</div>
@@ -202,7 +202,7 @@
       <div class="list" style="margin-top:8px">
         <div class="row"><div class="rowMain"><b>Indicator</b><small>The active TradingView-style Supertrend uses complete UTC-aligned 10-second Binance BTCUSDT candles aggregated from 10 closed 1-second bars, ATR length 10, and factor 3.</small></div></div>
         <div class="row"><div class="rowMain"><b>Entry sizing</b><small>Enter exactly 300 shares per eligible window. The cash cost varies with the fill prices and fees; sizing never changes with drawdown or wins.</small></div></div>
-        <div class="row"><div class="rowMain"><b>Entry conditions</b><small>Wait 5 seconds after the 5-minute window opens. When the active completed 10-second Supertrend signal side’s ask is at or below $0.35, arm the opposite side: BUY means buy DOWN and SELL means buy UP. Buy exactly 300 shares only when the opposite ask is at or below $0.70. A signal flip before entry cancels the pending side. Require full visible depth and enough cash including fees; do not record partial entries.</small></div></div>
+        <div class="row"><div class="rowMain"><b>Entry conditions</b><small>Wait 5 seconds after the 5-minute window opens. When the active completed 10-second Supertrend signal side’s ask is at or below $0.35, arm the opposite side: BUY means buy DOWN and SELL means buy UP. Buy exactly 300 shares only when the opposite ask is at or below $0.55. A signal flip before entry cancels the pending side. Require full visible depth and enough cash including fees; do not record partial entries.</small></div></div>
         <div class="row"><div class="rowMain"><b>Signal flip</b><small>Do not add entries or sell solely because the 10-second Supertrend changes direction. Manage the open position with the $0.30 stop; otherwise hold to official resolution.</small></div></div>
         <div class="row"><div class="rowMain"><b>Resolution</b><small>Sell available visible bids when the held side’s best bid reaches or falls below $0.30. If the stop does not trigger, hold to official market resolution.</small></div></div>
         <div class="row"><div class="rowMain"><b>Audit</b><small>The active signal records its exact closed 10-second OHLC, all 10 constituent 1-second bars, and feed/decision times.</small></div></div>
@@ -372,9 +372,9 @@
         ?'Entry used for this window · stop at $0.30 bid or hold to resolution'
           :Number(w.secondsElapsed)<5
         ?`Wait ${5-Number(w.secondsElapsed)}s after window open · signal ask ≤$0.35 arms the opposite side`
-        :`Initial entry · signal ask ≤$0.35 · opposite ask ≤$0.70 · exactly ${entryShares} shares`;
-    $('entryBudget').textContent=`${entryShares} shares · ask ≤$0.70`;
-    $('entryExecution').textContent=`Signal ask ≤$0.35 arms opposite side · buy ${entryShares} shares at ask ≤$0.70`;
+        :`Initial entry · signal ask ≤$0.35 · opposite ask ≤$0.55 · exactly ${entryShares} shares`;
+    $('entryBudget').textContent=`${entryShares} shares · ask ≤$0.55`;
+    $('entryExecution').textContent=`Signal ask ≤$0.35 arms opposite side · buy ${entryShares} shares at ask ≤$0.55`;
     $('phase').textContent=!w.start?'WAITING':w.entriesOpen?(openInWindow?'POSITIONS OPEN':'WAITING FOR ENTRY'):Number(w.secondsRemaining)>0?'NEXT WINDOW':'WINDOW CLOSED';
     $('phase').className='badge '+(w.entriesOpen?'good':'warn');
     $('signalMode').textContent=hold?'PAUSED · RESET HOLD':hasDirection?signalEntryLabel(st.direction):'WAITING FOR ATR';

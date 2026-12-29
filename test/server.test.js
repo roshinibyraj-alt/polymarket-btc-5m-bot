@@ -82,7 +82,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
     /complete UTC-aligned 10-second Binance BTCUSDT candles/,
     /BUY means buy DOWN and SELL means buy UP/,
     /Wait 5 seconds after the 5-minute window opens/, /exactly 300 shares per eligible window/,
-    /opposite ask is at or below \$0\.70/, /full visible depth/,
+    /opposite ask is at or below \$0\.55/, /full visible depth/,
     /stop at \$0\.30 bid/i,
     /UP average entry/, /DOWN average entry/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
@@ -151,7 +151,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
           status: 'OPEN',
           shares: 300,
           initialShares: 300,
-          entryPrice: 0.65,
+          entryPrice: 0.55,
           unrealizedPnl: 0,
           mark: { bid: 0.41 },
         }],
@@ -179,10 +179,10 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
        activeEntrySide: 'DOWN',
        sharesPerEntry: 300,
        signalSideTriggerPrice: 0.35,
-       maxEntryAsk: 0.70,
+       maxEntryAsk: 0.55,
        stopLossBid: 0.30,
         entryCount: 1,
-        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'DOWN', signal: 'BUY', signalDirection: 'UP', shares: 300, entryPrice: 0.65, fees: 0, totalSpend: 195 }],
+        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'DOWN', signal: 'BUY', signalDirection: 'UP', shares: 300, entryPrice: 0.55, fees: 0, totalSpend: 165 }],
       intraWindowFlip: false,
     },
     supertrend: {
@@ -252,7 +252,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   delete state.accounts['5m'].entryPriceStats;
   await refreshInterval();
   assert.equal(elements.get('avgUpEntry').textContent, '$0.500');
-  assert.equal(elements.get('avgDownEntry').textContent, '$0.652');
+  assert.equal(elements.get('avgDownEntry').textContent, '$0.555');
   state.accounts['5m'].positions = [];
   state.accounts['5m'].history = [];
   await refreshInterval();
