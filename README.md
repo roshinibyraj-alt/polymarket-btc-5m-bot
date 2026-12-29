@@ -5,10 +5,10 @@ Paper only. The service does not sign or submit live orders and refuses to start
 ## Strategy
 
 - The active signal uses completed, UTC-aligned Binance BTCUSDT 10-second candles aggregated from 10 closed one-second bars, with TradingView-style Supertrend, ATR length `10`, and factor `3`.
-- Wait at least `5` seconds after an eligible five-minute window opens, then follow the active 10-second Supertrend signal (`BUY` → UP; `SELL` → DOWN).
-- Use a flat `$150` all-in entry budget on every window, including fees. There is no drawdown-based stake increase.
-- After the five-second window delay, wait for the signal side's ask to reach `$0.35` or below, then buy that same signal side using asks at or below `$0.35`. If Supertrend changes before entry, cancel the pending side and require the new signal side to qualify again. Require enough visible depth to spend the full $150 all-in budget; do not partially fill.
-- Do not sell during the window. Hold to official resolution, with no stop-loss, take-profit, or additional entry after a signal flip.
+- Wait at least `5` seconds after an eligible five-minute window opens.
+- When the signal side's best ask reaches `$0.35` or below, arm the opposite side (`BUY` → DOWN; `SELL` → UP). Buy exactly `300` shares of that opposite side only when its ask is at or below `$0.70`. If Supertrend changes before entry, cancel the pending side and require the new signal side to qualify again.
+- Require full visible depth for all `300` shares and enough paper cash to cover actual fill cost plus fees. Do not partially fill. The dollar cost varies with the executed ask prices; the share size stays flat.
+- After entry, ignore Supertrend flips. Sell available visible bids if the held side's best bid reaches or falls below `$0.30`; otherwise hold to official resolution.
 - After deployment or restart, wait for the next full five-minute window instead of entering a window already in progress.
 
 ## Signals and audit
@@ -16,7 +16,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 - The dashboard shows only the active 10-second indicator, its paper account, current window, and audit history.
 - `/api/state` and `/api/dashboard-state` expose the active indicator, chart candles, signal markers, active window, and position state.
 - `/api/audit` preserves decision-time 10-second signal candles and their ten source bars, plus paper entry/exit fills.
-- The dashboard shows the signal-following entry mapping, `$0.35` signal-side ask limit, flat `$150` stake, five-second wait, resolution-only exit, and UP/DOWN average entry prices.
+- The dashboard shows the opposite-side entry mapping, `$0.35` signal-side trigger, `$0.70` opposite-side ask cap, flat `300`-share size, `$0.30` stop, and UP/DOWN average entry prices.
 - Binance BTCUSDT is not Polymarket's Chainlink settlement source. Supertrend can whipsaw in choppy markets; paper results do not guarantee live execution or profit.
 
 ## Paper ledger

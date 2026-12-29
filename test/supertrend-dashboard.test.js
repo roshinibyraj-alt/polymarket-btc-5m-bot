@@ -31,28 +31,26 @@ test('detailed charts and history stay collapsed until requested', () => {
   assert.match(html, /@media\(min-width:650px\)/);
 });
 
-test('dashboard explains the signal-side trigger, flat stake, and resolution-only exit', () => {
+test('dashboard explains flat share sizing, opposite entries, and stop-loss', () => {
   assert.match(html, /Wait 5 seconds after the 5-minute window opens/);
-  assert.match(html, /flat \$150 all-in budget on every entry, including fees/);
-  assert.match(html, /stake does not increase or decrease with drawdown or wins/);
+  assert.match(html, /exactly 300 shares per eligible window/);
+  assert.match(html, /cash cost varies with the fill prices and fees/);
   assert.match(html, /id="summaryStake"/);
-  assert.match(html, /id="summaryDrawdown"/);
-  assert.match(html, /id="summaryRecoveryTarget"/);
+  assert.doesNotMatch(html, /summaryDrawdown|summaryRecoveryTarget/);
   assert.match(html, /id="entryBudget"/);
   assert.match(html, /id="entryExecution"/);
-  assert.match(html, /When that signal side’s ask is at or below \$0\.35, buy that same side/);
-  assert.match(html, /BUY means buy UP and SELL means buy DOWN/);
+  assert.match(html, /BUY means buy DOWN and SELL means buy UP/);
   assert.match(html, /signal side’s ask is at or below \$0\.35/);
-  assert.match(html, /flat \$150 all-in including fees/);
-  assert.match(html, /using only asks at or below \$0\.35/);
-  assert.match(html, /pending side and require the new signal side to qualify/);
-  assert.match(html, /There is no stop-loss or other intra-window sale/);
+  assert.match(html, /Buy exactly 300 shares/);
+  assert.match(html, /opposite ask is at or below \$0\.70/);
+  assert.match(html, /signal flip before entry cancels the pending side/);
+  assert.match(html, /best bid reaches or falls below \$0\.30/);
   assert.match(html, /Do not add entries or sell solely/);
   assert.match(html, /UP average entry/);
   assert.match(html, /DOWN average entry/);
   assert.match(html, /shares\+=amount;cost\+=amount\*entry/);
   assert.doesNotMatch(html, /at or below \$0\.50/);
-  assert.match(html, /legacy recovery bet/);
+  assert.match(html, /PAPER ONLY/);
   assert.doesNotMatch(html, /sell only when full exit is net profitable|flip closes only at positive net P&amp;L/);
 });
 

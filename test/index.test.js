@@ -190,10 +190,10 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('active Supertrend strategy uses the 10-second signal and a new reset marker', () => {
   assert.equal(STRATEGY.id, 'btc5m-binance-10s-supertrend-v7');
-  assert.equal(STRATEGY.version, 18);
+  assert.equal(STRATEGY.version, 19);
   assert.equal(STRATEGY.chartTimeframe, '10s');
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-reverse-reset-20261229-v8');
-  assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261228-v7');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-supertrend-flat300shares-reset-20261229-v9');
+  assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reverse-reset-20261229-v8');
   assert.equal(OLDER_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v5');
   assert.equal(PREVIOUS_ACTIVE_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reset-20261227-v4');
   assert.equal(PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID, 'btc5m-binance-30s-supertrend-v6');
