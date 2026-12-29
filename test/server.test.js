@@ -80,10 +80,10 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   for (const text of [/BTC paper bot/, /ACTIVE PAPER ACCOUNT · 10s/,
     /Active 10-second Supertrend chart/, /Printed BUY \/ SELL markers/,
     /complete UTC-aligned 10-second Binance BTCUSDT candles/,
-    /BUY signal means DOWN entry; SELL signal means UP entry/,
+    /BUY means buy UP and SELL means buy DOWN/,
     /Wait 5 seconds after the 5-minute window opens/, /\$150 all-in including fees/,
-    /signal side’s ask is at or below \$0\.35/, /opposite ask ≤\$0\.70/,
-    /best bid reaches or falls below \$0\.30/, /No recovery entries/i,
+    /signal side’s ask is at or below \$0\.35/, /that same side using only asks at or below \$0\.35/,
+    /no stop-loss or other intra-window sale/i,
     /UP average entry/, /DOWN average entry/,
     /OHLC/, /ATR/, /PAPER ONLY/, /api\/audit/, /api\/dashboard-state/,
     /api\/live-quotes/, /Ledger not loaded/, /saved ledger is preserved but not loaded/]) {
@@ -98,7 +98,7 @@ test('dashboard exposes only the active Supertrend paper account', async (t) => 
   assert.doesNotMatch(html, /SHADOW|3-minute|threeMinuteShadow|shadowChart|shadowCapital/);
   assert.match(html, /quotePair\(quotes\.UP,sameWindow\)/);
   assert.match(html, /quotePair\(quotes\.DOWN,sameWindow\)/);
-  assert.match(html, /Stop at \$0\.30 bid; otherwise resolution/);
+  assert.match(html, /Hold to official resolution · no stop-loss/);
   const main = html.slice(html.indexOf('<main>'), html.indexOf('</main>'));
   assert.ok(main.trimEnd().endsWith('</details>'), 'the detailed dashboard is a collapsible last section');
   assert.match(main.slice(main.lastIndexOf('<section')), /Current window audit[\s\S]*id="audit"/);
@@ -173,12 +173,12 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
       secondsElapsed: 30,
       secondsRemaining: 270,
       entriesOpen: true,
-      status: 'Bought 200.00 DOWN shares for $150.00 all-in · holding to resolution.',
+          status: 'Bought 200.00 UP shares using a flat $150.00 all-in budget · holding to official resolution with no stop-loss.',
       signalAtOpen: 'UP',
       activeSignal: 'UP',
-      activeEntrySide: 'DOWN',
+      activeEntrySide: 'UP',
         entryCount: 1,
-        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'DOWN', signal: 'BUY', shares: 200, entryPrice: 0.25, fees: 0, totalSpend: 150 }],
+        audit: [{ type: 'SUPERTREND_ENTRY', at: now, side: 'UP', signal: 'BUY', shares: 200, entryPrice: 0.25, fees: 0, totalSpend: 150 }],
       intraWindowFlip: false,
     },
     supertrend: {
@@ -217,13 +217,13 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   assert.deepEqual(missingIds, []);
-  assert.equal(elements.get('signalMode').textContent, 'BUY signal → DOWN entry');
+  assert.equal(elements.get('signalMode').textContent, 'BUY signal → UP entry');
   assert.equal(elements.get('summaryTitle').textContent, 'ACTIVE PAPER ACCOUNT · 10s');
-  assert.equal(elements.get('summarySignal').textContent, 'BUY signal → DOWN entry');
+  assert.equal(elements.get('summarySignal').textContent, 'BUY signal → UP entry');
   assert.equal(elements.get('avgUpEntry').textContent, '$0.525');
   assert.equal(elements.get('avgDownEntry').textContent, '$0.700');
   assert.equal(elements.has('accountTabShadow'), false);
-  assert.equal(elements.get('activeSignal').textContent, 'BUY signal → DOWN entry');
+  assert.equal(elements.get('activeSignal').textContent, 'BUY signal → UP entry');
   assert.equal(elements.get('upMid').textContent, '$0.950 / $0.960');
   assert.equal(elements.get('downMid').textContent, '$0.040 / $0.050');
   assert.match(elements.get('upQuoteMeta').textContent, /Live/);
@@ -231,7 +231,7 @@ test('dashboard renderer displays a real signal, marker chart, and flip status',
   assert.match(elements.get('evaluations').innerHTML, /10s OHLC/);
   assert.match(elements.get('evaluations').innerHTML, /Decision/);
   assert.match(elements.get('audit').innerHTML, /SUPERTREND_ENTRY/);
-  assert.match(elements.get('observationNote').textContent, /No additional entries after a signal flip/);
+  assert.match(elements.get('observationNote').textContent, /No additional entries after the initial fill/);
   assert.match(elements.get('reset').textContent, /Permanently cleared 202 closed \/ 0 open active trades/);
   quoteState = {
     ...quoteState,
