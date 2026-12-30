@@ -4,7 +4,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 const PaperLedgerStore = require('./paper-ledger-store');
 const SupertrendStrategyBot = require('./supertrend-strategy-bot');
-const BinanceTenSecondCandleFeed = require('./binance-10s-candle-feed');
 const startServer = require('./server');
 
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
@@ -14,6 +13,8 @@ const OLDER_CURRENT_RESET_REQUEST_ID = SupertrendStrategyBot.OLDER_CURRENT_RESET
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_RESET_REQUEST_ID;
 const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = SupertrendStrategyBot.PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID;
+const PREVIOUS_SUPERTREND_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_SUPERTREND_RESET_REQUEST_ID;
+const PREVIOUS_SUPERTREND_STRATEGY_ID = SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID;
 const PAPER_LEDGER_FILENAME = SupertrendStrategyBot.PAPER_LEDGER_FILENAME;
 const CONFIRMED_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_RESET_COUNTS;
 const RESET_MODE = SupertrendStrategyBot.RESET_MODE;
@@ -223,9 +224,11 @@ async function permanentlyClearAndStartFresh(bot, store, details) {
 // The only existing ledger this reset may overwrite.
 function isClearableLedger(saved) {
   const account = saved?.accounts?.['5m'];
-  const previousCurrentLedger = saved?.strategyId === STRATEGY.id
+  const previousSupertrendLedger = saved?.strategyId === PREVIOUS_SUPERTREND_STRATEGY_ID
+    && saved.historyResetRequestId === PREVIOUS_SUPERTREND_RESET_REQUEST_ID;
+  const previousCurrentLedger = saved?.strategyId === PREVIOUS_SUPERTREND_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_CURRENT_RESET_REQUEST_ID;
-  const olderCurrentLedger = saved?.strategyId === STRATEGY.id
+  const olderCurrentLedger = saved?.strategyId === PREVIOUS_SUPERTREND_STRATEGY_ID
     && saved.historyResetRequestId === OLDER_CURRENT_RESET_REQUEST_ID;
   const previousStrategyLedger = saved?.strategyId === SupertrendStrategyBot.PREVIOUS_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_RESET_REQUEST_ID;
@@ -236,7 +239,8 @@ function isClearableLedger(saved) {
     && Array.isArray(account?.positions)
     && Array.isArray(account?.history)
     && Array.isArray(account?.equityCurve);
-  return (previousCurrentLedger || olderCurrentLedger || previousStrategyLedger || previousActiveSupertrendLedger)
+  return (previousSupertrendLedger || previousCurrentLedger || olderCurrentLedger
+    || previousStrategyLedger || previousActiveSupertrendLedger)
     && ledgerShapeIsValid;
 }
 
@@ -321,11 +325,10 @@ async function startApplication({
   store = null,
   bot = null,
   marketData = null,
-  candleFeed = null,
   listen = true,
 } = {}) {
   if (String(env.LIVE_TRADING || '').toLowerCase() === 'true') {
-    throw new Error('Safety stop: the BTC Supertrend strategy is paper-only; LIVE_TRADING must not be enabled.');
+    throw new Error('Safety stop: this BTC strategy is paper-only; LIVE_TRADING must not be enabled.');
   }
 
   const railwayRuntime = Boolean(env.RAILWAY_PROJECT_ID || env.RAILWAY_ENVIRONMENT_ID);
@@ -340,11 +343,9 @@ async function startApplication({
     throw new Error(`BTC paper-history storage is unavailable at ${stateDir}.`);
   }
 
-  const resolvedCandleFeed = candleFeed || (listen ? new BinanceTenSecondCandleFeed() : null);
   const resolvedBot = bot || new SupertrendStrategyBot({
     marketData: marketData || undefined,
     ledgerStore: resolvedStore,
-    candleFeed: resolvedCandleFeed,
   });
   const approval = String(env.PAPER_RESET_APPROVAL || '').trim();
   await initializeLedger(resolvedBot, resolvedStore, stateDir, approval);
@@ -354,7 +355,7 @@ async function startApplication({
   const server = startServer(resolvedBot, port, { listen });
 
   console.log(`MODE: ${STRATEGY.mode} — ${STRATEGY.name}; no signing or real order placement.`);
-  console.log(`[paper-state] using BTC Supertrend paper ledger ${resolvedStore.filePath}`);
+  console.log(`[paper-state] using BTC independent-side paper ledger ${resolvedStore.filePath}`);
 
   const shutdown = async () => {
     try {
@@ -386,6 +387,8 @@ module.exports = {
   STRATEGY,
   PREVIOUS_CURRENT_RESET_REQUEST_ID,
   OLDER_CURRENT_RESET_REQUEST_ID,
+  PREVIOUS_SUPERTREND_RESET_REQUEST_ID,
+  PREVIOUS_SUPERTREND_STRATEGY_ID,
   PAPER_LEDGER_FILENAME,
   PREVIOUS_LEDGER_FILENAME,
   PREVIOUS_RESET_REQUEST_ID,
