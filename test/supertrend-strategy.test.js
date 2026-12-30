@@ -61,7 +61,7 @@ function fixture({ marketData = {} } = {}) {
 test('strategy metadata preserves entries, stop, and recovery target while adding take-profit', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.id, 'btc5m-clob-independent-070-recovery-cutoff-v1');
-  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.version, 4);
   assert.equal(STRATEGY.mode, 'PAPER');
   assert.equal(STRATEGY.liveTradingEnabled, false);
   assert.equal(STRATEGY.sharesPerEntry, 50);
@@ -74,7 +74,9 @@ test('strategy metadata preserves entries, stop, and recovery target while addin
   assert.equal(STRATEGY.cutoffExitBid, 0.90);
   assert.equal(STRATEGY.recoveryProfitTargetUsd, 10);
   assert.match(STRATEGY.recoverySizing, /recovery deficit plus the \$10 target/i);
-  assert.match(STRATEGY.entryRule, /UP and DOWN independently/);
+  assert.equal(STRATEGY.maxEntriesPerSidePerWindow, 1);
+  assert.match(STRATEGY.entryRule, /at most one filled entry per side per five-minute window/i);
+  assert.match(STRATEGY.entryRule, /in the next window/i);
   assert.match(STRATEGY.exitRule, /official market result/);
 });
 
@@ -117,7 +119,7 @@ test('does not enter outside the $0.70–$0.72 band or without full visible dept
   f.stop();
 });
 
-test('a stop closes only that side and sizes recovery shares to losses plus $10', () => {
+test('a stop blocks same-window re-entry and sizes recovery in the next window', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000, {
     UP: { bid: 0.69, ask: 0.70 },
@@ -140,17 +142,27 @@ test('a stop closes only that side and sizes recovery shares to losses plus $10'
   f.tick(WINDOW_START + 3_000, {
     UP: { bid: 0.69, ask: 0.70 },
   });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.equal(f.bot.snapshot().currentWindow.entriesBySide.UP, 1);
+  assert.match(f.bot.records['5m'].status, /recovery is deferred to the next window/i);
+
+  f.market.start = WINDOW_START + WINDOW_MS;
+  f.market.end = f.market.start + WINDOW_MS;
+  f.market.id = 'independent-band-test-market-recovery-window';
+  f.tick(f.market.start + 1_000, {
+    UP: { bid: 0.69, ask: 0.70 },
+  });
   const [reentry] = f.bot.accounts['5m'].positions;
   assert.equal(reentry.side, 'UP');
   assert.ok(Math.abs(reentry.shares - (20 / 0.30)) < 0.0001);
   assert.equal(reentry.entryType, 'RECOVERY');
   assert.equal(reentry.recoveryTargetProfit, 20);
   assert.ok(reentry.projectedSettlementProfit >= reentry.recoveryTargetProfit);
-  assert.equal(f.bot.snapshot().currentWindow.entriesBySide.UP, 2);
+  assert.equal(f.bot.snapshot().currentWindow.entriesBySide.UP, 1);
   f.stop();
 });
 
-test('recovery share sizing includes entry fees and grows when another stop increases the loss', () => {
+test('recovery share sizing includes fees, grows after another stop, and waits for next window', () => {
   const f = fixture();
   f.market.feesEnabled = true;
   f.market.feeSchedule = { rate: 0.02, exponent: 1 };
@@ -172,6 +184,12 @@ test('recovery share sizing includes entry fees and grows when another stop incr
   const nextTarget = recovery.targetNetPnl - recovery.netPnl;
   assert.ok(nextTarget > 30);
   f.tick(WINDOW_START + 3_000, { UP: { bid: 0.69, ask: 0.70 } });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+
+  f.market.start = WINDOW_START + WINDOW_MS;
+  f.market.end = f.market.start + WINDOW_MS;
+  f.market.id = 'independent-band-test-market-larger-recovery';
+  f.tick(f.market.start + 1_000, { UP: { bid: 0.69, ask: 0.70 } });
   const [secondRecovery] = f.bot.accounts['5m'].positions;
   assert.ok(secondRecovery.shares > firstRecovery.shares);
   assert.ok(secondRecovery.recoveryTargetProfit > firstRecovery.recoveryTargetProfit);
@@ -181,13 +199,17 @@ test('recovery share sizing includes entry fees and grows when another stop incr
 
 test('recovery waits for the complete calculated share size instead of partially entering', () => {
   const f = fixture();
-  f.tick(WINDOW_START + 1_000, { UP: { bid: 0.69, ask: 0.70 } });
-  f.tick(WINDOW_START + 2_000, { UP: { bid: 0.50, ask: 0.51 } });
-  f.tick(WINDOW_START + 3_000, { UP: { bid: 0.70, ask: 0.71, size: 60 } });
+  Object.assign(f.bot.accounts['5m'].recoveryBySide.UP, {
+    active: true,
+    netPnl: -10,
+    startedAt: WINDOW_START - WINDOW_MS,
+    stopCount: 1,
+  });
+  f.tick(WINDOW_START + 1_000, { UP: { bid: 0.70, ask: 0.71, size: 60 } });
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
   assert.match(f.bot.records['5m'].status, /waiting for enough visible ask depth/i);
 
-  f.tick(WINDOW_START + 4_000, { UP: { bid: 0.70, ask: 0.71, size: 100 } });
+  f.tick(WINDOW_START + 2_000, { UP: { bid: 0.70, ask: 0.71, size: 100 } });
   const [recovery] = f.bot.accounts['5m'].positions;
   assert.equal(recovery.entryType, 'RECOVERY');
   assert.ok(recovery.shares > 60);
@@ -237,9 +259,14 @@ test('a $0.99 bid credits $1 per share, schedules next-window reset, and reconci
   f.tick(WINDOW_START + 1_000, { UP: { bid: 0.69, ask: 0.70 } });
   f.tick(WINDOW_START + 2_000, { UP: { bid: 0.50, ask: 0.51 } });
   f.tick(WINDOW_START + 3_000, { UP: { bid: 0.69, ask: 0.70 } });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  f.market.start = WINDOW_START + WINDOW_MS;
+  f.market.end = f.market.start + WINDOW_MS;
+  f.market.id = 'independent-band-test-market-tp-recovery';
+  f.tick(f.market.start + 1_000, { UP: { bid: 0.69, ask: 0.70 } });
   assert.equal(f.bot.accounts['5m'].positions[0].entryType, 'RECOVERY');
 
-  f.tick(WINDOW_START + 4_000, { UP: { bid: 0.99, ask: 0.995 } });
+  f.tick(f.market.start + 2_000, { UP: { bid: 0.99, ask: 0.995 } });
   const [takeProfit] = f.bot.accounts['5m'].history;
   const recovery = f.bot.accounts['5m'].recoveryBySide.UP;
   assert.equal(f.bot.accounts['5m'].positions.length, 0);
@@ -250,10 +277,10 @@ test('a $0.99 bid credits $1 per share, schedules next-window reset, and reconci
   assert.ok(Math.abs(takeProfit.pnl - 20) < 0.01);
   assert.equal(takeProfit.resolutionReconciliationStatus, 'PENDING');
   assert.equal(recovery.active, true);
-  assert.equal(recovery.pendingResetAtWindowStart, WINDOW_START + WINDOW_MS);
+  assert.equal(recovery.pendingResetAtWindowStart, WINDOW_START + 2 * WINDOW_MS);
   assert.equal(f.bot.snapshot().currentWindow.recoveryBySide.UP.resetPending, true);
 
-  await f.bot.settle(WINDOW_START + WINDOW_MS + 10_000);
+  await f.bot.settle(WINDOW_START + 2 * WINDOW_MS + 10_000);
   assert.equal(takeProfit.resolutionReconciliationStatus, 'RECONCILED');
   assert.equal(takeProfit.resolutionReconciliationWinner, 'DOWN');
   assert.equal(takeProfit.resolutionReconciliationMatches, false);
@@ -261,7 +288,7 @@ test('a $0.99 bid credits $1 per share, schedules next-window reset, and reconci
     'official reconciliation does not rewrite the requested $1/share TP accounting');
   assert.equal(recovery.active, true);
 
-  const nextWindowStart = WINDOW_START + WINDOW_MS;
+  const nextWindowStart = WINDOW_START + 2 * WINDOW_MS;
   f.market.start = nextWindowStart;
   f.market.end = nextWindowStart + WINDOW_MS;
   f.market.id = 'independent-band-test-market-next';
@@ -354,6 +381,36 @@ test('window-share tracker reports current total and the largest historical wind
   assert.deepEqual(currentWindow.highestSharesInWindow, {
     windowStart: WINDOW_START - WINDOW_MS,
     shares: 125,
+    entries: 2,
+  });
+  f.stop();
+});
+
+test('peak-share reset leaves history and current-window totals intact, then tracks future windows', () => {
+  const f = fixture();
+  f.bot.accounts['5m'].history.push(
+    { id: 'old-window-up', side: 'UP', windowStart: WINDOW_START - WINDOW_MS, initialShares: 80 },
+    { id: 'old-window-down', side: 'DOWN', windowStart: WINDOW_START - WINDOW_MS, initialShares: 40 },
+    { id: 'current-window-up', side: 'UP', windowStart: WINDOW_START, initialShares: 50 },
+  );
+  const beforeCount = f.bot.accounts['5m'].history.length;
+  f.bot.resetPeakSharesCounter('test-peak-reset');
+
+  assert.equal(f.bot.accounts['5m'].history.length, beforeCount);
+  assert.deepEqual(f.bot.highestSharesInOneWindow(), {
+    shares: 0,
+    entries: 0,
+    windowStart: null,
+  });
+  assert.equal(f.bot.snapshot().currentWindow.totalEntryShares, 50);
+
+  f.bot.accounts['5m'].history.push(
+    { id: 'future-window-up', side: 'UP', windowStart: WINDOW_START + WINDOW_MS, initialShares: 70 },
+    { id: 'future-window-down', side: 'DOWN', windowStart: WINDOW_START + WINDOW_MS, initialShares: 30 },
+  );
+  assert.deepEqual(f.bot.highestSharesInOneWindow(), {
+    windowStart: WINDOW_START + WINDOW_MS,
+    shares: 100,
     entries: 2,
   });
   f.stop();

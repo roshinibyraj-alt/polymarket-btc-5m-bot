@@ -22,6 +22,7 @@ const {
   CONFIRMED_RESET_COUNTS,
   RESET_MODE,
   CLEAR_APPROVAL,
+  PEAK_SHARES_COUNTER_RESET_REQUEST_ID,
   STRATEGY,
 } = require('../index');
 
@@ -201,7 +202,7 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('active strategy is independent CLOB band trading with an approved archive reset', () => {
   assert.equal(STRATEGY.id, 'btc5m-clob-independent-070-recovery-cutoff-v1');
-  assert.equal(STRATEGY.version, 3);
+  assert.equal(STRATEGY.version, 4);
   assert.equal(STRATEGY.sharesPerEntry, 50);
   assert.equal(STRATEGY.entryPriceMin, 0.70);
   assert.equal(STRATEGY.entryPriceMax, 0.72);
@@ -231,13 +232,21 @@ test('archive counts include positions waiting for official resolution', () => {
 });
 
 test('startup deletes legacy shadow state while preserving the active paper ledger', () => withDirectory(async (directory, boot) => {
-  await write(directory, currentSupertrendLedger());
+  const prior = currentSupertrendLedger();
+  const priorWindowStart = Date.now() - 600_000;
+  prior.accounts['5m'].positions[0].windowStart = priorWindowStart;
+  prior.accounts['5m'].history[0].windowStart = priorWindowStart;
+  await write(directory, prior);
   const bot = await boot();
   assert.equal(bot.resetHold, null);
   assert.equal(bot.accounts['5m'].cash, 9_820);
   assert.equal(bot.accounts['5m'].positions[0].id, 'active-open-position');
   assert.equal(bot.accounts['5m'].history[0].id, 'active-closed-position');
+  assert.equal(bot.accounts['5m'].history.length, 1);
   assert.equal(bot.historyResetRequestId, CLEAR_APPROVAL);
+  assert.equal(bot.peakSharesCounterResetRequestId, PEAK_SHARES_COUNTER_RESET_REQUEST_ID);
+  assert.ok(bot.peakSharesCounterResetAt >= priorWindowStart + 600_000);
+  assert.deepEqual(bot.highestSharesInOneWindow(), { shares: 0, entries: 0, windowStart: null });
   assert.equal(bot.snapshot().threeMinuteShadow, undefined);
   assert.equal(bot.auditSnapshot().threeMinuteShadow, undefined);
   bot.stop();
@@ -250,6 +259,16 @@ test('startup deletes legacy shadow state while preserving the active paper ledg
   assert.equal(saved.accounts['5m'].cash, 9_820);
   assert.equal(saved.accounts['5m'].positions[0].id, 'active-open-position');
   assert.equal(saved.accounts['5m'].history[0].id, 'active-closed-position');
+  assert.equal(saved.peakSharesCounterResetRequestId, PEAK_SHARES_COUNTER_RESET_REQUEST_ID);
+  assert.equal(saved.peakSharesCounterResetAt, bot.peakSharesCounterResetAt);
+  const resetMarker = JSON.parse(await fs.readFile(
+    path.join(directory, 'btc-5m-peak-shares-counter-reset.json'),
+    'utf8',
+  ));
+  assert.deepEqual(resetMarker, {
+    requestId: PEAK_SHARES_COUNTER_RESET_REQUEST_ID,
+    at: bot.peakSharesCounterResetAt,
+  });
   for (const key of [
     'threeMinuteShadowAccount', 'shadowLedgerVersion', 'lastProcessedShadowCandleEndAt',
     'threeMinuteShadowSignals', 'shadowSchedules', 'shadowTradeSequence', 'shadowComparison',
@@ -262,6 +281,12 @@ test('startup deletes legacy shadow state while preserving the active paper ledg
   assert.equal(saved.ledgerReset.clearedShadowClosed, undefined);
   assert.equal(saved.ledgerReset.resetScope, undefined);
   assert.equal((await fs.readdir(directory)).some((name) => name.includes('.archive-')), false);
+
+  const resetAt = bot.peakSharesCounterResetAt;
+  const restarted = await boot();
+  assert.equal(restarted.peakSharesCounterResetAt, resetAt);
+  assert.equal(restarted.accounts['5m'].history.length, 1);
+  assert.equal(restarted.accounts['5m'].positions.length, 1);
 }));
 
 test('approved recovery-sizing reset archives the previous live ledger and starts fresh', () => withDirectory(async (directory, boot) => {
@@ -344,7 +369,14 @@ test('approved archive reset preserves a copy and starts a fresh ledger', () => 
   const archiveName = `paper-ledger-archive-${CLEAR_APPROVAL}.json`;
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(directory, archiveName), 'utf8')), priorLedger);
   assert.deepEqual((await fs.readdir(directory)).sort(),
-    [PAPER_LEDGER_FILENAME, PREVIOUS_LEDGER_FILENAME, unrelatedArchive, oldArchive, archiveName].sort());
+    [
+      PAPER_LEDGER_FILENAME,
+      PREVIOUS_LEDGER_FILENAME,
+      'btc-5m-peak-shares-counter-reset.json',
+      unrelatedArchive,
+      oldArchive,
+      archiveName,
+    ].sort());
 }));
 
 test('approved active-Supertrend reset archives the current ledger and clears only active state', () => withDirectory(async (directory, boot) => {

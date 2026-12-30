@@ -24,13 +24,17 @@ test('mobile dashboard identifies the independent-side CLOB paper strategy', () 
 
 test('dashboard explains base entries, recovery shares, and the 4:30 cutoff', () => {
   assert.match(html, /best ask is within \$0\.70–\$0\.72/);
+  assert.match(html, /at most one filled entry per side per five-minute window/i);
   assert.match(html, /A side without an active recovery cycle buys 50 shares/);
-  assert.match(html, /Convert the remaining deficit plus the \$10 target into the recovery order's share count/);
+  assert.match(html, /size its next-window order to target the remaining stopped losses plus \$10 net/i);
   assert.match(html, /best bid reaches \$0\.50 or lower/);
   assert.match(html, /remaining stopped losses plus \$10 net/);
   assert.match(html, /best bid at \$0\.99 or higher records an immediate paper win credited at \$1\.00 per remaining share/i);
   assert.match(html, /when the next window opens/i);
   assert.match(html, /windowSharePeak/);
+  assert.match(html, /peak since reset/i);
+  assert.match(html, /deferred to the next window/i);
+  assert.match(html, /existing trades and balances remain unchanged/i);
   assert.match(html, /At 4 minutes 30 seconds after window open/);
   assert.match(html, /regardless of profit or loss/);
   assert.match(html, /fall below \$0\.90/);

@@ -8,6 +8,7 @@ const startServer = require('./server');
 
 const STRATEGY = SupertrendStrategyBot.STRATEGY;
 const RESET_REQUEST_ID = SupertrendStrategyBot.RESET_REQUEST_ID;
+const PEAK_SHARES_COUNTER_RESET_REQUEST_ID = SupertrendStrategyBot.PEAK_SHARES_COUNTER_RESET_REQUEST_ID;
 const PREVIOUS_CURRENT_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_CURRENT_RESET_REQUEST_ID;
 const OLDER_CURRENT_RESET_REQUEST_ID = SupertrendStrategyBot.OLDER_CURRENT_RESET_REQUEST_ID;
 const PREVIOUS_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RESET_REQUEST_ID;
@@ -23,6 +24,7 @@ const PREVIOUS_RECOVERY_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RECOVE
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
 const CLEAR_APPROVAL = RESET_REQUEST_ID;
+const PEAK_SHARES_RESET_FILENAME = 'btc-5m-peak-shares-counter-reset.json';
 
 function countArchivedOpenPositions(oldState) {
   const account = oldState?.accounts?.['5m'] || oldState?.account || {};
@@ -197,6 +199,43 @@ async function completeClear(bot, store) {
   }
 }
 
+async function ensurePeakSharesCounterReset(bot, stateDir) {
+  const markerPath = path.join(stateDir, PEAK_SHARES_RESET_FILENAME);
+  let savedMarker = null;
+  try {
+    savedMarker = JSON.parse(await fs.promises.readFile(markerPath, 'utf8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') {
+      throw new Error(`Could not read the peak-share counter reset marker: ${error.message || String(error)}`);
+    }
+  }
+
+  const savedAt = Number(savedMarker?.at);
+  if (savedMarker?.requestId === PEAK_SHARES_COUNTER_RESET_REQUEST_ID
+    && Number.isFinite(savedAt)) {
+    const markerChanged = bot.peakSharesCounterResetRequestId !== savedMarker.requestId
+      || Number(bot.peakSharesCounterResetAt) !== savedAt;
+    bot.peakSharesCounterResetAt = savedAt;
+    bot.peakSharesCounterResetRequestId = PEAK_SHARES_COUNTER_RESET_REQUEST_ID;
+    if (markerChanged) bot.dirty = true;
+    return;
+  }
+
+  if (bot.peakSharesCounterResetRequestId !== PEAK_SHARES_COUNTER_RESET_REQUEST_ID
+    || bot.peakSharesCounterResetAt == null
+    || !Number.isFinite(Number(bot.peakSharesCounterResetAt))) {
+    bot.resetPeakSharesCounter(PEAK_SHARES_COUNTER_RESET_REQUEST_ID);
+  }
+  const marker = {
+    requestId: PEAK_SHARES_COUNTER_RESET_REQUEST_ID,
+    at: Number(bot.peakSharesCounterResetAt),
+  };
+  await fs.promises.mkdir(stateDir, { recursive: true });
+  const tempPath = `${markerPath}.${process.pid}.tmp`;
+  await fs.promises.writeFile(tempPath, JSON.stringify(marker), { mode: 0o600 });
+  await fs.promises.rename(tempPath, markerPath);
+}
+
 // Preserve a recoverable copy before writing the fresh ledger and reset marker.
 async function archiveAndStartFresh(bot, store, details) {
   const archiveName = await archiveActiveLedger(store, RESET_REQUEST_ID);
@@ -272,6 +311,7 @@ async function initializeLedger(bot, store, stateDir, approval) {
         bot.holdForReset({ previousClosed: null, previousOpen: null, reason: `${unrecognized} ${error.message}` });
         return;
       }
+      await ensurePeakSharesCounterReset(bot, stateDir);
       if (bot.dirty) await bot.flushLedger();
       if (bot.ledgerReset?.clearPending) await completeClear(bot, store);
       return;
@@ -310,6 +350,8 @@ async function initializeLedger(bot, store, stateDir, approval) {
         archivedOpen: counts.previousOpen,
       });
     }
+    await ensurePeakSharesCounterReset(bot, stateDir);
+    await bot.flushLedger();
     return;
   }
 
@@ -319,6 +361,7 @@ async function initializeLedger(bot, store, stateDir, approval) {
     return;
   }
   bot.startFreshLedger({ mode: 'fresh', permanentClear: false });
+  await ensurePeakSharesCounterReset(bot, stateDir);
   await bot.flushLedger();
 }
 
@@ -388,6 +431,7 @@ module.exports = {
   countArchivedOpenPositions,
   countArchivedClosedTrades,
   STRATEGY,
+  PEAK_SHARES_COUNTER_RESET_REQUEST_ID,
   PREVIOUS_CURRENT_RESET_REQUEST_ID,
   OLDER_CURRENT_RESET_REQUEST_ID,
   PREVIOUS_SUPERTREND_RESET_REQUEST_ID,

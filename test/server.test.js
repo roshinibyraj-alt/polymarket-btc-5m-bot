@@ -58,13 +58,16 @@ test('dashboard explains independent CLOB entry, stop, recovery, and 4:30 cutoff
   assert.equal(response.status, 200);
   for (const text of [
     /independent UP\/DOWN CLOB entries/,
+    /one filled entry per side per five-minute window/i,
     /\$0\.70–\$0\.72 ask · 50 shares · loss \+ \$10/,
     /best bid reaches \$0\.50 or lower/,
+    /deferred to the next window/i,
     /remaining stopped losses plus \$10 net/i,
     /within \$0\.70–\$0\.72/i,
     /take-profit and recovery reset/i,
     /reconciliation does not delay the next-window reset/i,
-    /all filled UP and DOWN shares in each signal window/i,
+    /peak-share card was reset without clearing the ledger/i,
+    /largest combined UP and DOWN filled-share total/i,
     /At 4 minutes 30 seconds after window open, block new entries/,
     /below \$0\.90, regardless of profit or loss/,
     /\/api\/audit/,
@@ -141,7 +144,7 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
   assert.equal(elements.get('upSideStatus').textContent.includes('ENTRY BAND QUALIFIED'), true);
   assert.equal(elements.get('downSideEntries').textContent, '1');
   assert.equal(elements.get('downRecovery').textContent, '$-10.00 net · $20.00 to target');
-  assert.equal(elements.get('downNextEntrySize').textContent, '68 shares · $20.00 win target');
+  assert.equal(elements.get('downNextEntrySize').textContent, 'Recovery deferred to next window');
   assert.equal(elements.get('windowSharePeak').textContent, '80 · 125');
   assert.match(elements.get('positions').innerHTML, /50 shares · entry \$0\.710/);
   assert.match(elements.get('history').innerHTML, /recovery reset next window · official result pending/);
