@@ -58,9 +58,13 @@ test('dashboard explains independent CLOB entry, stop, recovery, and 4:30 cutoff
   assert.equal(response.status, 200);
   for (const text of [
     /independent UP\/DOWN CLOB entries/,
-    /50 base shares · recovery sizes to loss \+ \$10/,
+    /\$0\.70–\$0\.72 ask · 50 shares · loss \+ \$5/,
     /best bid reaches \$0\.50 or lower/,
-    /remaining stopped losses plus \$10 net/i,
+    /remaining stopped losses plus \$5 net/i,
+    /within \$0\.70–\$0\.72/i,
+    /take-profit and recovery reset/i,
+    /reconciliation does not delay the next-window reset/i,
+    /all filled UP and DOWN shares in each signal window/i,
     /At 4 minutes 30 seconds after window open, block new entries/,
     /below \$0\.90, regardless of profit or loss/,
     /\/api\/audit/,
@@ -91,13 +95,17 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
     strategy: { liveTradingEnabled: false, sharesPerEntry: 50 },
     accounts: { '5m': {
       cash: 9_960, settledBalance: 10_000, realizedPnl: 0, unrealizedPnl: -1,
-      wins: 0, losses: 0, totalClosed: 0, equity: 9_999, valuationComplete: true,
+      wins: 1, losses: 0, totalClosed: 1, equity: 9_999, valuationComplete: true,
       positions: [{ id: 'open-down', side: 'DOWN', status: 'OPEN', shares: 50, initialShares: 50, entryPrice: 0.71, openedAt: now, windowStart, unrealizedPnl: -1, mark: { bid: 0.69 } }],
-      history: [],
+      history: [{
+        id: 'tp-up', side: 'UP', status: 'TAKE_PROFIT', exitReason: 'TAKE_PROFIT_099',
+        initialShares: 50, shares: 50, entryPrice: 0.71, exitPrice: 1, pnl: 14.5, closedAt: now,
+        resolutionReconciliationStatus: 'PENDING',
+      }],
       entryPriceStats: { UP: { shares: 0, cost: 0, entries: 0 }, DOWN: { shares: 50, cost: 35.5, entries: 1 } },
       recoveryBySide: {
-        UP: { active: false, netPnl: 0, targetNetPnl: 10, stopCount: 0 },
-        DOWN: { active: true, netPnl: -10, targetNetPnl: 10, remainingToTarget: 20, stopCount: 1 },
+        UP: { active: false, netPnl: 0, targetNetPnl: 5, stopCount: 0 },
+        DOWN: { active: true, netPnl: -10, targetNetPnl: 5, remainingToTarget: 15, stopCount: 1 },
       },
       equityCurve: [],
     } },
@@ -105,12 +113,13 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
       title: 'BTC Up or Down', start: windowStart, end: windowStart + 300_000,
       secondsElapsed: 30, secondsRemaining: 270, entriesOpen: true, cutoffReached: false,
       secondsUntilCutoff: 240, entriesBySide: { UP: 0, DOWN: 1 },
+      totalEntryShares: 80, highestSharesInWindow: { shares: 125, entries: 2, windowStart },
       sideStates: {
         UP: { status: 'ENTRY BAND QUALIFIED', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 0, recovery: { active: false } },
-        DOWN: { status: 'POSITION OPEN · STOP $0.50', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 1, recovery: { active: true, remainingToTarget: 20 }, nextEntryShares: 68, nextEntrySizingStatus: 'Recovery size ready' },
+        DOWN: { status: 'POSITION OPEN · STOP $0.50', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 1, recovery: { active: true, remainingToTarget: 15 }, nextEntryShares: 68, nextEntrySizingStatus: 'Recovery size ready' },
       },
       recoveryBySide: {
-        UP: { active: false }, DOWN: { active: true, netPnl: -10, remainingToTarget: 20 },
+        UP: { active: false }, DOWN: { active: true, netPnl: -10, remainingToTarget: 15 },
       },
       audit: [{ at: now, side: 'DOWN', type: 'BAND_ENTRY', message: 'Bought 50 DOWN shares.' }],
     },
@@ -131,9 +140,11 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
   assert.equal(elements.get('quickUpQuote').textContent, '$0.690 / $0.710');
   assert.equal(elements.get('upSideStatus').textContent.includes('ENTRY BAND QUALIFIED'), true);
   assert.equal(elements.get('downSideEntries').textContent, '1');
-  assert.equal(elements.get('downRecovery').textContent, '$-10.00 net · $20.00 to target');
-  assert.equal(elements.get('downNextEntrySize').textContent, '68 shares · $20.00 win target');
+  assert.equal(elements.get('downRecovery').textContent, '$-10.00 net · $15.00 to target');
+  assert.equal(elements.get('downNextEntrySize').textContent, '68 shares · $15.00 win target');
+  assert.equal(elements.get('windowSharePeak').textContent, '80 · 125');
   assert.match(elements.get('positions').innerHTML, /50 shares · entry \$0\.710/);
+  assert.match(elements.get('history').innerHTML, /recovery reset next window · official result pending/);
   assert.match(elements.get('audit').innerHTML, /Bought 50 DOWN shares/);
 });
 

@@ -20,14 +20,17 @@ const PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID = 'btc5m-binance-30s-supertrend-v6'
 const STRATEGY_ID = 'btc5m-clob-independent-070-recovery-cutoff-v1';
 const WINDOW_MS = 300_000;
 const MAX_QUOTE_AGE_MS = 3_000;
+const TAKE_PROFIT_RECONCILIATION_POLL_MS = 10_000;
 const MAX_AUDIT_WINDOWS = 288;
 const SHARES_PER_ENTRY = 50;
 const ENTRY_PRICE_MIN = 0.70;
 const ENTRY_PRICE_MAX = 0.72;
 const STOP_LOSS_BID = 0.50;
+const TAKE_PROFIT_BID = 0.99;
+const TAKE_PROFIT_PAYOUT_PER_SHARE = 1;
 const ENTRY_CUTOFF_MS = 270_000;
 const CUTOFF_EXIT_BID = 0.90;
-const RECOVERY_PROFIT_TARGET = 10;
+const RECOVERY_PROFIT_TARGET = 5;
 const EPS = 1e-7;
 
 function formatShares(value) {
@@ -40,7 +43,7 @@ function formatShares(value) {
 
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 2,
+  version: 3,
   name: 'BTC 5m · Independent UP/DOWN recovery',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -55,13 +58,15 @@ const STRATEGY = Object.freeze({
   entryCutoffMs: ENTRY_CUTOFF_MS,
   cutoffExitBid: CUTOFF_EXIT_BID,
   recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET,
-  recoverySizing: 'Size recovery entries so a winning $1.00 settlement is projected to cover the side recovery deficit plus the $10 target, after estimated entry fees.',
+  takeProfitBid: TAKE_PROFIT_BID,
+  takeProfitPayoutPerShare: TAKE_PROFIT_PAYOUT_PER_SHARE,
+  recoverySizing: 'Size recovery entries so a winning $1.00-per-share result covers the side recovery deficit plus the $5 target, after estimated entry fees.',
   maxEntriesPerSidePerWindow: null,
   executionOrderType: 'PAPER_MARKET_FOK',
   exitOrderType: 'PAPER_MARKET_DEPTH',
   tokenPriceSource: 'Polymarket CLOB WebSocket best bids, asks, and visible depth',
-  entryRule: 'Monitor UP and DOWN independently from the start of each five-minute window. For a side without an active recovery cycle, buy exactly 50 shares when its fresh best ask is within $0.70–$0.72 inclusive. During that side’s recovery cycle, size the full order so a winning $1.00 settlement is projected to recover its remaining stopped losses plus $10 net after estimated entry fees. Require full visible ask depth and enough paper cash for the entire order.',
-  exitRule: 'Sell all available shares when the side best bid reaches or falls below $0.50. At 4:30 elapsed, stop all new entries; from then until window end, sell any open position whose fresh best bid is below $0.90 regardless of P&L, while positions at or above $0.90 remain through official resolution. Recovery is tracked independently per side until its realized net from the recovery cycle reaches +$10.',
+  entryRule: 'Monitor UP and DOWN independently from the start of each five-minute window. For a side without an active recovery cycle, buy exactly 50 shares when its fresh best ask is within $0.70–$0.72 inclusive. During that side’s recovery cycle, size the full order so a $1.00-per-share win is projected to recover its remaining stopped losses plus $5 net after estimated entry fees. Require full visible ask depth and enough paper cash for the entire order.',
+  exitRule: 'When the side best bid reaches $0.99, record an immediate paper win at $1.00 per remaining share, queue that side’s recovery reset for the next window, and later reconcile against the official market result. Otherwise sell all available shares when the side best bid reaches or falls below $0.50. At 4:30 elapsed, stop all new entries; from then until window end, sell any open position whose fresh best bid is below $0.90 regardless of P&L, while positions at or above $0.90 remain through official resolution.',
   warning: 'PAPER ONLY. CLOB price-band entries and simulated fills do not guarantee live execution or profit.',
 });
 
@@ -75,6 +80,8 @@ function emptyRecoveryState() {
       startedAt: null,
       completedAt: null,
       lastCompletedNetPnl: null,
+      pendingResetAtWindowStart: null,
+      resetAppliedAt: null,
     },
     DOWN: {
       active: false,
@@ -84,6 +91,8 @@ function emptyRecoveryState() {
       startedAt: null,
       completedAt: null,
       lastCompletedNetPnl: null,
+      pendingResetAtWindowStart: null,
+      resetAppliedAt: null,
     },
   };
 }
@@ -292,6 +301,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     this.historyResetRequestId = RESET_REQUEST_ID;
     this.resetHold = null;
     this.lastProcessedCandleEndAt = null;
+    this.takeProfitResolutionChecks = new Map();
     this.resetTickState(null);
   }
 
@@ -357,7 +367,13 @@ class SupertrendStrategyBot extends CalibratedBot {
       const recovery = event.entryType === 'RECOVERY'
         ? ` Recovery sizing targets +$${Number(event.recoveryTargetProfit).toFixed(2)} settlement profit.`
         : '';
-      return `Bought ${formatShares(event.shares)} ${event.side} ${event.entryType === 'RECOVERY' ? 'recovery ' : ''}shares at ${Number(event.entryPrice).toFixed(3)} within the $0.70–$0.72 ask band.${recovery}`;
+      return `Bought ${formatShares(event.shares)} ${event.side} ${event.entryType === 'RECOVERY' ? 'recovery ' : ''}shares at an average $${Number(event.entryPrice).toFixed(3)} within the $0.70–$0.72 ask band.${recovery}`;
+    }
+    if (event.type === 'TAKE_PROFIT_099') {
+      return `${event.side} take-profit triggered at a $0.99 best bid; credited $1.00 per remaining share and queued recovery reset for the next window. Official resolution reconciliation is pending.`;
+    }
+    if (event.type === 'TP_RESOLUTION_RECONCILIATION') {
+      return `${event.side} take-profit reconciliation: official result ${event.winner}; ${event.matchesTakeProfit ? 'matches' : 'does not match'} the $0.99-triggered paper win.`;
     }
     if (event.type === 'POSITION_EXIT') {
       return `Sold ${formatShares(event.shares)} ${event.side} shares (${event.reason}) at an average ${Number(event.exitPrice).toFixed(3)}; net P&L ${Number(event.pnl) >= 0 ? '+' : ''}$${Number(event.pnl).toFixed(2)}.`;
@@ -412,6 +428,7 @@ class SupertrendStrategyBot extends CalibratedBot {
     if (this.tickState.windowStart !== Number(market.start)) {
       this.resetTickState(Number(market.start));
     }
+    this.applyPendingRecoveryResets(market, now);
     const schedule = this.scheduleFor(market.start);
     const elapsedMs = now - Number(market.start);
     for (const side of ['UP', 'DOWN']) {
@@ -430,7 +447,9 @@ class SupertrendStrategyBot extends CalibratedBot {
         continue;
       }
       if (!this.isFresh(q, market, position.side, now) || q.bestBid == null) continue;
-      if (q.bestBid <= STOP_LOSS_BID + EPS) {
+      if (q.bestBid >= TAKE_PROFIT_BID - EPS) {
+        this.takeProfitPosition(position, market, now, q.bestBid);
+      } else if (q.bestBid <= STOP_LOSS_BID + EPS) {
         this.managePositionExit(position, market, now, 'STOP_LOSS');
       } else if (cutoffReached && q.bestBid < CUTOFF_EXIT_BID - EPS) {
         this.managePositionExit(position, market, now, 'WINDOW_CUTOFF');
@@ -618,6 +637,49 @@ class SupertrendStrategyBot extends CalibratedBot {
     return true;
   }
 
+  takeProfitPosition(position, market, now, triggerBid) {
+    const account = this.accounts['5m'];
+    const shares = Number(position.shares) || 0;
+    if (shares <= EPS) return;
+
+    const payout = Number((shares * TAKE_PROFIT_PAYOUT_PER_SHARE).toFixed(8));
+    position.closedAt = now;
+    position.exitPrice = TAKE_PROFIT_PAYOUT_PER_SHARE;
+    position.exitTriggerBid = triggerBid;
+    position.exitReason = 'TAKE_PROFIT_099';
+    position.exitType = 'PAPER_TAKE_PROFIT';
+    position.exitReasonPending = null;
+    position.payout = Number(((Number(position.proceeds) || 0) + payout).toFixed(8));
+    position.pnl = Number((position.payout - position.cost - position.entryFees).toFixed(8));
+    position.status = 'TAKE_PROFIT';
+    position.shares = Number(position.initialShares || shares);
+    position.mark = null;
+    position.resolutionReconciliationStatus = 'PENDING';
+    position.resolutionReconciliationWinner = null;
+    position.resolutionReconciliationMatches = null;
+    position.resolutionReconciliationCheckedAt = null;
+    position.resolutionReconciliationError = null;
+
+    account.cash = Number((account.cash + payout).toFixed(8));
+    account.positions = account.positions.filter((item) => item.id !== position.id);
+    account.history.unshift(position);
+    this.applyRecoveryOutcome(position, now, 'TAKE_PROFIT_099');
+    this.audit(market.start, {
+      type: 'TAKE_PROFIT_099',
+      at: now,
+      side: position.side,
+      bid: triggerBid,
+      shares,
+      payoutPerShare: TAKE_PROFIT_PAYOUT_PER_SHARE,
+      pnl: position.pnl,
+      lotId: position.id,
+      reconciliationStatus: 'PENDING',
+    });
+    this.records['5m'].status = `${position.side} take-profit hit at $0.99 · credited $1/share · recovery reset next window; official result reconciliation pending.`;
+    this.log(`${position.side} take-profit triggered at $${triggerBid.toFixed(3)}: credited ${formatShares(shares)} shares at $1.00 each; recovery reset queued for the next window and official resolution reconciliation queued.`);
+    this.dirty = true;
+  }
+
   applyRecoveryOutcome(position, now, reason) {
     const account = this.accounts['5m'];
     account.recoveryBySide ||= emptyRecoveryState();
@@ -633,6 +695,8 @@ class SupertrendStrategyBot extends CalibratedBot {
       && Number(position.openedAt) >= Number(recovery.startedAt)) {
       recovery.netPnl = Number((recovery.netPnl + pnl).toFixed(8));
       if (reason === 'STOP_LOSS') recovery.stopCount += 1;
+    } else if (reason === 'TAKE_PROFIT_099') {
+      return;
     } else {
       return;
     }
@@ -648,13 +712,50 @@ class SupertrendStrategyBot extends CalibratedBot {
       reason,
       lotId: position.id,
     });
-    if (recovery.netPnl >= RECOVERY_PROFIT_TARGET - EPS) {
+    if (reason === 'TAKE_PROFIT_099') {
+      recovery.pendingResetAtWindowStart = Number(position.windowEnd) || null;
+      recovery.resetAppliedAt = null;
+      this.log(`${position.side} $0.99 take-profit confirmed a $1/share paper win; recovery reset is queued for the next window while official resolution reconciliation remains pending.`);
+    } else if (recovery.netPnl >= RECOVERY_PROFIT_TARGET - EPS) {
       recovery.active = false;
       recovery.completedAt = now;
       recovery.lastCompletedNetPnl = recovery.netPnl;
+      recovery.resetReason = 'RECOVERY_TARGET_REACHED';
       this.log(`${position.side} recovery cycle reached +$${recovery.netPnl.toFixed(2)} net; recovery tracking cleared.`);
     }
     this.dirty = true;
+  }
+
+  applyPendingRecoveryResets(market, now) {
+    const recoveries = this.accounts['5m'].recoveryBySide || {};
+    for (const side of ['UP', 'DOWN']) {
+      const recovery = recoveries[side];
+      if (!recovery || recovery.pendingResetAtWindowStart == null) continue;
+      const effectiveWindowStart = Number(recovery?.pendingResetAtWindowStart);
+      if (!Number.isFinite(effectiveWindowStart) || Number(market.start) < effectiveWindowStart) continue;
+
+      const completedNetPnl = Number(recovery.netPnl) || 0;
+      recovery.active = false;
+      recovery.netPnl = 0;
+      recovery.targetNetPnl = RECOVERY_PROFIT_TARGET;
+      recovery.stopCount = 0;
+      recovery.startedAt = null;
+      recovery.completedAt = now;
+      recovery.lastCompletedNetPnl = completedNetPnl;
+      recovery.resetReason = 'TAKE_PROFIT_099';
+      recovery.resetAppliedAt = now;
+      recovery.pendingResetAtWindowStart = null;
+      recovery.updatedAt = now;
+      this.audit(market.start, {
+        type: 'RECOVERY_RESET_NEXT_WINDOW',
+        at: now,
+        side,
+        previousNetPnl: completedNetPnl,
+        source: 'TAKE_PROFIT_099',
+      });
+      this.log(`${side} recovery state reset to base sizing at the next five-minute window after its $0.99 take-profit.`);
+      this.dirty = true;
+    }
   }
 
   managePositionExit(position, market, now, requestedReason) {
@@ -757,6 +858,7 @@ class SupertrendStrategyBot extends CalibratedBot {
 
   async settle(now) {
     await super.settle(now);
+    await this.reconcileTakeProfitResolutions(now);
     for (const lot of this.accounts['5m'].history) {
       if (lot.status !== 'RESOLVED') continue;
       if (!lot.exitReason) {
@@ -778,6 +880,71 @@ class SupertrendStrategyBot extends CalibratedBot {
         this.dirty = true;
       }
     }
+  }
+
+  async reconcileTakeProfitResolutions(now) {
+    for (const position of this.accounts['5m'].history) {
+      if (position.exitReason !== 'TAKE_PROFIT_099'
+        || position.resolutionReconciliationStatus === 'RECONCILED'
+        || now < Number(position.windowEnd)
+        || !position.marketId) continue;
+      const lastCheck = Number(this.takeProfitResolutionChecks.get(position.id)) || 0;
+      if (now - lastCheck < TAKE_PROFIT_RECONCILIATION_POLL_MS) continue;
+      this.takeProfitResolutionChecks.set(position.id, now);
+      try {
+        const market = await this.data.getMarket(position.marketId);
+        if (String(market?.id) !== String(position.marketId)) {
+          throw new Error('Resolution market mismatch');
+        }
+        const winner = this.data.resolvedWinner(market);
+        if (!winner) continue;
+        position.resolutionReconciliationStatus = 'RECONCILED';
+        position.resolutionReconciliationWinner = winner;
+        position.resolutionReconciliationMatches = winner === position.side;
+        position.resolutionReconciliationCheckedAt = now;
+        position.resolutionReconciliationError = null;
+        this.audit(position.windowStart, {
+          type: 'TP_RESOLUTION_RECONCILIATION',
+          at: now,
+          side: position.side,
+          winner,
+          matchesTakeProfit: position.resolutionReconciliationMatches,
+          lotId: position.id,
+        });
+        this.log(position.resolutionReconciliationMatches
+          ? `${position.side} take-profit win matched the official ${winner} market resolution.`
+          : `${position.side} take-profit win did not match the official ${winner} resolution; the $1/share paper TP and recovery reset remain recorded for reconciliation.`);
+        this.dirty = true;
+      } catch (error) {
+        position.resolutionReconciliationError = String(error?.message || error).slice(0, 180);
+        this.dirty = true;
+      }
+    }
+  }
+
+  highestSharesInOneWindow() {
+    const totals = new Map();
+    const account = this.accounts['5m'];
+    for (const position of [...account.positions, ...account.history]) {
+      const windowStart = Number(position.windowStart);
+      const shares = Number(position.initialShares ?? position.shares);
+      if (!Number.isFinite(windowStart) || !Number.isFinite(shares) || shares <= 0) continue;
+      const total = totals.get(windowStart) || { shares: 0, entries: 0 };
+      total.shares += shares;
+      total.entries += 1;
+      totals.set(windowStart, total);
+    }
+    let peak = { shares: 0, entries: 0, windowStart: null };
+    for (const [windowStart, total] of totals) {
+      if (total.shares > peak.shares) {
+        peak = {
+          windowStart,
+          shares: Number(total.shares.toFixed(4)),
+          entries: total.entries,
+        };
+      }
+    }
+    return peak;
   }
 
   restoreLedger(saved) {
@@ -894,12 +1061,15 @@ class SupertrendStrategyBot extends CalibratedBot {
       const state = this.accounts['5m'].recoveryBySide?.[side] || emptyRecoveryState()[side];
       return [side, {
         ...state,
+        resetPending: state.pendingResetAtWindowStart != null
+          && Number.isFinite(Number(state.pendingResetAtWindowStart)),
         remainingToTarget: state.active
           ? Math.max(0, Number(state.targetNetPnl) - Number(state.netPnl))
           : 0,
       }];
     }));
     const positions = this.accounts['5m'].positions;
+    const highestSharesInWindow = this.highestSharesInOneWindow();
     const sideStates = Object.fromEntries(['UP', 'DOWN'].map((side) => {
       const quote = record.quotes[side];
       const fresh = Boolean(market) && this.isFresh(quote, market, side, now);
@@ -981,12 +1151,17 @@ class SupertrendStrategyBot extends CalibratedBot {
         sharesPerEntry: SHARES_PER_ENTRY,
         entryPriceMin: ENTRY_PRICE_MIN,
         entryPriceMax: ENTRY_PRICE_MAX,
+        takeProfitBid: TAKE_PROFIT_BID,
+        takeProfitPayoutPerShare: TAKE_PROFIT_PAYOUT_PER_SHARE,
         stopLossBid: STOP_LOSS_BID,
         cutoffExitBid: CUTOFF_EXIT_BID,
         recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET,
         entryCount: schedule?.entryCount || 0,
-        totalEntryShares: Number(windowEntries.reduce((sum, event) =>
-          sum + (Number(event.shares) || 0), 0).toFixed(4)),
+        totalEntryShares: Number((positions.concat(this.accounts['5m'].history)
+          .filter((position) => Number(position.windowStart) === Number(market.start))
+          .reduce((sum, position) => sum + (Number(position.initialShares ?? position.shares) || 0), 0))
+          .toFixed(4)),
+        highestSharesInWindow,
         entriesBySide: {
           UP: Number(schedule?.entriesBySide?.UP) || 0,
           DOWN: Number(schedule?.entriesBySide?.DOWN) || 0,

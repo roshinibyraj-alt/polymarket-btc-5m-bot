@@ -5,15 +5,17 @@ Paper only. The service does not sign or submit live orders and refuses to start
 ## Strategy
 
 - UP and DOWN are evaluated independently from live Polymarket CLOB books. The strategy does not use a BTC spot feed or directional indicator.
-- On a side without an active recovery cycle, buy exactly 50 shares when its best ask is between `$0.70` and `$0.72`, inclusive.
+- On a side without an active recovery cycle, buy exactly 50 shares when its best ask is within `$0.70–$0.72`.
 - Each side can re-enter when it qualifies again, after its previous position on that side has closed.
+- A fresh best bid at `$0.99` or higher records a take-profit win immediately at `$1.00` per remaining share. If that side is in recovery, the next window starts at the 50-share base.
+- After the market closes, reconcile each take-profit against the official Polymarket result. Reconciliation records whether the result matched the take-profit but does not delay the next-window recovery reset.
 - Sell available visible bids when that position side's best bid reaches `$0.50` or lower.
 - At `4:30` elapsed in the five-minute window, stop new entries. Sell any open position whose best bid is below `$0.90`, regardless of profit or loss. Positions at or above `$0.90` remain for settlement, but the bot keeps checking and sells if the bid later falls below `$0.90`.
-- Track recovery separately for UP and DOWN. After a stop, size that side's next entry to cover its remaining stopped losses plus `$10` net if the position wins and settles at `$1.00`, accounting for estimated entry fees and the visible ask ladder. Later realized wins reduce the required recovery shares; further losses increase them. Require enough visible depth and paper cash for the entire calculated order; never partially enter. Recovery sizing does not guarantee the position will win or reach settlement.
+- Track recovery separately for UP and DOWN. After a stop, size that side's next entry to cover its remaining stopped losses plus `$5` net on a `$1.00`-per-share win, accounting for estimated entry fees and the visible ask ladder. Later wins reduce the required recovery shares; further losses increase them. Require enough visible depth and paper cash for the entire calculated order; never partially enter. Recovery sizing does not guarantee the position will win.
 
 ## Dashboard and audit
 
-- The mobile-first dashboard shows live CLOB bid/ask prices, per-side entry state, current-window entry counts, open positions, recovery progress, cutoff timing, paper P&L, and recent trade history.
+- The mobile-first dashboard shows live CLOB bid/ask prices, per-side entry state, current-window entry counts and share totals, the largest single-window share total in the paper ledger, open positions, recovery progress, cutoff timing, paper P&L, and recent trade history.
 - `/api/state` and `/api/dashboard-state` expose the active strategy, CLOB prices, account, current window, and reset marker.
 - `/api/audit` returns persisted per-window entry, exit, and recovery events.
 - `/api/live-quotes` returns fresh Polymarket CLOB book summaries.

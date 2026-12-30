@@ -49,8 +49,9 @@
       <div class="stat"><span>Time to cutoff</span><b id="cutoffTimer">—</b></div>
       <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
       <div class="stat"><span>UP entries · DOWN entries</span><b id="entryCounts">0 · 0</b></div>
-      <div class="stat"><span>Entry condition</span><b>50 base shares · recovery sizes to loss + $10</b></div>
-      <div class="stat"><span>Stop · cutoff exit</span><b>Bid ≤$0.50 · below $0.90 at cutoff</b></div>
+      <div class="stat"><span>Shares this window · peak</span><b id="windowSharePeak">0 · 0 shares</b></div>
+      <div class="stat"><span>Entry · base · recovery</span><b>$0.70–$0.72 ask · 50 shares · loss + $5</b></div>
+      <div class="stat"><span>TP · stop · cutoff exit</span><b>Bid ≥$0.99 = $1/share · ≤$0.50 · below $0.90</b></div>
     </div>
   </section>
   <section class="card">
@@ -75,9 +76,11 @@
   <details>
     <summary>Strategy, recovery and audit</summary>
     <section class="card">
-      <div class="row"><div class="rowMain"><b>Entry</b><small>UP and DOWN qualify independently when that side's best ask is between $0.70 and $0.72 inclusive. A side without an active recovery cycle buys 50 shares. During recovery, size the full order so a winning $1.00 settlement is projected to recover that side's remaining stopped losses plus $10 net after estimated entry fees. Both paths require visible depth and cash for the entire order.</small></div></div>
+      <div class="row"><div class="rowMain"><b>Entry</b><small>UP and DOWN qualify independently when that side's best ask is within $0.70–$0.72. A side without an active recovery cycle buys 50 shares. During recovery, size the full order so a $1.00-per-share win is projected to recover that side's remaining stopped losses plus $5 net after estimated entry fees. Both paths require visible depth and cash for the entire order.</small></div></div>
       <div class="row"><div class="rowMain"><b>Stop loss</b><small>Sell available visible bids when that position side's best bid reaches $0.50 or lower. The same side can re-enter after the position closes.</small></div></div>
-      <div class="row"><div class="rowMain"><b>Recovery</b><small>UP and DOWN recovery accounting is separate. After a stop, add that side's subsequent realized results to its outstanding deficit. Convert the remaining deficit plus the $10 target into the recovery order's share count using the current ask ladder and estimated fees. A later stop increases the next recovery size; a recovery win reduces it. Sizing assumes the recovery position wins and pays $1.00 at settlement; it cannot guarantee that result.</small></div></div>
+      <div class="row"><div class="rowMain"><b>Take-profit and recovery reset</b><small>A fresh best bid at $0.99 or higher records an immediate paper win credited at $1.00 per remaining share. If recovery is active, its sizing resets to the 50-share base when the next window opens. After the market closes, the bot checks the official result and records whether it matched the take-profit; reconciliation does not delay the next-window reset.</small></div></div>
+      <div class="row"><div class="rowMain"><b>Recovery</b><small>UP and DOWN recovery accounting is separate. After a stop, add that side's subsequent realized results to its outstanding deficit. Convert the remaining deficit plus the $5 target into the recovery order's share count using the current ask ladder and estimated fees. A later stop increases the next recovery size; a recovery win reduces it. Sizing assumes a $1.00-per-share win and cannot guarantee that result.</small></div></div>
+      <div class="row"><div class="rowMain"><b>Largest window size</b><small>The tracker adds all filled UP and DOWN shares in each signal window and shows the largest total recorded in the current paper ledger.</small></div></div>
       <div class="row"><div class="rowMain"><b>4:30 cutoff</b><small>At 4 minutes 30 seconds after window open, block new entries. Sell every open position whose best bid is below $0.90, regardless of profit or loss. Positions at or above $0.90 remain for settlement, but are watched until window close and sold if they fall below $0.90.</small></div></div>
       <div class="row"><div class="rowMain"><b>Paper execution</b><small>The simulator uses available visible CLOB depth for entries and exits. Paper prices and results do not guarantee live execution or profit.</small></div></div>
       <div id="audit" class="list"><div class="empty">No strategy events in this window</div></div>
@@ -111,6 +114,7 @@
     return age==null?'Quote timestamp unavailable':`${age<=3000?'Live':'STALE'} · updated ${Math.floor(age/1000)}s ago`;
   }
   function recoveryText(recovery){
+    if(recovery?.resetPending)return `${money(recovery.netPnl)} net · reset next window`;
     if(!recovery?.active)return recovery?.lastCompletedNetPnl!=null?`Last cycle ${money(recovery.lastCompletedNetPnl)} net`:'Inactive';
     return `${money(recovery.netPnl)} net · ${money(recovery.remainingToTarget)} to target`;
   }
@@ -167,13 +171,16 @@
     $('cutoffTimer').textContent=window.cutoffReached?'Passed':window.secondsUntilCutoff==null?'—':`${window.secondsUntilCutoff}s`;
     $('cutoffState').textContent=window.cutoffReached?'Passed · monitor to settlement':'4:30 after open';
     $('entryCounts').textContent=`${window.entriesBySide?.UP||0} · ${window.entriesBySide?.DOWN||0}`;
+    const sharesThisWindow=n(window.totalEntryShares)||0;
+    const peakShares=n(window.highestSharesInWindow?.shares)||0;
+    $('windowSharePeak').textContent=`${shares(sharesThisWindow)} · ${shares(peakShares)}`;
     const entriesOpen=Boolean(window.entriesOpen)&&!hold;
     const phase=!window.start?'WAITING':entriesOpen?'ENTRY WINDOW OPEN':window.secondsRemaining>0?'CUTOFF / EXIT MONITORING':'WINDOW CLOSED';
     $('quickPhase').textContent=phase;
     $('quickPhase').className=`badge ${entriesOpen?'good':'warn'}`;
     const decision=hold?'Paper processing paused because the reset approval is missing.'
       :!window.start?'Waiting for the current Polymarket CLOB window.'
-        :entriesOpen?'UP and DOWN are evaluated independently. Base entries are 50 shares; recovery entries use the size needed for the remaining deficit plus $10, with full depth required.'
+        :entriesOpen?'UP and DOWN are evaluated independently within the $0.70–$0.72 ask band. Base entries are 50 shares; recovery entries target the remaining deficit plus $5, with full depth required.'
           :'No new entries. At/after 4:30, positions under $0.90 bid exit regardless of P&L; bids at/above $0.90 remain watched.';
     $('quickDecision').textContent=decision;
     $('quickDecision').className=`notice ${hold?'warn':entriesOpen?'good':''}`;
@@ -192,14 +199,19 @@
        :(account.positions||[]).length?account.positions.map(p=>{
         const pnl=n(p.unrealizedPnl),state=p.exitTriggeredAt?`${p.exitReasonPending||'Exit'} pending · selling visible bids`
           :p.status==='AWAITING_RESOLUTION'?'Awaiting official resolution'
-            :Number(window.secondsElapsed)>=270?'Cutoff active · exit if bid < $0.90':'Stop at $0.50 bid · hold otherwise';
+             :Number(window.secondsElapsed)>=270?'Cutoff active · exit if bid < $0.90':'TP at $0.99 · stop at $0.50';
         return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${shares(p.shares)} shares · entry ${price(p.entryPrice)}</b><small>${time(p.openedAt)} · ${esc(p.entryType||'STANDARD')} · ${state}</small></div><span class="${pnl==null?'warn':pnl>=0?'good':'bad'}">${pnl==null?'Unpriced':money(pnl)}</span></div>`;
       }).join(''):'<div class="empty">No open positions</div>';
     $('tradeCount').textContent=hold?`${hold.activeClosed??hold.previousClosed??0} preserved`:String(account.totalClosed||0);
     $('history').innerHTML=hold?`<div class="empty">Saved history is preserved but not loaded: ${hold.activeClosed??hold.previousClosed??0} closed trades.</div>`
-       :(account.history||[]).length?account.history.slice(0,12).map(p=>
-        `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.exitReason||p.winner||p.status)}</b><small>${time(p.closedAt)} · ${shares(p.initialShares||p.shares||0)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)}</small></div><span class="${(n(p.pnl)||0)>=0?'good':'bad'}">${money(p.pnl)}</span></div>`
-      ).join(''):'<div class="empty">No closed trades yet</div>';
+       :(account.history||[]).length?account.history.slice(0,12).map(p=>{
+          const recoveryReset=p.exitReason==='TAKE_PROFIT_099'?' · recovery reset next window':'';
+          const reconciliation=p.resolutionReconciliationStatus==='PENDING'?' · official result pending'
+           :p.resolutionReconciliationStatus==='RECONCILED'
+             ?` · official ${esc(p.resolutionReconciliationWinner)} ${p.resolutionReconciliationMatches?'matched TP':'did not match TP'}`
+             :'';
+          return `<div class="row"><div class="rowMain"><b>${esc(p.side)} · ${esc(p.exitReason||p.winner||p.status)}</b><small>${time(p.closedAt)} · ${shares(p.initialShares||p.shares||0)} shares · entry ${price(p.entryPrice)} · exit ${price(p.exitPrice)}${recoveryReset}${reconciliation}</small></div><span class="${(n(p.pnl)||0)>=0?'good':'bad'}">${money(p.pnl)}</span></div>`;
+       }).join(''):'<div class="empty">No closed trades yet</div>';
     $('equityLabel').textContent=hold?'Not loaded':money(account.equity);draw(hold?[]:account.equityCurve||[]);
     const reset=s.ledgerReset;
     $('reset').textContent=hold?`Reset approval required · saved ledger remains unchanged.`
