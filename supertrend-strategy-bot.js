@@ -2,7 +2,8 @@
 
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-history-reset-20261231-v1';
+const PREVIOUS_SIZING_RESET_REQUEST_ID = 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1';
 const PEAK_SHARES_COUNTER_RESET_REQUEST_ID = 'polymarket-btc5m-peak-shares-counter-reset-20261230-v1';
 const PREVIOUS_RECOVERY_RESET_REQUEST_ID = 'polymarket-btc5m-independent-070-recovery-0430-reset-20261230-v1';
 const PREVIOUS_SUPERTREND_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-flat300shares-reset-20261229-v9';
@@ -1222,6 +1223,7 @@ class SupertrendStrategyBot extends CalibratedBot {
 SupertrendStrategyBot.STRATEGY = STRATEGY;
 SupertrendStrategyBot.STARTING_CAPITAL = STARTING_CAPITAL;
 SupertrendStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+SupertrendStrategyBot.PREVIOUS_SIZING_RESET_REQUEST_ID = PREVIOUS_SIZING_RESET_REQUEST_ID;
 SupertrendStrategyBot.PEAK_SHARES_COUNTER_RESET_REQUEST_ID = PEAK_SHARES_COUNTER_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_RECOVERY_RESET_REQUEST_ID = PREVIOUS_RECOVERY_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_SUPERTREND_RESET_REQUEST_ID = PREVIOUS_SUPERTREND_RESET_REQUEST_ID;

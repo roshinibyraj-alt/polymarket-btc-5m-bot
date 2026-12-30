@@ -212,7 +212,7 @@ test('active strategy is independent CLOB band trading with an approved archive 
   assert.equal(STRATEGY.entryCutoffMs, 270_000);
   assert.equal(STRATEGY.cutoffExitBid, 0.90);
   assert.equal(STRATEGY.recoveryProfitTargetUsd, 10);
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-history-reset-20261231-v1');
   assert.equal(PREVIOUS_SUPERTREND_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-flat300shares-reset-20261229-v9');
   assert.equal(PREVIOUS_SUPERTREND_STRATEGY_ID, 'btc5m-binance-10s-supertrend-v7');
   assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reverse-reset-20261229-v8');
@@ -305,6 +305,22 @@ test('approved recovery-sizing reset archives the previous live ledger and start
   const archive = JSON.parse(await fs.readFile(path.join(directory, current.ledgerReset.archiveName), 'utf8'));
   assert.equal(archive.historyResetRequestId, PREVIOUS_RECOVERY_RESET_REQUEST_ID);
   assert.equal(archive.accounts['5m'].positions[0].id, 'active-open-position');
+  assert.equal(archive.accounts['5m'].history[0].id, 'active-closed-position');
+}));
+
+test('history-only reset archives the sizing-release ledger and clears recovery state', () => withDirectory(async (directory, boot) => {
+  const previous = currentSupertrendLedger();
+  previous.historyResetRequestId = 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1';
+  previous.ledgerReset.requestId = previous.historyResetRequestId;
+  previous.accounts['5m'].recoveryBySide = { UP: { netPnl: -50, targetNetPnl: 10 }, DOWN: { netPnl: 0, targetNetPnl: 10 } };
+  await write(directory, previous);
+  const bot = await boot(CLEAR_APPROVAL);
+  assert.equal(bot.resetHold, null);
+  assert.equal(bot.accounts['5m'].cash, 10_000);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  assert.equal(bot.accounts['5m'].recoveryBySide.UP.netPnl, 0);
+  const current = await read(directory);
+  const archive = JSON.parse(await fs.readFile(path.join(directory, current.ledgerReset.archiveName), 'utf8'));
   assert.equal(archive.accounts['5m'].history[0].id, 'active-closed-position');
 }));
 

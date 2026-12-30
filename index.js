@@ -20,6 +20,7 @@ const PAPER_LEDGER_FILENAME = SupertrendStrategyBot.PAPER_LEDGER_FILENAME;
 const CONFIRMED_RESET_COUNTS = SupertrendStrategyBot.CONFIRMED_RESET_COUNTS;
 const RESET_MODE = SupertrendStrategyBot.RESET_MODE;
 const PREVIOUS_RECOVERY_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_RECOVERY_RESET_REQUEST_ID;
+const PREVIOUS_SIZING_RESET_REQUEST_ID = SupertrendStrategyBot.PREVIOUS_SIZING_RESET_REQUEST_ID;
 // The older strategy's ledger (with its own archives and temp files).
 const PREVIOUS_LEDGER_FILENAME = 'btc-5m-directional-indicator-paper-v1.json';
 // Deliberately specific to this reset, so a leftover variable cannot approve another one.
@@ -275,7 +276,8 @@ function isClearableLedger(saved) {
   const previousActiveSupertrendLedger = saved?.strategyId === PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID
     && saved.historyResetRequestId === PREVIOUS_ACTIVE_RESET_REQUEST_ID;
   const previousRecoveryLedger = saved?.strategyId === STRATEGY.id
-    && saved.historyResetRequestId === PREVIOUS_RECOVERY_RESET_REQUEST_ID;
+    && [PREVIOUS_RECOVERY_RESET_REQUEST_ID, PREVIOUS_SIZING_RESET_REQUEST_ID]
+      .includes(saved.historyResetRequestId);
   const ledgerShapeIsValid = Number(account?.initialCapital) === STRATEGY.startingCapital
     && Number.isFinite(Number(account?.cash)) && Number(account.cash) >= 0
     && Array.isArray(account?.positions)
