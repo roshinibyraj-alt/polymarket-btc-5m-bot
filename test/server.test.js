@@ -58,9 +58,9 @@ test('dashboard explains independent CLOB entry, stop, recovery, and 4:30 cutoff
   assert.equal(response.status, 200);
   for (const text of [
     /independent UP\/DOWN CLOB entries/,
-    /\$0\.70–\$0\.72 ask · 50 shares · loss \+ \$5/,
+    /\$0\.70–\$0\.72 ask · 50 shares · loss \+ \$10/,
     /best bid reaches \$0\.50 or lower/,
-    /remaining stopped losses plus \$5 net/i,
+    /remaining stopped losses plus \$10 net/i,
     /within \$0\.70–\$0\.72/i,
     /take-profit and recovery reset/i,
     /reconciliation does not delay the next-window reset/i,
@@ -104,8 +104,8 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
       }],
       entryPriceStats: { UP: { shares: 0, cost: 0, entries: 0 }, DOWN: { shares: 50, cost: 35.5, entries: 1 } },
       recoveryBySide: {
-        UP: { active: false, netPnl: 0, targetNetPnl: 5, stopCount: 0 },
-        DOWN: { active: true, netPnl: -10, targetNetPnl: 5, remainingToTarget: 15, stopCount: 1 },
+        UP: { active: false, netPnl: 0, targetNetPnl: 10, stopCount: 0 },
+        DOWN: { active: true, netPnl: -10, targetNetPnl: 10, remainingToTarget: 20, stopCount: 1 },
       },
       equityCurve: [],
     } },
@@ -116,10 +116,10 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
       totalEntryShares: 80, highestSharesInWindow: { shares: 125, entries: 2, windowStart },
       sideStates: {
         UP: { status: 'ENTRY BAND QUALIFIED', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 0, recovery: { active: false } },
-        DOWN: { status: 'POSITION OPEN · STOP $0.50', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 1, recovery: { active: true, remainingToTarget: 15 }, nextEntryShares: 68, nextEntrySizingStatus: 'Recovery size ready' },
+        DOWN: { status: 'POSITION OPEN · STOP $0.50', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 1, recovery: { active: true, remainingToTarget: 20 }, nextEntryShares: 68, nextEntrySizingStatus: 'Recovery size ready' },
       },
       recoveryBySide: {
-        UP: { active: false }, DOWN: { active: true, netPnl: -10, remainingToTarget: 15 },
+        UP: { active: false }, DOWN: { active: true, netPnl: -10, remainingToTarget: 20 },
       },
       audit: [{ at: now, side: 'DOWN', type: 'BAND_ENTRY', message: 'Bought 50 DOWN shares.' }],
     },
@@ -140,8 +140,8 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
   assert.equal(elements.get('quickUpQuote').textContent, '$0.690 / $0.710');
   assert.equal(elements.get('upSideStatus').textContent.includes('ENTRY BAND QUALIFIED'), true);
   assert.equal(elements.get('downSideEntries').textContent, '1');
-  assert.equal(elements.get('downRecovery').textContent, '$-10.00 net · $15.00 to target');
-  assert.equal(elements.get('downNextEntrySize').textContent, '68 shares · $15.00 win target');
+  assert.equal(elements.get('downRecovery').textContent, '$-10.00 net · $20.00 to target');
+  assert.equal(elements.get('downNextEntrySize').textContent, '68 shares · $20.00 win target');
   assert.equal(elements.get('windowSharePeak').textContent, '80 · 125');
   assert.match(elements.get('positions').innerHTML, /50 shares · entry \$0\.710/);
   assert.match(elements.get('history').innerHTML, /recovery reset next window · official result pending/);

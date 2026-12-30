@@ -11,7 +11,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 - After the market closes, reconcile each take-profit against the official Polymarket result. Reconciliation records whether the result matched the take-profit but does not delay the next-window recovery reset.
 - Sell available visible bids when that position side's best bid reaches `$0.50` or lower.
 - At `4:30` elapsed in the five-minute window, stop new entries. Sell any open position whose best bid is below `$0.90`, regardless of profit or loss. Positions at or above `$0.90` remain for settlement, but the bot keeps checking and sells if the bid later falls below `$0.90`.
-- Track recovery separately for UP and DOWN. After a stop, size that side's next entry to cover its remaining stopped losses plus `$5` net on a `$1.00`-per-share win, accounting for estimated entry fees and the visible ask ladder. Later wins reduce the required recovery shares; further losses increase them. Require enough visible depth and paper cash for the entire calculated order; never partially enter. Recovery sizing does not guarantee the position will win.
+- Track recovery separately for UP and DOWN. After a stop, size that side's next entry to cover its remaining stopped losses plus `$10` net on a `$1.00`-per-share win, accounting for estimated entry fees and the visible ask ladder. Later wins reduce the required recovery shares; further losses increase them. Require enough visible depth and paper cash for the entire calculated order; never partially enter. Recovery sizing does not guarantee the position will win.
 
 ## Dashboard and audit
 

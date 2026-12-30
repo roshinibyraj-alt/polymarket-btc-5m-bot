@@ -30,7 +30,7 @@ const TAKE_PROFIT_BID = 0.99;
 const TAKE_PROFIT_PAYOUT_PER_SHARE = 1;
 const ENTRY_CUTOFF_MS = 270_000;
 const CUTOFF_EXIT_BID = 0.90;
-const RECOVERY_PROFIT_TARGET = 5;
+const RECOVERY_PROFIT_TARGET = 10;
 const EPS = 1e-7;
 
 function formatShares(value) {
@@ -60,12 +60,12 @@ const STRATEGY = Object.freeze({
   recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET,
   takeProfitBid: TAKE_PROFIT_BID,
   takeProfitPayoutPerShare: TAKE_PROFIT_PAYOUT_PER_SHARE,
-  recoverySizing: 'Size recovery entries so a winning $1.00-per-share result covers the side recovery deficit plus the $5 target, after estimated entry fees.',
+  recoverySizing: 'Size recovery entries so a winning $1.00-per-share result covers the side recovery deficit plus the $10 target, after estimated entry fees.',
   maxEntriesPerSidePerWindow: null,
   executionOrderType: 'PAPER_MARKET_FOK',
   exitOrderType: 'PAPER_MARKET_DEPTH',
   tokenPriceSource: 'Polymarket CLOB WebSocket best bids, asks, and visible depth',
-  entryRule: 'Monitor UP and DOWN independently from the start of each five-minute window. For a side without an active recovery cycle, buy exactly 50 shares when its fresh best ask is within $0.70–$0.72 inclusive. During that side’s recovery cycle, size the full order so a $1.00-per-share win is projected to recover its remaining stopped losses plus $5 net after estimated entry fees. Require full visible ask depth and enough paper cash for the entire order.',
+  entryRule: 'Monitor UP and DOWN independently from the start of each five-minute window. For a side without an active recovery cycle, buy exactly 50 shares when its fresh best ask is within $0.70–$0.72 inclusive. During that side’s recovery cycle, size the full order so a $1.00-per-share win is projected to recover its remaining stopped losses plus $10 net after estimated entry fees. Require full visible ask depth and enough paper cash for the entire order.',
   exitRule: 'When the side best bid reaches $0.99, record an immediate paper win at $1.00 per remaining share, queue that side’s recovery reset for the next window, and later reconcile against the official market result. Otherwise sell all available shares when the side best bid reaches or falls below $0.50. At 4:30 elapsed, stop all new entries; from then until window end, sell any open position whose fresh best bid is below $0.90 regardless of P&L, while positions at or above $0.90 remain through official resolution.',
   warning: 'PAPER ONLY. CLOB price-band entries and simulated fills do not guarantee live execution or profit.',
 });

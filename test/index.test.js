@@ -210,7 +210,7 @@ test('active strategy is independent CLOB band trading with an approved archive 
   assert.equal(STRATEGY.takeProfitPayoutPerShare, 1);
   assert.equal(STRATEGY.entryCutoffMs, 270_000);
   assert.equal(STRATEGY.cutoffExitBid, 0.90);
-  assert.equal(STRATEGY.recoveryProfitTargetUsd, 5);
+  assert.equal(STRATEGY.recoveryProfitTargetUsd, 10);
   assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1');
   assert.equal(PREVIOUS_SUPERTREND_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-flat300shares-reset-20261229-v9');
   assert.equal(PREVIOUS_SUPERTREND_STRATEGY_ID, 'btc5m-binance-10s-supertrend-v7');
@@ -329,8 +329,8 @@ test('approved archive reset preserves a copy and starts a fresh ledger', () => 
       DOWN: { shares: 0, cost: 0, entries: 0 },
     },
     recoveryBySide: {
-      UP: { active: false, netPnl: 0, targetNetPnl: 5, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
-      DOWN: { active: false, netPnl: 0, targetNetPnl: 5, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
+      UP: { active: false, netPnl: 0, targetNetPnl: 10, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
+      DOWN: { active: false, netPnl: 0, targetNetPnl: 10, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
     },
   });
   assert.equal(ledgerAtScan.shadowComparison, undefined);
@@ -390,8 +390,8 @@ test('approved active-Supertrend reset archives the current ledger and clears on
       DOWN: { shares: 0, cost: 0, entries: 0 },
     },
     recoveryBySide: {
-      UP: { active: false, netPnl: 0, targetNetPnl: 5, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
-      DOWN: { active: false, netPnl: 0, targetNetPnl: 5, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
+      UP: { active: false, netPnl: 0, targetNetPnl: 10, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
+      DOWN: { active: false, netPnl: 0, targetNetPnl: 10, stopCount: 0, startedAt: null, completedAt: null, lastCompletedNetPnl: null, pendingResetAtWindowStart: null, resetAppliedAt: null },
     },
   });
   assert.deepEqual([ledgerAtScan.ledgerReset.mode, ledgerAtScan.ledgerReset.permanentClear,

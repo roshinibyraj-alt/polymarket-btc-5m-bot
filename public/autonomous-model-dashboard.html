@@ -50,7 +50,7 @@
       <div class="stat"><span>Time remaining</span><b id="remaining">—</b></div>
       <div class="stat"><span>UP entries · DOWN entries</span><b id="entryCounts">0 · 0</b></div>
       <div class="stat"><span>Shares this window · peak</span><b id="windowSharePeak">0 · 0 shares</b></div>
-      <div class="stat"><span>Entry · base · recovery</span><b>$0.70–$0.72 ask · 50 shares · loss + $5</b></div>
+      <div class="stat"><span>Entry · base · recovery</span><b>$0.70–$0.72 ask · 50 shares · loss + $10</b></div>
       <div class="stat"><span>TP · stop · cutoff exit</span><b>Bid ≥$0.99 = $1/share · ≤$0.50 · below $0.90</b></div>
     </div>
   </section>
@@ -76,10 +76,10 @@
   <details>
     <summary>Strategy, recovery and audit</summary>
     <section class="card">
-      <div class="row"><div class="rowMain"><b>Entry</b><small>UP and DOWN qualify independently when that side's best ask is within $0.70–$0.72. A side without an active recovery cycle buys 50 shares. During recovery, size the full order so a $1.00-per-share win is projected to recover that side's remaining stopped losses plus $5 net after estimated entry fees. Both paths require visible depth and cash for the entire order.</small></div></div>
+      <div class="row"><div class="rowMain"><b>Entry</b><small>UP and DOWN qualify independently when that side's best ask is within $0.70–$0.72. A side without an active recovery cycle buys 50 shares. During recovery, size the full order so a $1.00-per-share win is projected to recover that side's remaining stopped losses plus $10 net after estimated entry fees. Both paths require visible depth and cash for the entire order.</small></div></div>
       <div class="row"><div class="rowMain"><b>Stop loss</b><small>Sell available visible bids when that position side's best bid reaches $0.50 or lower. The same side can re-enter after the position closes.</small></div></div>
       <div class="row"><div class="rowMain"><b>Take-profit and recovery reset</b><small>A fresh best bid at $0.99 or higher records an immediate paper win credited at $1.00 per remaining share. If recovery is active, its sizing resets to the 50-share base when the next window opens. After the market closes, the bot checks the official result and records whether it matched the take-profit; reconciliation does not delay the next-window reset.</small></div></div>
-      <div class="row"><div class="rowMain"><b>Recovery</b><small>UP and DOWN recovery accounting is separate. After a stop, add that side's subsequent realized results to its outstanding deficit. Convert the remaining deficit plus the $5 target into the recovery order's share count using the current ask ladder and estimated fees. A later stop increases the next recovery size; a recovery win reduces it. Sizing assumes a $1.00-per-share win and cannot guarantee that result.</small></div></div>
+      <div class="row"><div class="rowMain"><b>Recovery</b><small>UP and DOWN recovery accounting is separate. After a stop, add that side's subsequent realized results to its outstanding deficit. Convert the remaining deficit plus the $10 target into the recovery order's share count using the current ask ladder and estimated fees. A later stop increases the next recovery size; a recovery win reduces it. Sizing assumes a $1.00-per-share win and cannot guarantee that result.</small></div></div>
       <div class="row"><div class="rowMain"><b>Largest window size</b><small>The tracker adds all filled UP and DOWN shares in each signal window and shows the largest total recorded in the current paper ledger.</small></div></div>
       <div class="row"><div class="rowMain"><b>4:30 cutoff</b><small>At 4 minutes 30 seconds after window open, block new entries. Sell every open position whose best bid is below $0.90, regardless of profit or loss. Positions at or above $0.90 remain for settlement, but are watched until window close and sold if they fall below $0.90.</small></div></div>
       <div class="row"><div class="rowMain"><b>Paper execution</b><small>The simulator uses available visible CLOB depth for entries and exits. Paper prices and results do not guarantee live execution or profit.</small></div></div>
@@ -180,7 +180,7 @@
     $('quickPhase').className=`badge ${entriesOpen?'good':'warn'}`;
     const decision=hold?'Paper processing paused because the reset approval is missing.'
       :!window.start?'Waiting for the current Polymarket CLOB window.'
-        :entriesOpen?'UP and DOWN are evaluated independently within the $0.70–$0.72 ask band. Base entries are 50 shares; recovery entries target the remaining deficit plus $5, with full depth required.'
+        :entriesOpen?'UP and DOWN are evaluated independently within the $0.70–$0.72 ask band. Base entries are 50 shares; recovery entries target the remaining deficit plus $10, with full depth required.'
           :'No new entries. At/after 4:30, positions under $0.90 bid exit regardless of P&L; bids at/above $0.90 remain watched.';
     $('quickDecision').textContent=decision;
     $('quickDecision').className=`notice ${hold?'warn':entriesOpen?'good':''}`;
