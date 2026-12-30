@@ -2,7 +2,7 @@
   "name": "polymarket-btc-supertrend-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy with independent UP/DOWN CLOB entries, fixed shares, per-side recovery, and a late-window cutoff.",
+  "description": "Paper-only BTC 5-minute strategy with independent UP/DOWN CLOB entries, loss-based recovery sizing, and a late-window cutoff.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

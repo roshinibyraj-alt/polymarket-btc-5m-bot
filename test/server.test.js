@@ -58,9 +58,9 @@ test('dashboard explains independent CLOB entry, stop, recovery, and 4:30 cutoff
   assert.equal(response.status, 200);
   for (const text of [
     /independent UP\/DOWN CLOB entries/,
-    /50 shares · ask \$0\.70–\$0\.72/,
+    /50 base shares · recovery sizes to loss \+ \$10/,
     /best bid reaches \$0\.50 or lower/,
-    /cover the stopped losses plus \$10 net/i,
+    /remaining stopped losses plus \$10 net/i,
     /At 4 minutes 30 seconds after window open, block new entries/,
     /below \$0\.90, regardless of profit or loss/,
     /\/api\/audit/,
@@ -107,7 +107,7 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
       secondsUntilCutoff: 240, entriesBySide: { UP: 0, DOWN: 1 },
       sideStates: {
         UP: { status: 'ENTRY BAND QUALIFIED', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 0, recovery: { active: false } },
-        DOWN: { status: 'POSITION OPEN · STOP $0.50', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 1, recovery: { active: true } },
+        DOWN: { status: 'POSITION OPEN · STOP $0.50', bestBid: 0.69, bestAsk: 0.71, quoteFresh: true, entriesThisWindow: 1, recovery: { active: true, remainingToTarget: 20 }, nextEntryShares: 68, nextEntrySizingStatus: 'Recovery size ready' },
       },
       recoveryBySide: {
         UP: { active: false }, DOWN: { active: true, netPnl: -10, remainingToTarget: 20 },
@@ -132,6 +132,7 @@ test('dashboard renderer shows per-side quotes, recovery, cutoff, and paper posi
   assert.equal(elements.get('upSideStatus').textContent.includes('ENTRY BAND QUALIFIED'), true);
   assert.equal(elements.get('downSideEntries').textContent, '1');
   assert.equal(elements.get('downRecovery').textContent, '$-10.00 net · $20.00 to target');
+  assert.equal(elements.get('downNextEntrySize').textContent, '68 shares · $20.00 win target');
   assert.match(elements.get('positions').innerHTML, /50 shares · entry \$0\.710/);
   assert.match(elements.get('audit').innerHTML, /Bought 50 DOWN shares/);
 });

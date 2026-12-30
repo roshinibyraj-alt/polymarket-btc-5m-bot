@@ -58,7 +58,7 @@ function fixture() {
   return { bot, market, tick, stop: () => bot.stop() };
 }
 
-test('strategy metadata describes independent 50-share CLOB entries and requested exits', () => {
+test('strategy metadata describes 50-share base entries, recovery sizing, and requested exits', () => {
   const { STRATEGY } = SupertrendStrategyBot;
   assert.equal(STRATEGY.id, 'btc5m-clob-independent-070-recovery-cutoff-v1');
   assert.equal(STRATEGY.mode, 'PAPER');
@@ -70,6 +70,7 @@ test('strategy metadata describes independent 50-share CLOB entries and requeste
   assert.equal(STRATEGY.entryCutoffMs, 270_000);
   assert.equal(STRATEGY.cutoffExitBid, 0.90);
   assert.equal(STRATEGY.recoveryProfitTargetUsd, 10);
+  assert.match(STRATEGY.recoverySizing, /recovery deficit plus the \$10 target/i);
   assert.match(STRATEGY.entryRule, /UP and DOWN independently/);
   assert.match(STRATEGY.exitRule, /regardless of P&L/);
 });
@@ -113,7 +114,7 @@ test('does not enter outside the $0.70–$0.72 band or without full visible dept
   f.stop();
 });
 
-test('a stop closes only that side and permits a later 50-share re-entry', () => {
+test('a stop closes only that side and sizes its recovery shares to the remaining loss plus $10', () => {
   const f = fixture();
   f.tick(WINDOW_START + 1_000, {
     UP: { bid: 0.69, ask: 0.70 },
@@ -138,9 +139,54 @@ test('a stop closes only that side and permits a later 50-share re-entry', () =>
   });
   const [reentry] = f.bot.accounts['5m'].positions;
   assert.equal(reentry.side, 'UP');
-  assert.equal(reentry.shares, 50);
+  assert.ok(Math.abs(reentry.shares - (20 / 0.29)) < 0.0001);
   assert.equal(reentry.entryType, 'RECOVERY');
+  assert.equal(reentry.recoveryTargetProfit, 20);
+  assert.ok(reentry.projectedSettlementProfit >= reentry.recoveryTargetProfit);
   assert.equal(f.bot.snapshot().currentWindow.entriesBySide.UP, 2);
+  f.stop();
+});
+
+test('recovery share sizing includes entry fees and grows when another stop increases the loss', () => {
+  const f = fixture();
+  f.market.feesEnabled = true;
+  f.market.feeSchedule = { rate: 0.02, exponent: 1 };
+  Object.assign(f.bot.accounts['5m'].recoveryBySide.UP, {
+    active: true,
+    netPnl: -10,
+    startedAt: WINDOW_START,
+    stopCount: 1,
+  });
+  f.tick(WINDOW_START + 1_000, { UP: { bid: 0.69, ask: 0.70 } });
+  const [firstRecovery] = f.bot.accounts['5m'].positions;
+  assert.equal(firstRecovery.shares, 67.6133);
+  assert.equal(firstRecovery.recoveryTargetProfit, 20);
+  assert.ok(firstRecovery.projectedSettlementProfit >= 20);
+
+  f.tick(WINDOW_START + 2_000, { UP: { bid: 0.50, ask: 0.51 } });
+  const recovery = f.bot.accounts['5m'].recoveryBySide.UP;
+  const nextTarget = recovery.targetNetPnl - recovery.netPnl;
+  assert.ok(nextTarget > 20);
+  f.tick(WINDOW_START + 3_000, { UP: { bid: 0.69, ask: 0.70 } });
+  const [secondRecovery] = f.bot.accounts['5m'].positions;
+  assert.ok(secondRecovery.shares > firstRecovery.shares);
+  assert.ok(secondRecovery.recoveryTargetProfit > firstRecovery.recoveryTargetProfit);
+  assert.ok(secondRecovery.projectedSettlementProfit >= nextTarget);
+  f.stop();
+});
+
+test('recovery waits for the complete calculated share size instead of partially entering', () => {
+  const f = fixture();
+  f.tick(WINDOW_START + 1_000, { UP: { bid: 0.69, ask: 0.70 } });
+  f.tick(WINDOW_START + 2_000, { UP: { bid: 0.50, ask: 0.51 } });
+  f.tick(WINDOW_START + 3_000, { UP: { bid: 0.70, ask: 0.71, size: 60 } });
+  assert.equal(f.bot.accounts['5m'].positions.length, 0);
+  assert.match(f.bot.records['5m'].status, /waiting for enough visible ask depth/i);
+
+  f.tick(WINDOW_START + 4_000, { UP: { bid: 0.70, ask: 0.71, size: 100 } });
+  const [recovery] = f.bot.accounts['5m'].positions;
+  assert.equal(recovery.entryType, 'RECOVERY');
+  assert.ok(recovery.shares > 60);
   f.stop();
 });
 
@@ -207,5 +253,28 @@ test('snapshot exposes per-side recovery, entry counts, and cutoff state', () =>
   assert.deepEqual(snapshot.currentWindow.entriesBySide, { UP: 0, DOWN: 0 });
   assert.equal(snapshot.currentWindow.sideStates.UP.status, 'MONITORING PRICE BAND');
   assert.equal(snapshot.accounts['5m'].recoveryBySide.DOWN.active, false);
+  assert.equal(snapshot.currentWindow.sideStates.DOWN.nextEntryShares, 50);
+  f.stop();
+});
+
+test('snapshot previews dynamic recovery shares from the qualifying ask ladder', () => {
+  const f = fixture();
+  Object.assign(f.bot.accounts['5m'].recoveryBySide.UP, {
+    active: true,
+    netPnl: -10,
+    startedAt: WINDOW_START,
+    stopCount: 1,
+  });
+  const quote = quoteFor(f.market, 'UP', WINDOW_START + 1_000, {
+    bid: 0.70,
+    ask: 0.71,
+    size: 1_000,
+  });
+  f.bot.records['5m'].quotes.UP = quote;
+  f.bot.syncDepth('UP', quote);
+
+  const side = f.bot.snapshot().currentWindow.sideStates.UP;
+  assert.equal(side.nextEntryShares, 68.9656);
+  assert.equal(side.nextEntrySizingStatus, 'Recovery size ready');
   f.stop();
 });

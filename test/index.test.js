@@ -17,6 +17,7 @@ const {
   PREVIOUS_ACTIVE_SUPERTREND_STRATEGY_ID,
   PREVIOUS_SUPERTREND_RESET_REQUEST_ID,
   PREVIOUS_SUPERTREND_STRATEGY_ID,
+  PREVIOUS_RECOVERY_RESET_REQUEST_ID,
   PREVIOUS_STRATEGY_ID,
   CONFIRMED_RESET_COUNTS,
   RESET_MODE,
@@ -160,6 +161,14 @@ const currentSupertrendLedger = () => ({
   },
 });
 
+const previousRecoveryLedger = () => {
+  const saved = currentSupertrendLedger();
+  saved.strategyVersion = 1;
+  saved.historyResetRequestId = PREVIOUS_RECOVERY_RESET_REQUEST_ID;
+  saved.ledgerReset.requestId = PREVIOUS_RECOVERY_RESET_REQUEST_ID;
+  return saved;
+};
+
 const marketData = { getBtcMarket: async () => null, getMarket: async () => null, resolvedWinner: () => null };
 const delay = (ms = 5) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -192,7 +201,7 @@ const write = async (directory, ledger) => fs.writeFile(path.join(directory, PAP
 
 test('active strategy is independent CLOB band trading with an approved archive reset', () => {
   assert.equal(STRATEGY.id, 'btc5m-clob-independent-070-recovery-cutoff-v1');
-  assert.equal(STRATEGY.version, 1);
+  assert.equal(STRATEGY.version, 2);
   assert.equal(STRATEGY.sharesPerEntry, 50);
   assert.equal(STRATEGY.entryPriceMin, 0.70);
   assert.equal(STRATEGY.entryPriceMax, 0.72);
@@ -200,7 +209,7 @@ test('active strategy is independent CLOB band trading with an approved archive 
   assert.equal(STRATEGY.entryCutoffMs, 270_000);
   assert.equal(STRATEGY.cutoffExitBid, 0.90);
   assert.equal(STRATEGY.recoveryProfitTargetUsd, 10);
-  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-independent-070-recovery-0430-reset-20261230-v1');
+  assert.equal(CLEAR_APPROVAL, 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1');
   assert.equal(PREVIOUS_SUPERTREND_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-flat300shares-reset-20261229-v9');
   assert.equal(PREVIOUS_SUPERTREND_STRATEGY_ID, 'btc5m-binance-10s-supertrend-v7');
   assert.equal(PREVIOUS_CURRENT_RESET_REQUEST_ID, 'polymarket-btc5m-supertrend-reverse-reset-20261229-v8');
@@ -251,6 +260,25 @@ test('startup deletes legacy shadow state while preserving the active paper ledg
   assert.equal(saved.ledgerReset.clearedShadowClosed, undefined);
   assert.equal(saved.ledgerReset.resetScope, undefined);
   assert.equal((await fs.readdir(directory)).some((name) => name.includes('.archive-')), false);
+}));
+
+test('approved recovery-sizing reset archives the previous live ledger and starts fresh', () => withDirectory(async (directory, boot) => {
+  const previous = previousRecoveryLedger();
+  await write(directory, previous);
+  const bot = await boot(CLEAR_APPROVAL);
+  assert.equal(bot.resetHold, null);
+  assert.equal(bot.accounts['5m'].initialCapital, 10_000);
+  assert.equal(bot.accounts['5m'].cash, 10_000);
+  assert.equal(bot.accounts['5m'].positions.length, 0);
+  assert.equal(bot.accounts['5m'].history.length, 0);
+  const current = await read(directory);
+  assert.equal(current.historyResetRequestId, CLEAR_APPROVAL);
+  assert.equal(current.ledgerReset.archivedClosed, previous.accounts['5m'].history.length);
+  assert.equal(current.ledgerReset.archivedOpen, previous.accounts['5m'].positions.length);
+  const archive = JSON.parse(await fs.readFile(path.join(directory, current.ledgerReset.archiveName), 'utf8'));
+  assert.equal(archive.historyResetRequestId, PREVIOUS_RECOVERY_RESET_REQUEST_ID);
+  assert.equal(archive.accounts['5m'].positions[0].id, 'active-open-position');
+  assert.equal(archive.accounts['5m'].history[0].id, 'active-closed-position');
 }));
 
 test('previous strategy ledger is held and untouched without the exact reset approval', () => withDirectory(async (directory, boot) => {

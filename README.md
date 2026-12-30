@@ -5,11 +5,11 @@ Paper only. The service does not sign or submit live orders and refuses to start
 ## Strategy
 
 - UP and DOWN are evaluated independently from live Polymarket CLOB books. The strategy does not use a BTC spot feed or directional indicator.
-- Buy exactly 50 shares on a side when its best ask is between `$0.70` and `$0.72`, inclusive. Require sufficient visible ask depth and enough paper cash for all 50 shares plus fees; do not record partial entries.
+- On a side without an active recovery cycle, buy exactly 50 shares when its best ask is between `$0.70` and `$0.72`, inclusive.
 - Each side can re-enter when it qualifies again, after its previous position on that side has closed.
 - Sell available visible bids when that position side's best bid reaches `$0.50` or lower.
 - At `4:30` elapsed in the five-minute window, stop new entries. Sell any open position whose best bid is below `$0.90`, regardless of profit or loss. Positions at or above `$0.90` remain for settlement, but the bot keeps checking and sells if the bid later falls below `$0.90`.
-- Track recovery separately for UP and DOWN. After a stop, count that side's realized P&L until the recovery cycle nets the stopped losses plus `$10`. Each entry remains 50 shares.
+- Track recovery separately for UP and DOWN. After a stop, size that side's next entry to cover its remaining stopped losses plus `$10` net if the position wins and settles at `$1.00`, accounting for estimated entry fees and the visible ask ladder. Later realized wins reduce the required recovery shares; further losses increase them. Require enough visible depth and paper cash for the entire calculated order; never partially enter. Recovery sizing does not guarantee the position will win or reach settlement.
 
 ## Dashboard and audit
 

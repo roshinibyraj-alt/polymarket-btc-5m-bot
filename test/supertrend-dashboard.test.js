@@ -22,11 +22,12 @@ test('mobile dashboard identifies the independent-side CLOB paper strategy', () 
   assert.doesNotMatch(html, /Supertrend|Binance|threeMinuteShadow|shadowChart/);
 });
 
-test('dashboard explains independent 50-share entries, recovery, and the 4:30 cutoff', () => {
+test('dashboard explains base entries, recovery shares, and the 4:30 cutoff', () => {
   assert.match(html, /ask is between \$0\.70 and \$0\.72 inclusive/);
-  assert.match(html, /Each entry is 50 shares/);
+  assert.match(html, /A side without an active recovery cycle buys 50 shares/);
+  assert.match(html, /Convert the remaining deficit plus the \$10 target into the recovery order's share count/);
   assert.match(html, /best bid reaches \$0\.50 or lower/);
-  assert.match(html, /stopped losses plus \$10 net/);
+  assert.match(html, /remaining stopped losses plus \$10 net/);
   assert.match(html, /At 4 minutes 30 seconds after window open/);
   assert.match(html, /regardless of profit or loss/);
   assert.match(html, /fall below \$0\.90/);

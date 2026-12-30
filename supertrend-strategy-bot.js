@@ -2,7 +2,8 @@
 
 const { CalibratedBot, quote } = require('./calibrated-bot');
 const STARTING_CAPITAL = 10_000;
-const RESET_REQUEST_ID = 'polymarket-btc5m-independent-070-recovery-0430-reset-20261230-v1';
+const RESET_REQUEST_ID = 'polymarket-btc5m-independent-070-recovery-sizing-reset-20261230-v1';
+const PREVIOUS_RECOVERY_RESET_REQUEST_ID = 'polymarket-btc5m-independent-070-recovery-0430-reset-20261230-v1';
 const PREVIOUS_SUPERTREND_RESET_REQUEST_ID = 'polymarket-btc5m-supertrend-flat300shares-reset-20261229-v9';
 const PREVIOUS_SUPERTREND_STRATEGY_ID = 'btc5m-binance-10s-supertrend-v7';
 const PREVIOUS_SUPERTREND_V3_STRATEGY_ID = 'btc5m-binance-1m-supertrend-v3';
@@ -29,9 +30,17 @@ const CUTOFF_EXIT_BID = 0.90;
 const RECOVERY_PROFIT_TARGET = 10;
 const EPS = 1e-7;
 
+function formatShares(value) {
+  const shares = Number(value);
+  if (!Number.isFinite(shares)) return '0';
+  return Math.abs(shares - Math.round(shares)) <= EPS
+    ? String(Math.round(shares))
+    : shares.toFixed(2);
+}
+
 const STRATEGY = Object.freeze({
   id: STRATEGY_ID,
-  version: 1,
+  version: 2,
   name: 'BTC 5m · Independent UP/DOWN recovery',
   mode: 'PAPER',
   liveTradingEnabled: false,
@@ -40,16 +49,18 @@ const STRATEGY = Object.freeze({
   windowDurationMs: WINDOW_MS,
   entryPriceMin: ENTRY_PRICE_MIN,
   entryPriceMax: ENTRY_PRICE_MAX,
+  baseSharesPerEntry: SHARES_PER_ENTRY,
   sharesPerEntry: SHARES_PER_ENTRY,
   stopLossBid: STOP_LOSS_BID,
   entryCutoffMs: ENTRY_CUTOFF_MS,
   cutoffExitBid: CUTOFF_EXIT_BID,
   recoveryProfitTargetUsd: RECOVERY_PROFIT_TARGET,
+  recoverySizing: 'Size recovery entries so a winning $1.00 settlement is projected to cover the side recovery deficit plus the $10 target, after estimated entry fees.',
   maxEntriesPerSidePerWindow: null,
   executionOrderType: 'PAPER_MARKET_FOK',
   exitOrderType: 'PAPER_MARKET_DEPTH',
   tokenPriceSource: 'Polymarket CLOB WebSocket best bids, asks, and visible depth',
-  entryRule: 'Monitor UP and DOWN independently from the start of each five-minute window. Buy exactly 50 shares of a side when its fresh best ask is within $0.70–$0.72 inclusive, requiring full visible ask depth and enough paper cash including fees. A stopped side may re-enter on later qualifying ticks; only one open position per side per window.',
+  entryRule: 'Monitor UP and DOWN independently from the start of each five-minute window. For a side without an active recovery cycle, buy exactly 50 shares when its fresh best ask is within $0.70–$0.72 inclusive. During that side’s recovery cycle, size the full order so a winning $1.00 settlement is projected to recover its remaining stopped losses plus $10 net after estimated entry fees. Require full visible ask depth and enough paper cash for the entire order.',
   exitRule: 'Sell all available shares when the side best bid reaches or falls below $0.50. At 4:30 elapsed, stop all new entries; from then until window end, sell any open position whose fresh best bid is below $0.90 regardless of P&L, while positions at or above $0.90 remain through official resolution. Recovery is tracked independently per side until its realized net from the recovery cycle reaches +$10.',
   warning: 'PAPER ONLY. CLOB price-band entries and simulated fills do not guarantee live execution or profit.',
 });
@@ -190,6 +201,55 @@ function planFixedShareBuy({
   };
 }
 
+function ceilShares(value) {
+  return Number((Math.ceil((value - EPS) * 10_000) / 10_000).toFixed(4));
+}
+
+function floorShares(value) {
+  return Math.floor((value + 1e-10) * 10_000) / 10_000;
+}
+
+function recoverySharesForSettlement({
+  quote: q,
+  availableDepth,
+  targetProfit,
+  fees,
+  maxPrice,
+}) {
+  if (!q || !Array.isArray(q.asks) || !Number.isFinite(targetProfit) || targetProfit <= EPS) {
+    return null;
+  }
+  let shares = 0;
+  let projectedProfit = 0;
+  for (const level of q.asks) {
+    const price = Number(level.price);
+    if (!Number.isFinite(price) || price <= 0 || price >= 1) continue;
+    if (price > maxPrice + EPS) break;
+    const available = floorShares(Number(availableDepth?.[level.price]?.available) || 0);
+    if (available <= EPS) continue;
+    const netProfitPerShare = 1 - price
+      - fees.rate * Math.pow(price * (1 - price), fees.exponent);
+    if (netProfitPerShare <= EPS) continue;
+    const remaining = targetProfit - projectedProfit;
+    let quantity = Math.min(available, ceilShares(remaining / netProfitPerShare));
+    if (quantity <= EPS) continue;
+    let fee = takerFee(quantity, price, fees);
+    let levelProfit = quantity * (1 - price) - fee;
+    for (let attempt = 0; projectedProfit + levelProfit < targetProfit - EPS
+      && quantity < available - EPS && attempt < 10; attempt += 1) {
+      quantity = Math.min(available, ceilShares(quantity + 0.0001));
+      fee = takerFee(quantity, price, fees);
+      levelProfit = quantity * (1 - price) - fee;
+    }
+    if (projectedProfit + levelProfit >= targetProfit - EPS) {
+      return Number((shares + quantity).toFixed(4));
+    }
+    shares += quantity;
+    projectedProfit += levelProfit;
+  }
+  return null;
+}
+
 function normalizeTrend(value) {
   return value === 'BUY' ? 'UP' : value === 'SELL' ? 'DOWN' : value;
 }
@@ -294,10 +354,13 @@ class SupertrendStrategyBot extends CalibratedBot {
 
   auditMessage(event) {
     if (event.type === 'BAND_ENTRY') {
-      return `Bought ${Number(event.shares).toFixed(0)} ${event.side} shares at ${Number(event.entryPrice).toFixed(3)} within the $0.70–$0.72 ask band.`;
+      const recovery = event.entryType === 'RECOVERY'
+        ? ` Recovery sizing targets +$${Number(event.recoveryTargetProfit).toFixed(2)} settlement profit.`
+        : '';
+      return `Bought ${formatShares(event.shares)} ${event.side} ${event.entryType === 'RECOVERY' ? 'recovery ' : ''}shares at ${Number(event.entryPrice).toFixed(3)} within the $0.70–$0.72 ask band.${recovery}`;
     }
     if (event.type === 'POSITION_EXIT') {
-      return `Sold ${Number(event.shares).toFixed(2)} ${event.side} shares (${event.reason}) at an average ${Number(event.exitPrice).toFixed(3)}; net P&L ${Number(event.pnl) >= 0 ? '+' : ''}$${Number(event.pnl).toFixed(2)}.`;
+      return `Sold ${formatShares(event.shares)} ${event.side} shares (${event.reason}) at an average ${Number(event.exitPrice).toFixed(3)}; net P&L ${Number(event.pnl) >= 0 ? '+' : ''}$${Number(event.pnl).toFixed(2)}.`;
     }
     if (event.type === 'RECOVERY_PROGRESS') {
       return `${event.side} recovery P&L is ${Number(event.netPnl) >= 0 ? '+' : ''}$${Number(event.netPnl).toFixed(2)} toward +$${RECOVERY_PROFIT_TARGET.toFixed(2)}.`;
@@ -400,7 +463,7 @@ class SupertrendStrategyBot extends CalibratedBot {
       if (q.bestAsk == null || q.bestAsk < ENTRY_PRICE_MIN - EPS
         || q.bestAsk > ENTRY_PRICE_MAX + EPS) continue;
       if (this.tryEntry(market, side, now, schedule)) continue;
-      waiting.push(`${side} full 50-share depth/cash`);
+      waiting.push(record.status || `${side} full entry-size depth/cash`);
     }
     if (waiting.length) {
       record.status = `Price band qualifies or awaits data: ${waiting.join(' · ')}.`;
@@ -418,19 +481,56 @@ class SupertrendStrategyBot extends CalibratedBot {
       record.status = 'Waiting for the market fee schedule.';
       return false;
     }
-    const plan = planFixedShareBuy({
+    const recovery = account.recoveryBySide?.[side];
+    const recoveryTargetProfit = recovery?.active
+      ? Math.max(0, Number(recovery.targetNetPnl) - Number(recovery.netPnl))
+      : 0;
+    let targetShares = SHARES_PER_ENTRY;
+    if (recovery?.active) {
+      targetShares = recoverySharesForSettlement({
+        quote: q,
+        availableDepth: this.tickState.depth[side]?.asks,
+        targetProfit: recoveryTargetProfit,
+        fees,
+        maxPrice: ENTRY_PRICE_MAX,
+      });
+      if (!Number.isFinite(targetShares) || targetShares <= EPS) {
+        record.status = `Recovery needs ${recoveryTargetProfit.toFixed(2)} net profit at settlement; waiting for enough visible ask depth within the entry band.`;
+        return false;
+      }
+    }
+    let plan = planFixedShareBuy({
       quote: q,
       availableDepth: this.tickState.depth[side]?.asks,
-      targetShares: SHARES_PER_ENTRY,
+      targetShares,
       fees,
       maxPrice: ENTRY_PRICE_MAX,
     });
+    if (plan && recovery?.active) {
+      let projectedSettlementProfit = plan.shares - plan.cost - plan.fees;
+      for (let attempt = 0; projectedSettlementProfit < recoveryTargetProfit - EPS
+        && attempt < 10; attempt += 1) {
+        targetShares = ceilShares(targetShares + 0.0001);
+        plan = planFixedShareBuy({
+          quote: q,
+          availableDepth: this.tickState.depth[side]?.asks,
+          targetShares,
+          fees,
+          maxPrice: ENTRY_PRICE_MAX,
+        });
+        if (!plan) break;
+        projectedSettlementProfit = plan.shares - plan.cost - plan.fees;
+      }
+      if (plan && projectedSettlementProfit < recoveryTargetProfit - EPS) plan = null;
+    }
     if (!plan) {
-      record.status = `Waiting for full visible ask depth to buy exactly ${SHARES_PER_ENTRY} ${side} shares within $${ENTRY_PRICE_MIN.toFixed(2)}–$${ENTRY_PRICE_MAX.toFixed(2)}.`;
+      record.status = recovery?.active
+        ? `Waiting for full visible ask depth to buy ${targetShares.toFixed(2)} recovery ${side} shares within the entry band.`
+        : `Waiting for full visible ask depth to buy exactly ${SHARES_PER_ENTRY} ${side} shares within $${ENTRY_PRICE_MIN.toFixed(2)}–$${ENTRY_PRICE_MAX.toFixed(2)}.`;
       return false;
     }
     if (plan.totalSpend > account.cash + EPS) {
-      record.status = `Insufficient paper cash for ${SHARES_PER_ENTRY} ${side} shares including fees.`;
+      record.status = `Insufficient paper cash for ${plan.shares.toFixed(2)} ${recovery?.active ? 'recovery ' : ''}${side} shares including fees.`;
       return false;
     }
     for (const fill of plan.fills) {
@@ -449,14 +549,18 @@ class SupertrendStrategyBot extends CalibratedBot {
       windowStart: Number(market.start),
       windowEnd: Number(market.end),
       status: 'OPEN',
-      entryType: account.recoveryBySide?.[side]?.active ? 'RECOVERY' : 'BAND_TRIGGER',
-      requestedShares: SHARES_PER_ENTRY,
+      entryType: recovery?.active ? 'RECOVERY' : 'BAND_TRIGGER',
+      requestedShares: targetShares,
       shares: plan.shares,
       initialShares: plan.shares,
       cost: plan.cost,
       initialCost: plan.cost,
       entryPrice: plan.entryPrice,
-      stakeMode: 'FLAT_SHARES',
+      stakeMode: recovery?.active ? 'RECOVERY_SHARES' : 'FLAT_SHARES',
+      recoveryTargetProfit: recovery?.active ? recoveryTargetProfit : null,
+      projectedSettlementProfit: recovery?.active
+        ? Number((plan.shares - plan.cost - plan.fees).toFixed(8))
+        : null,
       totalSpend: plan.totalSpend,
       feeRate: fees.rate,
       feeExponent: fees.exponent,
@@ -470,8 +574,8 @@ class SupertrendStrategyBot extends CalibratedBot {
       entryTick: {
         at: now,
         side,
-        requestedShares: SHARES_PER_ENTRY,
-        stakeMode: 'FLAT_SHARES',
+        requestedShares: targetShares,
+        stakeMode: recovery?.active ? 'RECOVERY_SHARES' : 'FLAT_SHARES',
         bestAsk: q.bestAsk,
         bestBid: q.bestBid,
         exchangeAt: q.exchangeAt,
@@ -490,25 +594,27 @@ class SupertrendStrategyBot extends CalibratedBot {
     schedule.entriesBySide[side] = Number(schedule.entriesBySide[side] || 0) + 1;
     schedule.lastEntrySide = side;
     schedule.lastEntryAt = now;
-    record.status = `Bought ${plan.shares.toFixed(0)} ${side} shares at average $${plan.entryPrice.toFixed(3)} · $${plan.totalSpend.toFixed(2)} including fees.`;
+    record.status = `Bought ${plan.shares.toFixed(2)} ${recovery?.active ? 'recovery ' : ''}${side} shares at average $${plan.entryPrice.toFixed(3)} · $${plan.totalSpend.toFixed(2)} including fees.`;
     this.audit(market.start, {
       type: 'BAND_ENTRY',
       entryType: position.entryType,
       at: now,
       side,
       shares: plan.shares,
-      requestedShares: SHARES_PER_ENTRY,
+      requestedShares: targetShares,
       entryPrice: plan.entryPrice,
       bestAsk: q.bestAsk,
       totalSpend: plan.totalSpend,
-      stakeMode: 'FLAT_SHARES',
+      stakeMode: position.stakeMode,
+      recoveryTargetProfit: position.recoveryTargetProfit,
+      projectedSettlementProfit: position.projectedSettlementProfit,
       fees: plan.fees,
       fills: plan.fills,
       entryBand: [ENTRY_PRICE_MIN, ENTRY_PRICE_MAX],
       lotId: position.id,
     });
     this.dirty = true;
-    this.log(`CLOB ${side} ask entered the $${ENTRY_PRICE_MIN.toFixed(2)}–$${ENTRY_PRICE_MAX.toFixed(2)} band: bought ${plan.shares.toFixed(0)} shares for $${plan.totalSpend.toFixed(2)} including fees in PAPER mode.`);
+    this.log(`CLOB ${side} ask entered the $${ENTRY_PRICE_MIN.toFixed(2)}–$${ENTRY_PRICE_MAX.toFixed(2)} band: bought ${plan.shares.toFixed(2)} ${recovery?.active ? 'recovery ' : ''}shares for $${plan.totalSpend.toFixed(2)} including fees in PAPER mode.`);
     return true;
   }
 
@@ -643,7 +749,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         pnl: position.pnl,
         lotId: position.id,
       });
-      this.log(`${position.side} position exited (${reason}) for ${position.initialShares.toFixed(0)} shares: ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`);
+      this.log(`${position.side} position exited (${reason}) for ${formatShares(position.initialShares)} shares: ${position.pnl >= 0 ? '+' : ''}$${position.pnl.toFixed(2)} net.`);
     } else {
       record.status = `${position.exitReasonPending} exit pending · ${position.shares.toFixed(2)} shares remain for fresh bid depth.`;
     }
@@ -800,6 +906,33 @@ class SupertrendStrategyBot extends CalibratedBot {
       const position = positions.find((item) =>
         Number(item.windowStart) === Number(market?.start) && item.side === side) || null;
       const recovery = recoveryBySide[side];
+      let nextEntryShares = SHARES_PER_ENTRY;
+      let nextEntrySizingStatus = 'Base entry size';
+      if (recovery.active) {
+        nextEntryShares = null;
+        if (position) {
+          nextEntrySizingStatus = 'Recalculated after this position closes';
+        } else if (!fresh || quote.bestAsk == null) {
+          nextEntrySizingStatus = 'Waiting for a fresh CLOB quote';
+        } else if (quote.bestAsk < ENTRY_PRICE_MIN - EPS
+          || quote.bestAsk > ENTRY_PRICE_MAX + EPS) {
+          nextEntrySizingStatus = 'Calculated when ask enters the band';
+        } else {
+          const fees = feeSchedule(market);
+          nextEntryShares = fees ? recoverySharesForSettlement({
+            quote,
+            availableDepth: this.tickState.depth[side]?.asks,
+            targetProfit: recovery.remainingToTarget,
+            fees,
+            maxPrice: ENTRY_PRICE_MAX,
+          }) : null;
+          nextEntrySizingStatus = !fees
+            ? 'Waiting for the fee schedule'
+            : nextEntryShares
+              ? 'Recovery size ready'
+              : 'Waiting for enough visible depth';
+        }
+      }
       let status = 'MONITORING PRICE BAND';
       if (position?.exitTriggeredAt) status = `${position.exitReasonPending} EXIT PENDING`;
       else if (position && cutoffReached && fresh && quote.bestBid >= CUTOFF_EXIT_BID - EPS) {
@@ -820,6 +953,8 @@ class SupertrendStrategyBot extends CalibratedBot {
         entriesThisWindow: Number(schedule?.entriesBySide?.[side]) || 0,
         openPositionId: position?.id || null,
         recovery,
+        nextEntryShares,
+        nextEntrySizingStatus,
       }];
     }));
     const windowEntries = (schedule?.audit || []).filter((event) => event.type === 'BAND_ENTRY');
@@ -842,6 +977,7 @@ class SupertrendStrategyBot extends CalibratedBot {
         entryCutoffMs: ENTRY_CUTOFF_MS,
         secondsUntilCutoff: Math.max(0, Math.ceil((ENTRY_CUTOFF_MS - elapsedMs) / 1000)),
         status: record.status,
+        baseSharesPerEntry: SHARES_PER_ENTRY,
         sharesPerEntry: SHARES_PER_ENTRY,
         entryPriceMin: ENTRY_PRICE_MIN,
         entryPriceMax: ENTRY_PRICE_MAX,
@@ -870,6 +1006,7 @@ class SupertrendStrategyBot extends CalibratedBot {
 SupertrendStrategyBot.STRATEGY = STRATEGY;
 SupertrendStrategyBot.STARTING_CAPITAL = STARTING_CAPITAL;
 SupertrendStrategyBot.RESET_REQUEST_ID = RESET_REQUEST_ID;
+SupertrendStrategyBot.PREVIOUS_RECOVERY_RESET_REQUEST_ID = PREVIOUS_RECOVERY_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_SUPERTREND_RESET_REQUEST_ID = PREVIOUS_SUPERTREND_RESET_REQUEST_ID;
 SupertrendStrategyBot.PREVIOUS_SUPERTREND_STRATEGY_ID = PREVIOUS_SUPERTREND_STRATEGY_ID;
 SupertrendStrategyBot.PREVIOUS_CURRENT_RESET_REQUEST_ID = PREVIOUS_CURRENT_RESET_REQUEST_ID;
