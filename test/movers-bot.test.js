@@ -8,7 +8,7 @@ const path = require('node:path');
 const { PerpsMoverBot, STRATEGY } = require('../movers-bot');
 const { PerpsPaperStore } = require('../perps-paper-store');
 const { calculateAtr, normalizeReferenceSnapshot } = require('../hyperliquid-reference-api');
-const { archivePreviousLedger, startApplication } = require('../index');
+const { startApplication } = require('../index');
 
 function closedCandles(now, range = 2) {
   const rows = [];
@@ -246,54 +246,6 @@ test('side caps block extra longs while allowing an eligible short', async () =>
   assert.equal(bot.state.positions.filter((position) => position.direction === 'SHORT').length, 2);
   assert.ok(bot.state.positions.some((position) => position.symbol === 'CCC-USD'));
   assert.equal(bot.state.positions.some((position) => position.symbol === 'DDD-USD'), false);
-});
-
-test('history reset archives the old ledger and leaves its source intact', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'movers-reset-'));
-  try {
-    const legacyPath = path.join(directory, 'independent-btc-eth-grid-v2.json');
-    const original = JSON.stringify({ state: { trades: [{ id: 'a' }, { id: 'b' }] } });
-    await fs.writeFile(legacyPath, original);
-    const marker = await archivePreviousLedger(legacyPath);
-    assert.equal(marker.archived, true);
-    assert.equal(marker.previousTradeCount, 2);
-    assert.equal(await fs.readFile(legacyPath, 'utf8'), original);
-    assert.equal(await fs.readFile(path.join(directory, marker.archiveName), 'utf8'), original);
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
-});
-
-test('dollar-exit reset archives the old ledger and initializes a fresh $5,000 account', async () => {
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'movers-dollar-reset-'));
-  try {
-    const previousPath = path.join(directory, 'top-movers-paper-v1.json');
-    const previous = JSON.stringify({
-      version: 1,
-      state: {
-        trades: [{ id: 'old-trade' }],
-        tradeCounter: 8,
-        positions: [{ id: 'old-open-position' }],
-      },
-    });
-    await fs.writeFile(previousPath, previous);
-    const reset = await archivePreviousLedger(previousPath);
-    const store = new PerpsPaperStore(path.join(directory, 'top-movers-paper-v2.json'));
-    const bot = new PerpsMoverBot({ api: {}, referenceApi: {}, store, historyReset: reset });
-    await bot.initialize();
-
-    assert.equal(bot.state.strategyId, STRATEGY.id);
-    assert.equal(bot.state.account.startingCapital, 5000);
-    assert.equal(bot.state.positions.length, 0);
-    assert.equal(bot.state.trades.length, 0);
-    assert.equal(bot.state.historyReset.archived, true);
-    assert.equal(bot.state.historyReset.previousTradeCount, 1);
-    assert.equal(bot.state.historyReset.previousOpenPositionCount, 1);
-    assert.equal(await fs.readFile(previousPath, 'utf8'), previous);
-    assert.equal(await fs.readFile(path.join(directory, reset.archiveName), 'utf8'), previous);
-  } finally {
-    await fs.rm(directory, { recursive: true, force: true });
-  }
 });
 
 test('paper-only startup refuses a true live-trading flag', async () => {

@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-supertrend-paper",
+  "name": "polymarket-btc-15m-entry-zone-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 5-minute strategy with independent UP/DOWN CLOB entries, loss-based recovery sizing, and a late-window cutoff.",
+  "description": "Paper-only BTC 15-minute entry-zone strategy.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",
