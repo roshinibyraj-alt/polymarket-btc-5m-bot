@@ -46,7 +46,7 @@ const STRATEGY = Object.freeze({
   entryDelayMs: ENTRY_DELAY_MS,
   entryIntervalMs: ENTRY_INTERVAL_MS,
   entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
-  entryRule: 'Starting at 3:00 elapsed, check both best asks every 15 seconds through 4:45. Buy 300 shares of the cheaper side only when its best ask is strictly above $0.20 and below $0.40. Enter immediately against visible asks; a thin book can result in a partial fill or an average fill above $0.40.',
+  entryRule: 'Starting at 3:00 elapsed, open a new signal block every 15 seconds through 4:45. Keep each block active until the next block starts; buy 300 shares of the cheaper side immediately if its best ask enters the strict $0.20–$0.40 band during that block. A thin book can result in a partial fill or an average fill above $0.40.',
   exitRule: 'No take-profit or stop-loss. Hold filled shares to official market resolution, where a winning share pays $1 and a losing share pays $0. Estimated Polymarket taker fees apply to buys.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -140,6 +140,10 @@ class BtcEntryZoneBot extends MarketBot {
         status: 'WAITING_FOR_MARKET',
         closedAt: null,
         lastEntrySlotIndex: -1,
+        entrySlotSemanticsVersion: 2,
+        activeEntrySlotIndex: null,
+        activeEntrySlotStatus: null,
+        activeEntrySlotReason: null,
         entryCount: 0,
         entries: [],
       };
@@ -266,33 +270,79 @@ class BtcEntryZoneBot extends MarketBot {
 
   tryScheduledEntry(window, now) {
     const slot = this.entrySlotAt(now, window);
-    if (!slot || slot.index <= Number(window.lastEntrySlotIndex ?? -1)) return;
-    window.lastEntrySlotIndex = slot.index;
-    this.dirty = true;
-    if (now - slot.triggerAt >= ENTRY_INTERVAL_MS) {
-      this.log('ENTRY_SLOT_SKIPPED_LATE', { slotIndex: slot.index, triggerAt: slot.triggerAt });
-      return;
+    if (!slot) return;
+
+    const slotHasPosition = (index) => this.state.positions.some((position) =>
+      Number(position.windowStart) === Number(window.start) && Number(position.triggerSlotIndex) === index);
+    let activeIndex = Number.isInteger(window.activeEntrySlotIndex) ? window.activeEntrySlotIndex : null;
+    const lastCompleted = Number(window.lastEntrySlotIndex ?? -1);
+
+    if (activeIndex !== null && activeIndex < slot.index) {
+      if (window.activeEntrySlotStatus === 'WAITING') {
+        this.log('ENTRY_SLOT_EXPIRED', {
+          slotIndex: activeIndex,
+          expiresAt: window.start + ENTRY_DELAY_MS + (activeIndex + 1) * ENTRY_INTERVAL_MS,
+          reason: window.activeEntrySlotReason || 'The cheaper best ask did not enter the price band before this block ended.',
+        });
+      }
+      window.lastEntrySlotIndex = Math.max(lastCompleted, activeIndex);
+      window.activeEntrySlotIndex = null;
+      window.activeEntrySlotStatus = null;
+      window.activeEntrySlotReason = null;
+      this.dirty = true;
+      activeIndex = null;
     }
+
+    if (activeIndex === null) {
+      const last = Number(window.lastEntrySlotIndex ?? -1);
+      const legacyOpenCurrentSlot = window.entrySlotSemanticsVersion !== 2
+        && slot.index === last && !slotHasPosition(slot.index);
+      if (slot.index < last || (slot.index === last && !legacyOpenCurrentSlot)) return;
+
+      window.entrySlotSemanticsVersion = 2;
+      window.activeEntrySlotIndex = slot.index;
+      window.activeEntrySlotStatus = slotHasPosition(slot.index) ? 'FILLED' : 'WAITING';
+      window.activeEntrySlotReason = null;
+      this.dirty = true;
+      if (window.activeEntrySlotStatus === 'FILLED') {
+        window.lastEntrySlotIndex = Math.max(last, slot.index);
+        return;
+      }
+      this.log('ENTRY_SLOT_ARMED', {
+        slotIndex: slot.index,
+        startsAt: slot.triggerAt,
+        expiresAt: slot.triggerAt + ENTRY_INTERVAL_MS,
+      });
+    }
+
+    if (window.activeEntrySlotIndex !== slot.index || window.activeEntrySlotStatus !== 'WAITING') return;
+    const waitForNextQuote = (reason, detail = {}) => {
+      if (window.activeEntrySlotReason === reason) return;
+      window.activeEntrySlotReason = reason;
+      this.log('ENTRY_SLOT_WAITING', { slotIndex: slot.index, reason, ...detail });
+    };
+
     const selection = this.selectCheapSide(now);
     if (selection.reason) {
-      this.log('ENTRY_SKIPPED', { slotIndex: slot.index, reason: selection.reason });
+      waitForNextQuote(selection.reason, { side: selection.side, observedAsk: selection.ask });
       return;
     }
     const { side, ask } = selection;
     const execution = this.planMarketBuy(side, ask, now);
     if (execution.reason) {
-      this.log('ENTRY_SKIPPED', { side, observedAsk: ask, slotIndex: slot.index, reason: execution.reason });
+      waitForNextQuote(execution.reason, { side, observedAsk: ask });
       return;
     }
     const account = this.state.account;
     if (account.cash + EPS < execution.gross + execution.fee) {
-      this.log('ENTRY_SKIPPED', {
-        side, observedAsk: ask, slotIndex: slot.index,
-        reason: 'Paper cash could not cover the visible market buy and fees.',
-      });
+      waitForNextQuote('Paper cash could not cover the visible market buy and fees.', { side, observedAsk: ask });
       return;
     }
     const positionId = `${window.start}-${slot.index}-${side}`;
+    window.lastEntrySlotIndex = Math.max(Number(window.lastEntrySlotIndex ?? -1), slot.index);
+    window.activeEntrySlotStatus = 'FILLED';
+    window.activeEntrySlotReason = null;
+    this.dirty = true;
     window.entries.push(positionId);
     window.entryCount = window.entries.length;
     account.cash = round(account.cash - execution.gross - execution.fee);
@@ -373,6 +423,19 @@ class BtcEntryZoneBot extends MarketBot {
   finishExpiredWindows(now) {
     for (const window of this.state.windows) {
       if (window.closedAt || now < window.end) continue;
+      if (window.activeEntrySlotStatus === 'WAITING') {
+        this.log('ENTRY_SLOT_EXPIRED', {
+          slotIndex: window.activeEntrySlotIndex,
+          expiresAt: window.end,
+          reason: window.activeEntrySlotReason || 'The cheaper best ask did not enter the price band before the window ended.',
+        });
+        window.lastEntrySlotIndex = Math.max(
+          Number(window.lastEntrySlotIndex ?? -1),
+          Number(window.activeEntrySlotIndex ?? -1),
+        );
+        window.activeEntrySlotStatus = 'EXPIRED';
+        window.activeEntrySlotReason = null;
+      }
       for (const position of this.state.positions) {
         if (position.windowStart === window.start && position.status === 'OPEN') {
           position.status = 'PENDING_RESOLUTION';
@@ -423,14 +486,16 @@ class BtcEntryZoneBot extends MarketBot {
       return `First cheap-side check in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
     }
     if (now >= window.end) return 'Entry window ended; open positions wait for market resolution.';
-    const elapsed = now - window.start;
-    const nextSlot = Math.floor((elapsed - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS) + 1;
-    if (nextSlot >= ENTRY_SLOTS_PER_WINDOW) {
-      return `${window.entryCount || 0} entries this window; no more checks before resolution.`;
+    const slot = this.entrySlotAt(now, window);
+    if (!slot) {
+      return `${window.entryCount || 0} entries this window; no more entry blocks before resolution.`;
     }
-    const nextCheckAt = window.start + ENTRY_DELAY_MS + nextSlot * ENTRY_INTERVAL_MS;
-    const remaining = Math.max(0, Math.ceil((nextCheckAt - now) / 1000));
-    return `${window.entryCount || 0} entries this window; checking the cheaper ask every 15s. Next check in ${remaining}s.`;
+    const expiresAt = slot.triggerAt + ENTRY_INTERVAL_MS;
+    const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
+    if (window.activeEntrySlotIndex === slot.index && window.activeEntrySlotStatus === 'WAITING') {
+      return `${window.entryCount || 0} entries this window; this signal stays active for ${remaining}s.`;
+    }
+    return `${window.entryCount || 0} entries this window; next signal block in ${remaining}s.`;
   }
 
   snapshot(now = this.now()) {

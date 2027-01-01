@@ -54,7 +54,8 @@ test('dashboard states the five-minute scheduled cheap-side rules', async (t) =>
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
-  for (const text of [/BTC 5-minute cheap-side bot/, /PAPER ONLY/, /3:00/, /every 15 seconds through 4:45/,
+  for (const text of [/BTC 5-minute cheap-side bot/, /PAPER ONLY/, /3:00/, /15s blocks through 4:45/,
+    /each 15-second signal block stays active until the next block begins/,
     /strictly above \$0\.20 and below \$0\.40/, /partial fill/, /no take-profit or stop-loss/,
     /Open position/, /Recent trades/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));

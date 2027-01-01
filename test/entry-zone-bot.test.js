@@ -99,6 +99,37 @@ test('uses only the cheaper best ask and skips a tie or either strict price boun
   }
 });
 
+test('keeps a signal active until the next 15-second boundary and buys when the ask enters the band', async () => {
+  const f = await fixture();
+  f.quoteBoth(180_000, book(0.45), book(0.55));
+  assert.equal(f.bot.snapshot().positions.length, 0);
+  assert.equal(f.bot.currentWindow.activeEntrySlotStatus, 'WAITING');
+
+  f.quoteBoth(187_500, book(0.39), book(0.55));
+  let state = f.bot.snapshot();
+  assert.equal(state.positions.length, 1);
+  assert.equal(state.positions[0].triggerSlotIndex, 0);
+  assert.equal(state.positions[0].side, 'UP');
+
+  f.quoteBoth(194_999, book(0.38), book(0.55));
+  assert.equal(f.bot.snapshot().positions.length, 1, 'one entry maximum within a block');
+});
+
+test('expires an untriggered signal at the boundary and arms the next block', async () => {
+  const f = await fixture();
+  f.quoteBoth(180_000, book(0.45), book(0.55));
+  f.quoteBoth(194_999, book(0.45), book(0.55));
+  assert.equal(f.bot.snapshot().positions.length, 0);
+
+  f.quoteBoth(195_000, book(0.45), book(0.55));
+  assert.equal(f.bot.currentWindow.lastEntrySlotIndex, 0);
+  assert.equal(f.bot.currentWindow.activeEntrySlotIndex, 1);
+  f.quoteBoth(202_000, book(0.39), book(0.55));
+  const state = f.bot.snapshot();
+  assert.equal(state.positions.length, 1);
+  assert.equal(state.positions[0].triggerSlotIndex, 1);
+});
+
 test('places one market buy per 15-second slot, through the final 4:45 check', async () => {
   const f = await fixture();
   f.quoteBoth(180_000, book(0.30, 5000), book(0.40));
@@ -114,6 +145,41 @@ test('places one market buy per 15-second slot, through the final 4:45 check', a
   assert.equal(state.currentWindow.entryCount, 8);
   f.quoteBoth(300_000, book(0.30), book(0.40));
   assert.equal(f.bot.snapshot().positions.length, 8);
+});
+
+test('restores an armed signal and can fill it later in the same block', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cheap-side-armed-slot-'));
+  const store = new PaperLedgerStore(path.join(directory, 'ledger.json'));
+  let clock = START + 1000;
+  let upBook = book(0.45);
+  const marketData = {
+    getBtcMarket: async (start, windowMs) => ({
+      id: `m-${start}`, start, end: start + windowMs, title: 'BTC 5m',
+      tokens: { UP: 'u', DOWN: 'd' },
+    }),
+    getBook: async (token) => token === 'u' ? upBook : book(0.55),
+    getMarket: async (id) => ({ id }),
+    resolvedWinner: () => null,
+  };
+  const first = new Bot({ now: () => clock, marketData, store });
+  first.log = () => {};
+  await first.initialize();
+  await first.tick(clock);
+  clock = START + 180_000;
+  first.applyBook('UP', upBook, clock);
+  first.applyBook('DOWN', book(0.55), clock);
+  first.evaluate(clock);
+  await first.persist();
+
+  clock = START + 187_500;
+  upBook = book(0.39);
+  const restored = new Bot({ now: () => clock, marketData, store });
+  restored.log = () => {};
+  await restored.initialize();
+  await restored.tick(clock);
+  assert.equal(restored.snapshot().positions.length, 1);
+  assert.equal(restored.snapshot().positions[0].triggerSlotIndex, 0);
+  await fs.rm(directory, { recursive: true, force: true });
 });
 
 test('restoring the ledger does not repeat a slot already bought', async () => {
