@@ -924,6 +924,7 @@ class BtcEntryZoneBot extends MarketBot {
       historyResetId: this.state.historyResetId,
       priceSource: 'POLYMARKET_CLOB',
       marketFeed: { ...this.state.marketFeed },
+      btcFeed: this.btcFeed?.snapshot?.() ?? null,
       currentWindow: window ? {
         start: window.start,
         end: window.end,

@@ -147,11 +147,15 @@
     $('title').textContent = w?.marketTitle || 'Waiting for market';
     $('status').textContent = w ? `${Math.floor(w.secondsRemaining / 60)}m ${w.secondsRemaining % 60}s left · ${state.statusMessage}` : state.statusMessage;
     const check = w?.btcCheck;
+    const feed = state.btcFeed;
+    const feedStatus = feed
+      ? `Coinbase ${feed.status || 'unknown'} · last trade ${num(feed.lastTradeAgeMs) ? `${Math.ceil(feed.lastTradeAgeMs / 1000)}s ago` : 'not received'}`
+      : 'Coinbase feed status unavailable';
     $('btcCheck').textContent = check
-      ? `${check.message || check.status} · opening ref ${price(w?.openingReference?.price)} · BTC ${price(check.currentBtcPrice)} · from ref ${bps(check.distanceFromReferenceBps)} · 120s ${bps(check.momentum120sBps)} · confirms ${check.confirmationCount ?? 0}/${check.requiredConfirmations ?? 2}`
+      ? `${check.message || check.status} · ${feedStatus} · opening ref ${price(w?.openingReference?.price)} · BTC ${price(check.currentBtcPrice)} · from ref ${bps(check.distanceFromReferenceBps)} · 120s ${bps(check.momentum120sBps)} · confirms ${check.confirmationCount ?? 0}/${check.requiredConfirmations ?? 2}`
       : w?.openingReference
-        ? `Opening reference ${price(w.openingReference.price)} captured · BTC confirmation checks begin at 3:00.`
-        : `BTC opening reference: ${w?.openingReferenceStatus || 'waiting'}.`;
+        ? `Opening reference ${price(w.openingReference.price)} captured · ${feedStatus} · BTC confirmation checks begin at 3:00.`
+        : `BTC opening reference: ${w?.openingReferenceStatus || 'waiting'} · ${feedStatus}.`;
     for (const side of ['UP', 'DOWN']) {
       const q = w?.quotes?.[side] || {};
       $(side.toLowerCase()).textContent = `${price(q.bestBid)} / ${price(q.bestAsk)}`;

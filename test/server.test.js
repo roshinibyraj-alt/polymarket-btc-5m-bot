@@ -92,6 +92,7 @@ test('dashboard renders settled equity history and drawdown from its peak', asyn
         requiredConfirmations: 2,
       },
     },
+    btcFeed: { status: 'CONNECTED', lastTradeAgeMs: 1200 },
     strategy: { maxFilledEntriesPerWindow: 3 },
     positions: [],
     trades: [],
@@ -130,6 +131,7 @@ test('dashboard renders settled equity history and drawdown from its peak', asyn
   const dashboard = elements.get('strategy').innerHTML;
   assert.match(elements.get('btcCheck').textContent, /BTC UP confirmed/);
   assert.match(elements.get('btcCheck').textContent, /120s \+8\.0 bps/);
+  assert.match(elements.get('btcCheck').textContent, /Coinbase CONNECTED · last trade 2s ago/);
   assert.match(dashboard, /Drawdown from peak/);
   assert.match(dashboard, /\$75\.00/);
   assert.match(dashboard, /peak \$12,303\.61/);
