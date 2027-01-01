@@ -26,6 +26,20 @@ test('requires a trade before the start and a fresh latest trade', () => {
   assert.equal(feed.twapAt(100_000, 60_000).price, 12);
 });
 
+test('returns a fresh historical price at or before a requested time', () => {
+  const feed = new CoinbaseTwapFeed({ now: () => 200_000 });
+  feed.recordTrade(50_000, 75_000, 'older');
+  feed.recordTrade(50_100, 100_000, 'newer');
+
+  assert.deepEqual(feed.priceAtOrBefore(80_000, 5000), {
+    price: 50_000, at: 75_000, ageMs: 5000,
+  });
+  assert.equal(feed.priceAtOrBefore(81_000, 5000), null);
+  assert.deepEqual(feed.priceAtOrBefore(105_000), {
+    price: 50_100, at: 100_000, ageMs: 5000,
+  });
+});
+
 test('rejects invalid, duplicate, and out-of-order exchange trades', () => {
   const feed = new CoinbaseTwapFeed({ now: () => 100_000 });
   assert.equal(feed.recordTrade(0, 1), false);

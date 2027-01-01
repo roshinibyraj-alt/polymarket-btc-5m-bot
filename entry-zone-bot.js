@@ -1,6 +1,6 @@
 'use strict';
 
-// Paper-only BTC five-minute scheduled opposite-cheap-side strategy.
+// Paper-only BTC five-minute scheduled BTC-confirmed side strategy.
 const { MarketBot } = require('./market-bot');
 
 const FALLBACK_TAKER_FEE_RATE = 0.05;
@@ -34,12 +34,18 @@ const MAX_POSITIONS = 500;
 const MAX_EQUITY_POINTS = MAX_TRADES + 1;
 const MAX_FILLED_ENTRIES_PER_WINDOW = 3;
 const ENTRY_SLOTS_PER_WINDOW = (WINDOW_MS - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS;
+const BTC_MOMENTUM_WINDOW_MS = 120_000;
+const BTC_MAX_SAMPLE_AGE_MS = 5000;
+const BTC_MIN_CONFIRMATION_BPS = 5;
+const BTC_CONFIRMATION_SLOTS = 2;
+const OPEN_REFERENCE_CAPTURE_WINDOW_MS = 60_000;
+const OPEN_REFERENCE_RETRY_MS = 5000;
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc5m-opposite-cheap-side-15s-paper-v2',
-  name: 'BTC 5m · opposite cheap-side buys',
+  id: 'polymarket-btc5m-btc-confirmed-side-15s-paper-v3',
+  name: 'BTC 5m · BTC-confirmed cheap-side entries',
   mode: 'PAPER ONLY',
-  signalSource: 'Polymarket CLOB UP/DOWN best asks',
+  signalSource: 'Polymarket CLOB signal + BTC/USD reference and momentum',
   orderType: 'PAPER_TAKER_MARKET',
   shares: SHARES,
   startingCapital: STARTING_CAPITAL,
@@ -49,7 +55,11 @@ const STRATEGY = Object.freeze({
   entryIntervalMs: ENTRY_INTERVAL_MS,
   entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
   maxFilledEntriesPerWindow: MAX_FILLED_ENTRIES_PER_WINDOW,
-  entryRule: 'Starting at 3:00 elapsed, open a new signal block every 15 seconds through 4:45. Keep each block active until the next block starts; when the cheaper side best ask enters the strict $0.20–$0.40 band, immediately buy 300 shares of the opposite side. Allow at most three filled entries per window; missed signals do not count, and a partial fill counts as one entry. A thin book can result in a partial fill or an average fill above $0.40.',
+  btcPriceSource: 'Coinbase BTC-USD trades compared with Polymarket Chainlink opening reference',
+  btcMomentumWindowMs: BTC_MOMENTUM_WINDOW_MS,
+  btcMinimumConfirmationBps: BTC_MIN_CONFIRMATION_BPS,
+  consecutiveConfirmationSlots: BTC_CONFIRMATION_SLOTS,
+  entryRule: 'Starting at 3:00 elapsed, open a signal block every 15 seconds through 4:45. A cheaper UP/DOWN ask strictly between $0.20 and $0.40 arms the block. Buy 300 shares of the side indicated by BTC only when Coinbase BTC-USD is at least 5 bps from the official Chainlink opening reference and its rolling 120-second move is at least 5 bps in the same direction. Require the same BTC side on two consecutive 15-second signal blocks. If BTC confirms the cheap signal, buy the signalled side; if BTC confirms the opposite side, buy the opposite. Skip flat, conflicting, stale, or unconfirmed signals. Allow at most three filled entries per window.',
   exitRule: 'No take-profit or stop-loss. Hold filled shares to official market resolution, where a winning share pays $1 and a losing share pays $0. Estimated Polymarket taker fees apply to buys.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -78,7 +88,7 @@ function createState(now) {
   return {
     schemaVersion: 1,
     strategyId: STRATEGY.id,
-    historyResetId: 'btc5m-opposite-cheap-side-reset-20270101-v1',
+    historyResetId: 'btc5m-btc-confirmed-side-reset-20270102-v1',
     createdAt: now,
     updatedAt: now,
     status: 'running',
@@ -103,6 +113,7 @@ class BtcEntryZoneBot extends MarketBot {
   constructor(options = {}) {
     super({ ...options, windowMs: WINDOW_MS, pollIntervalMs: options.pollIntervalMs || 500 });
     this.state = createState(this.now());
+    this.btcFeed = options.btcFeed || null;
     this.dirty = true;
   }
 
@@ -120,6 +131,60 @@ class BtcEntryZoneBot extends MarketBot {
     this.ensureEquityHistory();
     await this.persist();
     return this;
+  }
+
+  async discoverMarket(window, now) {
+    await super.discoverMarket(window, now);
+    if (!window.marketId || Number(this.market?.start) !== Number(window.start)
+      || window.openingReference
+      || window.openingReferenceStatus === 'UNAVAILABLE') return;
+
+    if (now > Number(window.start) + OPEN_REFERENCE_CAPTURE_WINDOW_MS) {
+      if (window.openingReferenceStatus !== 'UNAVAILABLE') {
+        window.openingReferenceStatus = 'UNAVAILABLE';
+        window.openingReferenceError = 'The official BTC opening reference was not captured within the first minute.';
+        window.sideConfirmation = null;
+        this.dirty = true;
+      }
+      return;
+    }
+    if (now < Number(window.nextOpeningReferenceAttemptAt || 0)) return;
+    window.nextOpeningReferenceAttemptAt = now + OPEN_REFERENCE_RETRY_MS;
+
+    if (typeof this.marketData.getBtcPriceToBeat !== 'function') {
+      window.openingReferenceStatus = 'UNAVAILABLE';
+      window.openingReferenceError = 'The market data source does not provide an official BTC opening reference.';
+      window.sideConfirmation = null;
+      this.dirty = true;
+      return;
+    }
+    try {
+      const reference = await this.marketData.getBtcPriceToBeat(this.market, now);
+      const price = Number(reference?.price);
+      const referenceTimestamp = Number(reference?.referenceTimestamp);
+      if (!(price > 0) || !Number.isFinite(referenceTimestamp)
+        || referenceTimestamp !== Number(window.start)) {
+        throw new Error('The returned BTC reference does not match this market window.');
+      }
+      window.openingReference = {
+        price,
+        at: Number(reference.at) || now,
+        referenceTimestamp,
+        source: reference.source || 'POLYMARKET_CHAINLINK_OPEN_REFERENCE',
+      };
+      window.openingReferenceStatus = 'READY';
+      window.openingReferenceError = null;
+      this.dirty = true;
+      this.log('BTC_REFERENCE_CAPTURED', {
+        windowStart: window.start,
+        price,
+        source: window.openingReference.source,
+      });
+    } catch (error) {
+      window.openingReferenceStatus = 'WAITING';
+      window.openingReferenceError = error?.message || 'Could not capture the official BTC opening reference.';
+      this.dirty = true;
+    }
   }
 
   ensureEquityHistory() {
@@ -247,6 +312,12 @@ class BtcEntryZoneBot extends MarketBot {
         activeEntrySlotReason: null,
         entryCount: 0,
         entries: [],
+        openingReference: null,
+        openingReferenceStatus: 'WAITING',
+        openingReferenceError: null,
+        nextOpeningReferenceAttemptAt: 0,
+        sideConfirmation: null,
+        btcCheck: null,
       };
       this.state.windows.push(window);
       this.state.windows = this.state.windows.slice(-MAX_WINDOWS);
@@ -298,7 +369,7 @@ class BtcEntryZoneBot extends MarketBot {
     );
   }
 
-  selectOppositeSideForCheapSignal(now) {
+  selectCheapSideSignal(now) {
     const up = this.usableQuote('UP', now);
     const down = this.usableQuote('DOWN', now);
     if (up?.bestAsk == null || down?.bestAsk == null) {
@@ -316,9 +387,121 @@ class BtcEntryZoneBot extends MarketBot {
         reason: `The cheaper best ask is outside the strict $${ENTRY_MIN.toFixed(2)}–$${ENTRY_MAX.toFixed(2)} signal band.`,
       };
     }
-    const side = signalSide === 'UP' ? 'DOWN' : 'UP';
-    const ask = side === 'UP' ? up.bestAsk : down.bestAsk;
-    return { side, ask, signalSide, signalAsk };
+    return { signalSide, signalAsk };
+  }
+
+  assessBtcSide(window, now) {
+    const openingReference = Number(window.openingReference?.price);
+    if (!(openingReference > 0)) {
+      return {
+        status: 'WAITING_FOR_REFERENCE',
+        reason: 'Waiting for the official BTC opening reference; entries are blocked.',
+      };
+    }
+    if (typeof this.btcFeed?.priceAtOrBefore !== 'function') {
+      return {
+        status: 'WAITING_FOR_BTC',
+        reason: 'Waiting for the live Coinbase BTC-USD price feed.',
+      };
+    }
+    const current = this.btcFeed.priceAtOrBefore(now, BTC_MAX_SAMPLE_AGE_MS);
+    const previous = this.btcFeed.priceAtOrBefore(
+      now - BTC_MOMENTUM_WINDOW_MS,
+      BTC_MAX_SAMPLE_AGE_MS,
+    );
+    if (!current || !previous
+      || !(Number(current.price) > 0) || !(Number(previous.price) > 0)) {
+      return {
+        status: 'WAITING_FOR_BTC_HISTORY',
+        reason: 'Waiting for fresh BTC prices spanning the rolling two-minute window.',
+      };
+    }
+    const sampleSpanMs = Number(current.at) - Number(previous.at);
+    if (sampleSpanMs < BTC_MOMENTUM_WINDOW_MS - 10_000
+      || sampleSpanMs > BTC_MOMENTUM_WINDOW_MS + 10_000) {
+      return {
+        status: 'WAITING_FOR_BTC_HISTORY',
+        reason: 'The BTC price samples do not cover a reliable two-minute interval.',
+      };
+    }
+    const distanceFromReferenceBps = (Number(current.price) / openingReference - 1) * 10_000;
+    const momentum120sBps = (Number(current.price) / Number(previous.price) - 1) * 10_000;
+    const shared = {
+      openingReferencePrice: openingReference,
+      currentBtcPrice: Number(current.price),
+      distanceFromReferenceBps: round(distanceFromReferenceBps, 3),
+      momentum120sBps: round(momentum120sBps, 3),
+      currentSampleAt: Number(current.at),
+      momentumSampleAt: Number(previous.at),
+      momentumSampleSpanMs: sampleSpanMs,
+      source: 'COINBASE_BTC_USD_PROXY',
+    };
+    if (Math.abs(distanceFromReferenceBps) < BTC_MIN_CONFIRMATION_BPS
+      || Math.abs(momentum120sBps) < BTC_MIN_CONFIRMATION_BPS) {
+      return {
+        ...shared,
+        status: 'NEUTRAL',
+        reason: `BTC needs at least ${BTC_MIN_CONFIRMATION_BPS} bps of reference distance and two-minute momentum.`,
+      };
+    }
+    const referenceSide = distanceFromReferenceBps > 0 ? 'UP' : 'DOWN';
+    const momentumSide = momentum120sBps > 0 ? 'UP' : 'DOWN';
+    if (referenceSide !== momentumSide) {
+      return {
+        ...shared,
+        status: 'CONFLICT',
+        reason: 'BTC momentum conflicts with its position versus the official opening reference.',
+      };
+    }
+    return {
+      ...shared,
+      status: 'CONFIRMING',
+      side: referenceSide,
+      reason: `BTC confirms ${referenceSide} at least ${BTC_MIN_CONFIRMATION_BPS} bps from the opening reference with matching two-minute momentum.`,
+    };
+  }
+
+  confirmBtcSide(window, side, signalSide, slot, now, assessment) {
+    const prior = window.sideConfirmation;
+    const priorCount = Number(prior?.count) || 0;
+    let count = 1;
+    if (prior?.side === side) {
+      if (Number(prior.lastSlotIndex) === slot.index) {
+        count = Number(prior.count) || 1;
+      } else if (Number(prior.lastSlotIndex) === slot.index - 1) {
+        count = (Number(prior.count) || 1) + 1;
+      }
+    }
+    window.sideConfirmation = {
+      side,
+      signalSide,
+      lastSlotIndex: slot.index,
+      count,
+      checkedAt: now,
+    };
+    window.btcCheck = {
+      ...assessment,
+      status: count >= BTC_CONFIRMATION_SLOTS ? 'CONFIRMED' : 'CONFIRMING',
+      signalSide,
+      selectedSide: side,
+      confirmationCount: count,
+      requiredConfirmations: BTC_CONFIRMATION_SLOTS,
+      message: count >= BTC_CONFIRMATION_SLOTS
+        ? `BTC ${side} confirmed; buying ${side} (${side === signalSide ? 'signal side' : 'opposite side'}).`
+        : `BTC points ${side}; waiting for the next 15-second confirmation (${count}/${BTC_CONFIRMATION_SLOTS}).`,
+    };
+    this.dirty = true;
+    if (count >= BTC_CONFIRMATION_SLOTS && priorCount < BTC_CONFIRMATION_SLOTS) {
+      this.log('BTC_SIDE_CONFIRMED', {
+        side,
+        signalSide,
+        selection: side === signalSide ? 'SIGNAL_SIDE' : 'OPPOSITE_SIDE',
+        slotIndex: slot.index,
+        distanceFromReferenceBps: assessment.distanceFromReferenceBps,
+        momentum120sBps: assessment.momentum120sBps,
+      });
+    }
+    return count;
   }
 
   planMarketBuy(side, bestAsk, now) {
@@ -439,15 +622,62 @@ class BtcEntryZoneBot extends MarketBot {
       this.log('ENTRY_SLOT_WAITING', { slotIndex: slot.index, reason, ...detail });
     };
 
-    const selection = this.selectOppositeSideForCheapSignal(now);
+    const selection = this.selectCheapSideSignal(now);
     if (selection.reason) {
+      if (window.sideConfirmation) {
+        window.sideConfirmation = null;
+        this.dirty = true;
+      }
+      window.btcCheck = {
+        status: 'WAITING_FOR_SIGNAL',
+        signalSide: selection.signalSide || null,
+        signalAsk: selection.signalAsk ?? null,
+        confirmationCount: 0,
+        requiredConfirmations: BTC_CONFIRMATION_SLOTS,
+        message: selection.reason,
+      };
       waitForNextQuote(selection.reason, {
         signalSide: selection.signalSide,
         observedSignalAsk: selection.signalAsk,
       });
       return;
     }
-    const { side, ask, signalSide, signalAsk } = selection;
+    const { signalSide, signalAsk } = selection;
+    const assessment = this.assessBtcSide(window, now);
+    if (!assessment.side) {
+      if (window.sideConfirmation) {
+        window.sideConfirmation = null;
+        this.dirty = true;
+      }
+      window.btcCheck = {
+        ...assessment,
+        signalSide,
+        signalAsk,
+        confirmationCount: 0,
+        requiredConfirmations: BTC_CONFIRMATION_SLOTS,
+        message: assessment.reason,
+      };
+      waitForNextQuote(assessment.reason, {
+        signalSide,
+        observedSignalAsk: signalAsk,
+        distanceFromReferenceBps: assessment.distanceFromReferenceBps,
+        momentum120sBps: assessment.momentum120sBps,
+      });
+      return;
+    }
+    const side = assessment.side;
+    const confirmationCount = this.confirmBtcSide(window, side, signalSide, slot, now, assessment);
+    if (confirmationCount < BTC_CONFIRMATION_SLOTS) {
+      waitForNextQuote(window.btcCheck.message, {
+        signalSide,
+        selectedSide: side,
+        distanceFromReferenceBps: assessment.distanceFromReferenceBps,
+        momentum120sBps: assessment.momentum120sBps,
+      });
+      return;
+    }
+    const ask = side === 'UP' ? this.usableQuote('UP', now)?.bestAsk : this.usableQuote('DOWN', now)?.bestAsk;
+    if (ask == null) return;
     const execution = this.planMarketBuy(side, ask, now);
     if (execution.reason) {
       waitForNextQuote(execution.reason, {
@@ -482,6 +712,13 @@ class BtcEntryZoneBot extends MarketBot {
       orderType: STRATEGY.orderType,
       signalSide,
       signalAsk,
+      btcBiasSide: side,
+      sideSelection: side === signalSide ? 'SIGNAL_SIDE' : 'OPPOSITE_SIDE',
+      openingReferencePrice: assessment.openingReferencePrice,
+      btcPriceAtEntry: assessment.currentBtcPrice,
+      btcDistanceFromReferenceBps: assessment.distanceFromReferenceBps,
+      btcMomentum120sBps: assessment.momentum120sBps,
+      btcConfirmationCount: confirmationCount,
       triggerSlotIndex: slot.index,
       triggerAt: slot.triggerAt,
       requestedShares: SHARES,
@@ -507,6 +744,9 @@ class BtcEntryZoneBot extends MarketBot {
       observedAsk: ask,
       observedSignalAsk: signalAsk,
       slotIndex: slot.index,
+      sideSelection: side === signalSide ? 'SIGNAL_SIDE' : 'OPPOSITE_SIDE',
+      btcDistanceFromReferenceBps: assessment.distanceFromReferenceBps,
+      btcMomentum120sBps: assessment.momentum120sBps,
       fills: execution.fills,
     });
   }
@@ -530,6 +770,14 @@ class BtcEntryZoneBot extends MarketBot {
       exitPrice,
       reason,
       winner,
+      signalSide: position.signalSide,
+      sideSelection: position.sideSelection,
+      btcBiasSide: position.btcBiasSide,
+      openingReferencePrice: position.openingReferencePrice,
+      btcPriceAtEntry: position.btcPriceAtEntry,
+      btcDistanceFromReferenceBps: position.btcDistanceFromReferenceBps,
+      btcMomentum120sBps: position.btcMomentum120sBps,
+      btcConfirmationCount: position.btcConfirmationCount,
       fees: position.fees,
       pnl,
       openedAt: position.openedAt,
@@ -616,8 +864,11 @@ class BtcEntryZoneBot extends MarketBot {
     if (entryCount >= MAX_FILLED_ENTRIES_PER_WINDOW) {
       return `${entryCount}-trade cap reached; open positions wait for market resolution.`;
     }
+    if (!window.openingReference) {
+      return 'Waiting for the official BTC opening reference; entries are blocked.';
+    }
     if (now < window.start + ENTRY_DELAY_MS) {
-      return `First opposite-side signal block opens in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
+      return `First BTC-confirmed signal block opens in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
     }
     const slot = this.entrySlotAt(now, window);
     if (!slot) {
@@ -626,7 +877,8 @@ class BtcEntryZoneBot extends MarketBot {
     const expiresAt = slot.triggerAt + ENTRY_INTERVAL_MS;
     const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
     if (window.activeEntrySlotIndex === slot.index && window.activeEntrySlotStatus === 'WAITING') {
-      return `${entryCount} entries this window; this signal stays active for ${remaining}s.`;
+      const decision = window.btcCheck?.message;
+      return `${entryCount} entries this window; ${decision || `this signal stays active for ${remaining}s.`}`;
     }
     return `${entryCount} entries this window; next signal block in ${remaining}s.`;
   }
@@ -682,6 +934,9 @@ class BtcEntryZoneBot extends MarketBot {
         maxFilledEntries: MAX_FILLED_ENTRIES_PER_WINDOW,
         entryCapReached: this.filledEntryCount(window) >= MAX_FILLED_ENTRIES_PER_WINDOW,
         lastEntrySlotIndex: window.lastEntrySlotIndex ?? -1,
+        openingReference: window.openingReference ?? null,
+        openingReferenceStatus: window.openingReferenceStatus ?? 'WAITING',
+        btcCheck: window.btcCheck ?? null,
         quotes,
       } : null,
       account: {

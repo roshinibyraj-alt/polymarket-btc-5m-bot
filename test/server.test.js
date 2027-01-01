@@ -49,16 +49,16 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   assert.deepEqual(await response.json(), { ok: false, mode: 'PAPER ONLY', status: 'waiting', now: 123 });
 });
 
-test('dashboard states the five-minute scheduled cheap-side rules', async (t) => {
+test('dashboard states the five-minute BTC-confirmed side rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
-  for (const text of [/BTC 5-minute opposite-side bot/, /PAPER ONLY/, /3:00/, /15s blocks through 4:45/,
-    /each 15-second signal block stays active until the next block begins/,
-    /strictly above \$0\.20 and below \$0\.40/, /maximum 3 filled entries per window/,
-    /A window allows at most 3 filled entries/, /missed signals do not count/, /opposite side/,
-    /partial fill/, /no take-profit or stop-loss/,
+  for (const text of [/BTC 5-minute BTC-confirmed bot/, /PAPER ONLY/, /3:00–4:45 in 15s blocks/,
+    /Coinbase BTC-USD spot/, /official Chainlink opening reference/, /rolling 120-second move/,
+    /at least 5 bps/, /two consecutive blocks/, /signalled side when they match/,
+    /maximum 3 filled entries per window/, /partial fill/, /no take-profit or stop-loss/,
+    /id="btcCheck"/,
     /Equity curve/, /Drawdown from peak/, /Settled balance/,
     /Open position/, /Recent trades/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
@@ -81,6 +81,16 @@ test('dashboard renders settled equity history and drawdown from its peak', asyn
       marketTitle: 'BTC 5m',
       secondsRemaining: 120,
       quotes: { UP: { bestBid: 0.4, bestAsk: 0.41 }, DOWN: { bestBid: 0.58, bestAsk: 0.59 } },
+      openingReference: { price: 12_000 },
+      btcCheck: {
+        message: 'BTC UP confirmed; buying UP (signal side).',
+        status: 'CONFIRMED',
+        currentBtcPrice: 12_012,
+        distanceFromReferenceBps: 10,
+        momentum120sBps: 8,
+        confirmationCount: 2,
+        requiredConfirmations: 2,
+      },
     },
     strategy: { maxFilledEntriesPerWindow: 3 },
     positions: [],
@@ -118,6 +128,8 @@ test('dashboard renders settled equity history and drawdown from its peak', asyn
   });
   await new Promise((resolve) => setTimeout(resolve, 0));
   const dashboard = elements.get('strategy').innerHTML;
+  assert.match(elements.get('btcCheck').textContent, /BTC UP confirmed/);
+  assert.match(elements.get('btcCheck').textContent, /120s \+8\.0 bps/);
   assert.match(dashboard, /Drawdown from peak/);
   assert.match(dashboard, /\$75\.00/);
   assert.match(dashboard, /peak \$12,303\.61/);

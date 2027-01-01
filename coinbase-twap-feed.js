@@ -110,6 +110,20 @@ class CoinbaseTwapFeed {
     return true;
   }
 
+  priceAtOrBefore(targetAt, maxAgeMs = this.maxTickAgeMs) {
+    const target = Number(targetAt);
+    const maxAge = Number(maxAgeMs);
+    if (!Number.isFinite(target) || !Number.isFinite(maxAge) || maxAge < 0) return null;
+    for (let index = this.points.length - 1; index >= 0; index -= 1) {
+      const point = this.points[index];
+      if (point.at > target) continue;
+      const ageMs = target - point.at;
+      if (ageMs > maxAge) return null;
+      return { price: point.price, at: point.at, ageMs };
+    }
+    return null;
+  }
+
   twapAt(targetAt, windowMs = this.windowMs) {
     const target = Number(targetAt);
     const duration = Number(windowMs);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 5m Cheap-Side Paper Bot</title>
+  <title>BTC 5m BTC-Confirmed Paper Bot</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -26,13 +26,14 @@
     .curve-axis{fill:#6d7890;font-size:9px}.curve-line{fill:none;stroke:#286be6;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
     .curve-dot{fill:#286be6;stroke:#fff;stroke-width:2}
     .curve-time{display:flex;justify-content:space-between;gap:8px;color:#6d7890;font-size:9px;margin-top:2px}
+    .btc-check{margin-top:8px;padding:9px;background:#f8faff;border:1px solid #e4e9f2;border-radius:10px;font-size:11px;line-height:1.45;font-variant-numeric:tabular-nums}
     .good{color:#008d67}.bad{color:#d84a63}.wait{color:#a96300}
   </style>
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute opposite-side bot</h1>
-  <div class="muted">PAPER ONLY · signals from 3:00 in 15s blocks through 4:45 · each block stays active until the next · when the cheaper ask enters the $0.20–$0.40 band, buy up to 300 shares of the opposite side · maximum 3 filled entries per window · hold to resolution</div>
+  <h1>BTC 5-minute BTC-confirmed bot</h1>
+  <div class="muted">PAPER ONLY · 3:00–4:45 in 15s blocks · cheap-side signal plus BTC/USD confirmation · buy signal or opposite side by confirmed direction · maximum 3 filled entries per window · hold to resolution</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -40,10 +41,11 @@
       <div class="box"><span>UP bid / ask</span><b id="up">—</b></div>
       <div class="box"><span>DOWN bid / ask</span><b id="down">—</b></div>
     </div>
+    <div class="btc-check" id="btcCheck">Waiting for the BTC opening reference and live price history.</div>
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> Starting at 3:00 elapsed, each 15-second signal block stays active until the next block begins. The bot compares fresh UP and DOWN best asks throughout the block. When the cheaper side’s best ask is strictly above $0.20 and below $0.40, it immediately buys up to 300 shares of the opposite side, at most once per block. A window allows at most 3 filled entries; missed signals do not count, and any partial fill counts as one entry. The bought side’s ask does not need to be in the signal band. The paper buy consumes visible asks; thin depth can cause a partial fill, and the average fill can exceed $0.40. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
+    <b>Rules.</b> Starting at 3:00 elapsed, each 15-second signal block stays active until the next block. A cheaper UP/DOWN best ask strictly between $0.20 and $0.40 arms the block. The bot compares Coinbase BTC-USD spot with the official Chainlink opening reference and checks the rolling 120-second move. Both must point the same way and each must be at least 5 bps; that same BTC side must confirm on two consecutive blocks. The bot buys that direction: the signalled side when they match, otherwise the opposite side. It skips flat, conflicting, stale, or unconfirmed data. It buys up to 300 shares and allows at most 3 filled entries per window; missed signals do not count, and a partial fill counts as one. Market buys consume visible asks, so thin depth can cause a partial fill or a higher average entry. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
   </section>
 </main>
 <script>
@@ -51,6 +53,7 @@
   const num = (v) => v !== null && v !== undefined && Number.isFinite(Number(v));
   const money = (v) => num(v) ? `${v < 0 ? '−' : ''}$${Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : '—';
   const price = (v) => num(v) ? `$${Number(v).toFixed(2)}` : '—';
+  const bps = (v) => num(v) ? `${Number(v) > 0 ? '+' : ''}${Number(v).toFixed(1)} bps` : '—';
   const time = (v) => v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const tone = (v) => v > 0 ? 'good' : v < 0 ? 'bad' : '';
@@ -111,9 +114,14 @@
       p.status === 'PENDING_RESOLUTION' ? 'Waiting for market result'
         : `Held to resolution · bid ${price(p.markBid)}`,
       money(p.floatingPnl), tone(p.floatingPnl))).join('') || '<div class="muted">No open positions.</div>';
-    const trades = state.trades.map((t) => row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
-      `${time(t.closedAt)} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)} · fee ${money(t.fees)}`,
-      money(t.pnl), tone(t.pnl))).join('') || '<div class="muted">No closed trades yet.</div>';
+    const trades = state.trades.map((t) => {
+      const selection = t.signalSide
+        ? `signal ${t.signalSide} · ${t.sideSelection === 'SIGNAL_SIDE' ? 'same side' : 'opposite side'} · BTC ${bps(t.btcMomentum120sBps)} / 120s`
+        : 'Earlier strategy';
+      return row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
+        `${time(t.closedAt)} · ${selection} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)} · fee ${money(t.fees)}`,
+        money(t.pnl), tone(t.pnl));
+    }).join('') || '<div class="muted">No closed trades yet.</div>';
     return `<section class="card">
       <div class="grid">
         ${box('Equity', money(a.equity))}
@@ -138,6 +146,12 @@
     const w = state.currentWindow;
     $('title').textContent = w?.marketTitle || 'Waiting for market';
     $('status').textContent = w ? `${Math.floor(w.secondsRemaining / 60)}m ${w.secondsRemaining % 60}s left · ${state.statusMessage}` : state.statusMessage;
+    const check = w?.btcCheck;
+    $('btcCheck').textContent = check
+      ? `${check.message || check.status} · opening ref ${price(w?.openingReference?.price)} · BTC ${price(check.currentBtcPrice)} · from ref ${bps(check.distanceFromReferenceBps)} · 120s ${bps(check.momentum120sBps)} · confirms ${check.confirmationCount ?? 0}/${check.requiredConfirmations ?? 2}`
+      : w?.openingReference
+        ? `Opening reference ${price(w.openingReference.price)} captured · BTC confirmation checks begin at 3:00.`
+        : `BTC opening reference: ${w?.openingReferenceStatus || 'waiting'}.`;
     for (const side of ['UP', 'DOWN']) {
       const q = w?.quotes?.[side] || {};
       $(side.toLowerCase()).textContent = `${price(q.bestBid)} / ${price(q.bestAsk)}`;
