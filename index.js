@@ -6,7 +6,7 @@ const PaperLedgerStore = require('./paper-ledger-store');
 const EntryZoneBot = require('./entry-zone-bot');
 const startServer = require('./server');
 
-const LEDGER_FILENAME = 'btc-5m-cheap-side-15s-paper-v1.json';
+const LEDGER_FILENAME = 'btc-5m-opposite-cheap-side-15s-paper-v2.json';
 
 async function startApplication({
   env = process.env,

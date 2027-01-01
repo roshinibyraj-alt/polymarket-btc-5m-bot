@@ -1,6 +1,6 @@
 'use strict';
 
-// Paper-only BTC five-minute scheduled cheap-side strategy.
+// Paper-only BTC five-minute scheduled opposite-cheap-side strategy.
 const { MarketBot } = require('./market-bot');
 
 const FALLBACK_TAKER_FEE_RATE = 0.05;
@@ -34,8 +34,8 @@ const MAX_POSITIONS = 500;
 const ENTRY_SLOTS_PER_WINDOW = (WINDOW_MS - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS;
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc5m-cheap-side-15s-paper-v1',
-  name: 'BTC 5m · scheduled cheap-side buys',
+  id: 'polymarket-btc5m-opposite-cheap-side-15s-paper-v2',
+  name: 'BTC 5m · opposite cheap-side buys',
   mode: 'PAPER ONLY',
   signalSource: 'Polymarket CLOB UP/DOWN best asks',
   orderType: 'PAPER_TAKER_MARKET',
@@ -46,7 +46,7 @@ const STRATEGY = Object.freeze({
   entryDelayMs: ENTRY_DELAY_MS,
   entryIntervalMs: ENTRY_INTERVAL_MS,
   entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
-  entryRule: 'Starting at 3:00 elapsed, open a new signal block every 15 seconds through 4:45. Keep each block active until the next block starts; buy 300 shares of the cheaper side immediately if its best ask enters the strict $0.20–$0.40 band during that block. A thin book can result in a partial fill or an average fill above $0.40.',
+  entryRule: 'Starting at 3:00 elapsed, open a new signal block every 15 seconds through 4:45. Keep each block active until the next block starts; when the cheaper side best ask enters the strict $0.20–$0.40 band, immediately buy 300 shares of the opposite side. A thin book can result in a partial fill or an average fill above $0.40.',
   exitRule: 'No take-profit or stop-loss. Hold filled shares to official market resolution, where a winning share pays $1 and a losing share pays $0. Estimated Polymarket taker fees apply to buys.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -75,7 +75,7 @@ function createState(now) {
   return {
     schemaVersion: 1,
     strategyId: STRATEGY.id,
-    historyResetId: 'btc5m-cheap-side-15s-reset-20270101-v1',
+    historyResetId: 'btc5m-opposite-cheap-side-reset-20270101-v1',
     createdAt: now,
     updatedAt: now,
     status: 'running',
@@ -188,7 +188,7 @@ class BtcEntryZoneBot extends MarketBot {
     return index >= 0 && index < ENTRY_SLOTS_PER_WINDOW ? { index, triggerAt } : null;
   }
 
-  selectCheapSide(now) {
+  selectOppositeSideForCheapSignal(now) {
     const up = this.usableQuote('UP', now);
     const down = this.usableQuote('DOWN', now);
     if (up?.bestAsk == null || down?.bestAsk == null) {
@@ -197,12 +197,18 @@ class BtcEntryZoneBot extends MarketBot {
     if (Math.abs(up.bestAsk - down.bestAsk) <= EPS) {
       return { reason: 'The UP and DOWN best asks are tied.' };
     }
-    const side = up.bestAsk < down.bestAsk ? 'UP' : 'DOWN';
-    const ask = side === 'UP' ? up.bestAsk : down.bestAsk;
-    if (!(ask > ENTRY_MIN && ask < ENTRY_MAX)) {
-      return { side, ask, reason: `The cheaper best ask is outside the strict $${ENTRY_MIN.toFixed(2)}–$${ENTRY_MAX.toFixed(2)} entry band.` };
+    const signalSide = up.bestAsk < down.bestAsk ? 'UP' : 'DOWN';
+    const signalAsk = signalSide === 'UP' ? up.bestAsk : down.bestAsk;
+    if (!(signalAsk > ENTRY_MIN && signalAsk < ENTRY_MAX)) {
+      return {
+        signalSide,
+        signalAsk,
+        reason: `The cheaper best ask is outside the strict $${ENTRY_MIN.toFixed(2)}–$${ENTRY_MAX.toFixed(2)} signal band.`,
+      };
     }
-    return { side, ask };
+    const side = signalSide === 'UP' ? 'DOWN' : 'UP';
+    const ask = side === 'UP' ? up.bestAsk : down.bestAsk;
+    return { side, ask, signalSide, signalAsk };
   }
 
   planMarketBuy(side, bestAsk, now) {
@@ -322,20 +328,27 @@ class BtcEntryZoneBot extends MarketBot {
       this.log('ENTRY_SLOT_WAITING', { slotIndex: slot.index, reason, ...detail });
     };
 
-    const selection = this.selectCheapSide(now);
+    const selection = this.selectOppositeSideForCheapSignal(now);
     if (selection.reason) {
-      waitForNextQuote(selection.reason, { side: selection.side, observedAsk: selection.ask });
+      waitForNextQuote(selection.reason, {
+        signalSide: selection.signalSide,
+        observedSignalAsk: selection.signalAsk,
+      });
       return;
     }
-    const { side, ask } = selection;
+    const { side, ask, signalSide, signalAsk } = selection;
     const execution = this.planMarketBuy(side, ask, now);
     if (execution.reason) {
-      waitForNextQuote(execution.reason, { side, observedAsk: ask });
+      waitForNextQuote(execution.reason, {
+        side, observedAsk: ask, signalSide, observedSignalAsk: signalAsk,
+      });
       return;
     }
     const account = this.state.account;
     if (account.cash + EPS < execution.gross + execution.fee) {
-      waitForNextQuote('Paper cash could not cover the visible market buy and fees.', { side, observedAsk: ask });
+      waitForNextQuote('Paper cash could not cover the visible market buy and fees.', {
+        side, observedAsk: ask, signalSide, observedSignalAsk: signalAsk,
+      });
       return;
     }
     const positionId = `${window.start}-${slot.index}-${side}`;
@@ -356,6 +369,8 @@ class BtcEntryZoneBot extends MarketBot {
       marketId: window.marketId,
       status: 'OPEN',
       orderType: STRATEGY.orderType,
+      signalSide,
+      signalAsk,
       triggerSlotIndex: slot.index,
       triggerAt: slot.triggerAt,
       requestedShares: SHARES,
@@ -371,6 +386,7 @@ class BtcEntryZoneBot extends MarketBot {
     this.state.positions.length = Math.min(this.state.positions.length, MAX_POSITIONS);
     this.log('BUY_FILLED', {
       side,
+      signalSide,
       orderType: STRATEGY.orderType,
       price: execution.price,
       fee: execution.fee,
@@ -378,6 +394,7 @@ class BtcEntryZoneBot extends MarketBot {
       requestedShares: SHARES,
       unfilledShares: execution.unfilledShares,
       observedAsk: ask,
+      observedSignalAsk: signalAsk,
       slotIndex: slot.index,
       fills: execution.fills,
     });
@@ -483,7 +500,7 @@ class BtcEntryZoneBot extends MarketBot {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
     if (now < window.start + ENTRY_DELAY_MS) {
-      return `First cheap-side check in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
+      return `First opposite-side signal block opens in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
     }
     if (now >= window.end) return 'Entry window ended; open positions wait for market resolution.';
     const slot = this.entrySlotAt(now, window);

@@ -23,8 +23,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 5-minute cheap-side bot</h1>
-  <div class="muted">PAPER ONLY · signals from 3:00 in 15s blocks through 4:45 · each block stays active until the next · buy up to 300 shares immediately when the cheaper ask enters the $0.20–$0.40 band · hold to resolution</div>
+  <h1>BTC 5-minute opposite-side bot</h1>
+  <div class="muted">PAPER ONLY · signals from 3:00 in 15s blocks through 4:45 · each block stays active until the next · when the cheaper ask enters the $0.20–$0.40 band, buy up to 300 shares of the opposite side · hold to resolution</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> Starting at 3:00 elapsed, each 15-second signal block stays active until the next block begins. The bot compares fresh UP and DOWN best asks throughout the block and immediately buys up to 300 shares of the cheaper side once its best ask is strictly above $0.20 and below $0.40. It can buy at most once per block. The paper buy consumes visible asks; thin depth can cause a partial fill, and the average fill can exceed $0.40. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
+    <b>Rules.</b> Starting at 3:00 elapsed, each 15-second signal block stays active until the next block begins. The bot compares fresh UP and DOWN best asks throughout the block. When the cheaper side’s best ask is strictly above $0.20 and below $0.40, it immediately buys up to 300 shares of the opposite side, at most once per block. The bought side’s ask does not need to be in the signal band. The paper buy consumes visible asks; thin depth can cause a partial fill, and the average fill can exceed $0.40. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
   </section>
 </main>
 <script>
