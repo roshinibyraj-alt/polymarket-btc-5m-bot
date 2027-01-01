@@ -31,6 +31,7 @@ const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
 const MAX_WINDOWS = 300;
 const MAX_POSITIONS = 500;
+const MAX_EQUITY_POINTS = MAX_TRADES + 1;
 const MAX_FILLED_ENTRIES_PER_WINDOW = 3;
 const ENTRY_SLOTS_PER_WINDOW = (WINDOW_MS - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS;
 
@@ -87,6 +88,11 @@ function createState(now) {
     windows: [],
     positions: [],
     trades: [],
+    equityCurve: [{ at: now, equity: STARTING_CAPITAL }],
+    peakEquity: STARTING_CAPITAL,
+    maxDrawdown: 0,
+    maxDrawdownPercent: 0,
+    equityHistoryComplete: true,
     events: [],
     marketFeed: { status: 'WAITING', lastMessageAt: null, error: null },
     persistence: { enabled: false, error: null, lastSavedAt: null },
@@ -111,8 +117,101 @@ class BtcEntryZoneBot extends MarketBot {
     }
     this.state.status = 'running';
     this.state.persistence = { ...this.state.persistence, enabled: Boolean(this.store), error: null };
+    this.ensureEquityHistory();
     await this.persist();
     return this;
+  }
+
+  ensureEquityHistory() {
+    const account = this.state.account;
+    const startingCapital = Number.isFinite(Number(account.startingCapital))
+      ? Number(account.startingCapital) : STARTING_CAPITAL;
+    let curve = Array.isArray(this.state.equityCurve)
+      ? this.state.equityCurve.filter((point) => point
+        && Number.isFinite(Number(point.at))
+        && Number.isFinite(Number(point.equity)))
+        .map((point) => ({ at: Number(point.at), equity: Number(point.equity) }))
+        .sort((left, right) => left.at - right.at)
+      : [];
+
+    if (!curve.length) {
+      const trades = (Array.isArray(this.state.trades) ? this.state.trades : [])
+        .filter((trade) => Number.isFinite(Number(trade.closedAt))
+          && Number.isFinite(Number(trade.pnl)))
+        .map((trade) => ({ at: Number(trade.closedAt), pnl: Number(trade.pnl) }));
+      const closedCount = Math.max(0, Number(account.settlements) || 0)
+        + Math.max(0, Number(account.stops) || 0);
+      const historyComplete = trades.length >= closedCount;
+      const knownPnl = trades.reduce((total, trade) => total + trade.pnl, 0);
+      let equity = historyComplete
+        ? startingCapital
+        : startingCapital + (Number(account.realizedPnl) || 0) - knownPnl;
+      const firstTradeAt = trades.length ? Math.min(...trades.map((trade) => trade.at)) : null;
+      const createdAt = Number(this.state.createdAt);
+      const firstAt = firstTradeAt == null
+        ? (Number.isFinite(createdAt) ? createdAt : Number(this.now()))
+        : Math.min(Number.isFinite(createdAt) ? createdAt : firstTradeAt - 1, firstTradeAt - 1);
+      curve = [{ at: firstAt, equity: round(equity, 6) }];
+
+      const pnlByTime = new Map();
+      for (const trade of trades) {
+        pnlByTime.set(trade.at, (pnlByTime.get(trade.at) || 0) + trade.pnl);
+      }
+      for (const [at, pnl] of [...pnlByTime.entries()].sort((left, right) => left[0] - right[0])) {
+        equity = round(equity + pnl, 6);
+        curve.push({ at, equity });
+      }
+
+      const settledBalance = round(startingCapital + (Number(account.realizedPnl) || 0), 6);
+      if (Math.abs(curve.at(-1).equity - settledBalance) > 0.01) {
+        curve.push({ at: Math.max(Number(this.now()), curve.at(-1).at + 1), equity: settledBalance });
+      }
+      this.state.equityHistoryComplete = historyComplete;
+      this.state.equityCurve = curve.slice(-MAX_EQUITY_POINTS);
+      this.dirty = true;
+    } else {
+      this.state.equityCurve = curve.slice(-MAX_EQUITY_POINTS);
+      if (typeof this.state.equityHistoryComplete !== 'boolean') {
+        const closedCount = Math.max(0, Number(account.settlements) || 0)
+          + Math.max(0, Number(account.stops) || 0);
+        this.state.equityHistoryComplete = (Array.isArray(this.state.trades) ? this.state.trades.length : 0)
+          >= closedCount;
+      }
+    }
+    this.recalculateEquityDrawdown();
+  }
+
+  recalculateEquityDrawdown() {
+    const curve = this.state.equityCurve || [];
+    let peak = curve[0]?.equity ?? Number(this.state.account.startingCapital) ?? STARTING_CAPITAL;
+    let maximum = 0;
+    let maximumPercent = 0;
+    let peakAt = curve[0]?.at ?? Number(this.state.createdAt) ?? Number(this.now());
+    for (const point of curve) {
+      if (point.equity > peak) {
+        peak = point.equity;
+        peakAt = point.at;
+      }
+      const drawdown = Math.max(0, peak - point.equity);
+      maximum = Math.max(maximum, drawdown);
+      if (peak > 0) maximumPercent = Math.max(maximumPercent, drawdown / peak * 100);
+    }
+    this.state.peakEquity = round(peak, 6);
+    this.state.peakEquityAt = peakAt;
+    this.state.maxDrawdown = round(maximum, 6);
+    this.state.maxDrawdownPercent = round(maximumPercent, 6);
+  }
+
+  recordSettledEquity(at) {
+    const account = this.state.account;
+    const equity = round(account.startingCapital + account.realizedPnl, 6);
+    const curve = this.state.equityCurve || (this.state.equityCurve = []);
+    const last = curve.at(-1);
+    if (last && Number(last.at) === Number(at)) last.equity = equity;
+    else curve.push({ at: Number(at), equity });
+    if (curve.length > MAX_EQUITY_POINTS) curve.splice(0, curve.length - MAX_EQUITY_POINTS);
+    this.recalculateEquityDrawdown();
+    this.dirty = true;
   }
 
   log(type, detail = {}) {
@@ -437,6 +536,7 @@ class BtcEntryZoneBot extends MarketBot {
       closedAt: now,
     });
     this.state.trades.length = Math.min(this.state.trades.length, MAX_TRADES);
+    this.recordSettledEquity(now);
     this.log('POSITION_CLOSED', { side: position.side, reason, exitPrice, pnl });
   }
 
@@ -558,6 +658,9 @@ class BtcEntryZoneBot extends MarketBot {
         return { ...position, markBid: bid, floatingPnl: pnl };
       });
     const closed = account.stops + account.settlements;
+    const settledBalance = round(account.startingCapital + account.realizedPnl, 2);
+    const peakEquity = Number(this.state.peakEquity) || Number(account.startingCapital) || STARTING_CAPITAL;
+    const drawdownFromPeak = round(Math.max(0, peakEquity - settledBalance), 2);
     return {
       now,
       mode: STRATEGY.mode,
@@ -583,6 +686,15 @@ class BtcEntryZoneBot extends MarketBot {
       } : null,
       account: {
         ...account,
+        settledBalance,
+        peakEquity,
+        peakEquityAt: this.state.peakEquityAt ?? null,
+        drawdownFromPeak,
+        drawdownPercent: peakEquity > 0 ? round(drawdownFromPeak / peakEquity * 100, 2) : 0,
+        maxDrawdown: Number(this.state.maxDrawdown) || 0,
+        maxDrawdownPercent: Number(this.state.maxDrawdownPercent) || 0,
+        equityHistoryComplete: this.state.equityHistoryComplete !== false,
+        equityCurve: (this.state.equityCurve || []).slice(-500),
         floatingPnl: round(floatingPnl, 2),
         unpricedPositions: unpriced,
         equity: round(account.cash + openValue, 2),

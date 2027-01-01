@@ -90,6 +90,57 @@ test('uses five-minute markets and waits until the 3:00 trigger', async () => {
   assert.equal(state.strategy.maxFilledEntriesPerWindow, 3);
 });
 
+test('rebuilds settled equity history and drawdown metrics from the saved trade ledger', async () => {
+  const saved = {
+    schemaVersion: 1,
+    strategyId: Bot.STRATEGY.id,
+    createdAt: START,
+    account: {
+      startingCapital: 10_000,
+      cash: 10_000,
+      realizedPnl: 0,
+      fees: 0,
+      entries: 3,
+      wins: 2,
+      losses: 1,
+      stops: 0,
+      settlements: 3,
+    },
+    currentWindowStart: null,
+    windows: [],
+    positions: [],
+    trades: [
+      { id: 'latest', closedAt: START + 3000, pnl: 100 },
+      { id: 'trough', closedAt: START + 2000, pnl: -150 },
+      { id: 'peak', closedAt: START + 1000, pnl: 50 },
+    ],
+    events: [],
+    marketFeed: { status: 'WAITING', lastMessageAt: null, error: null },
+    persistence: { enabled: true, error: null, lastSavedAt: START },
+  };
+  let written;
+  const store = {
+    load: () => structuredClone(saved),
+    async save(value) { written = structuredClone(value); },
+  };
+  const bot = new Bot({ now: () => START + 4000, marketData: {}, store });
+  await bot.initialize();
+  const account = bot.snapshot().account;
+  assert.deepEqual(account.equityCurve, [
+    { at: START, equity: 10_000 },
+    { at: START + 1000, equity: 10_050 },
+    { at: START + 2000, equity: 9900 },
+    { at: START + 3000, equity: 10_000 },
+  ]);
+  assert.equal(account.settledBalance, 10_000);
+  assert.equal(account.peakEquity, 10_050);
+  assert.equal(account.drawdownFromPeak, 50);
+  assert.equal(account.drawdownPercent, 0.5);
+  assert.equal(account.maxDrawdown, 150);
+  assert.equal(account.equityHistoryComplete, true);
+  assert.deepEqual(written.equityCurve, account.equityCurve);
+});
+
 test('uses the cheaper ask as a signal and buys its opposite, skipping ties and strict boundaries', async () => {
   const cases = [
     { up: 0.35, down: 0.35, expected: 0 },
@@ -312,6 +363,8 @@ test('holds bought shares without stops and settles only after official resoluti
   assert.equal(state.trades[0].reason, 'SETTLEMENT_WIN');
   assert.equal(state.trades[0].winner, 'DOWN');
   assert.equal(state.account.stops, 0);
+  assert.equal(state.account.equityCurve.at(-1).equity, state.account.settledBalance);
+  assert.equal(state.account.drawdownFromPeak, 0);
 });
 
 test('starts a fresh $10,000 opposite-side ledger without deleting prior BTC history', async () => {

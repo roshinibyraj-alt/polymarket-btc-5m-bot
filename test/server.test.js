@@ -59,8 +59,71 @@ test('dashboard states the five-minute scheduled cheap-side rules', async (t) =>
     /strictly above \$0\.20 and below \$0\.40/, /maximum 3 filled entries per window/,
     /A window allows at most 3 filled entries/, /missed signals do not count/, /opposite side/,
     /partial fill/, /no take-profit or stop-loss/,
+    /Equity curve/, /Drawdown from peak/, /Settled balance/,
     /Open position/, /Recent trades/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
+});
+
+test('dashboard renders settled equity history and drawdown from its peak', async () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'entry-zone-dashboard.html'), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const elements = new Map();
+  const document = {
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, { textContent: '', innerHTML: '', className: '' });
+      return elements.get(id);
+    },
+  };
+  const state = {
+    status: 'running',
+    statusMessage: 'Waiting for next signal',
+    currentWindow: {
+      marketTitle: 'BTC 5m',
+      secondsRemaining: 120,
+      quotes: { UP: { bestBid: 0.4, bestAsk: 0.41 }, DOWN: { bestBid: 0.58, bestAsk: 0.59 } },
+    },
+    strategy: { maxFilledEntriesPerWindow: 3 },
+    positions: [],
+    trades: [],
+    account: {
+      equity: 12_228.61,
+      settledBalance: 12_228.61,
+      drawdownFromPeak: 75,
+      drawdownPercent: 0.61,
+      peakEquity: 12_303.61,
+      maxDrawdown: 150,
+      maxDrawdownPercent: 1.2,
+      equityHistoryComplete: true,
+      equityCurve: [
+        { at: 1_800_000_000_000, equity: 10_000 },
+        { at: 1_800_000_005_000, equity: 10_100 },
+        { at: 1_800_000_010_000, equity: 10_050 },
+      ],
+      realizedPnl: 2228.61,
+      floatingPnl: 0,
+      wins: 2,
+      losses: 1,
+      winRate: 66.7,
+      entries: 3,
+      stops: 0,
+      settlements: 3,
+      fees: 5,
+    },
+  };
+  vm.runInNewContext(script, {
+    document,
+    fetch: async () => ({ ok: true, json: async () => state }),
+    setInterval: () => 0,
+    Date, Intl, Number, Math, String, console,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const dashboard = elements.get('strategy').innerHTML;
+  assert.match(dashboard, /Drawdown from peak/);
+  assert.match(dashboard, /\$75\.00/);
+  assert.match(dashboard, /peak \$12,303\.61/);
+  assert.match(dashboard, /class="curve-line"/);
+  assert.match(dashboard, /Settled balance after each resolved trade/);
+  assert.doesNotMatch(dashboard, /NaN|Infinity|undefined/);
 });
 
 test('unknown dashboard paths still return 404', async (t) => {

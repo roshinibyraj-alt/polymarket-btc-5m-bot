@@ -18,6 +18,14 @@
     .row{display:flex;justify-content:space-between;gap:10px;border-top:1px solid #e4e9f2;padding:8px 0;font-variant-numeric:tabular-nums}
     .row small{display:block;color:#6d7890}
     .row>strong{white-space:nowrap;text-align:right}
+    .box .box-detail{display:block;color:#6d7890;font-size:10px;margin-top:4px;line-height:1.35}
+    .curve-panel{margin-top:12px;padding:10px;background:#f8faff;border:1px solid #e4e9f2;border-radius:12px}
+    .curve-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.curve-head h3{margin:0;color:#17233d;font-size:13px;letter-spacing:0;text-transform:none}
+    .curve-meta,.curve-note{color:#6d7890;font-size:10px}.curve-meta{text-align:right}.curve-note{margin:6px 0 0}
+    #equityCurve{display:block;width:100%;height:180px;margin-top:7px;overflow:visible}.curve-grid{stroke:#e1e7f0;stroke-width:1}
+    .curve-axis{fill:#6d7890;font-size:9px}.curve-line{fill:none;stroke:#286be6;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
+    .curve-dot{fill:#286be6;stroke:#fff;stroke-width:2}
+    .curve-time{display:flex;justify-content:space-between;gap:8px;color:#6d7890;font-size:9px;margin-top:2px}
     .good{color:#008d67}.bad{color:#d84a63}.wait{color:#a96300}
   </style>
 </head>
@@ -46,14 +54,59 @@
   const time = (v) => v ? new Date(v).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '—';
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const tone = (v) => v > 0 ? 'good' : v < 0 ? 'bad' : '';
-  const box = (label, value, cls = '') => `<div class="box"><span>${label}</span><b class="${cls}">${value}</b></div>`;
+  const box = (label, value, cls = '', detail = '') => `<div class="box"><span>${label}</span><b class="${cls}">${value}</b>${detail ? `<small class="box-detail">${detail}</small>` : ''}</div>`;
   const row = (title, sub, right, cls = '') => `<div class="row"><div><b>${title}</b><small>${sub}</small></div><strong class="${cls}">${right}</strong></div>`;
   const reasons = { STOP_LOSS: 'Stopped', SETTLEMENT_WIN: 'Won at $1', SETTLEMENT_LOSS: 'Settled loss' };
+
+  function curveTime(value) {
+    return new Date(Number(value)).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function renderEquityCurve(account) {
+    const points = (Array.isArray(account.equityCurve) ? account.equityCurve : [])
+      .filter((point) => num(point?.at) && num(point?.equity));
+    if (!points.length) {
+      return `<section class="curve-panel"><div class="curve-head"><h3>Equity curve</h3><span class="curve-meta">Waiting for settled trades</span></div><div class="muted">Equity history will appear after the first settlement.</div></section>`;
+    }
+    const width = 420, height = 166, left = 72, right = 410, top = 12, bottom = 142;
+    const values = points.map((point) => Number(point.equity));
+    const rawMin = Math.min(...values), rawMax = Math.max(...values);
+    const pad = Math.max((rawMax - rawMin) * 0.12, Math.abs(rawMax) * 0.001, 1);
+    const minValue = rawMin - pad, maxValue = rawMax + pad;
+    const firstAt = Number(points[0].at), lastAt = Number(points.at(-1).at);
+    const x = (point) => firstAt === lastAt ? (left + right) / 2
+      : left + (Number(point.at) - firstAt) / (lastAt - firstAt) * (right - left);
+    const y = (value) => bottom - (value - minValue) / (maxValue - minValue) * (bottom - top);
+    let path = `M ${x(points[0]).toFixed(2)} ${y(Number(points[0].equity)).toFixed(2)}`;
+    for (const point of points.slice(1)) {
+      path += ` H ${x(point).toFixed(2)} V ${y(Number(point.equity)).toFixed(2)}`;
+    }
+    const grid = [top, (top + bottom) / 2, bottom].map((lineY, index) => {
+      const value = maxValue - index / 2 * (maxValue - minValue);
+      return `<line class="curve-grid" x1="${left}" y1="${lineY}" x2="${right}" y2="${lineY}"></line><text class="curve-axis" x="2" y="${lineY + 3}">${esc(money(value))}</text>`;
+    }).join('');
+    const completeMeta = account.equityHistoryComplete === false
+      ? 'Available closed-trade history'
+      : 'All saved settlements';
+    const note = account.equityHistoryComplete === false
+      ? 'Earlier closed trades were not available for reconstruction.'
+      : 'Settled balance after each resolved trade; open-position marks are shown separately above.';
+    return `<section class="curve-panel">
+      <div class="curve-head"><div><h3>Equity curve</h3><div class="curve-meta">${points.length} points · ${completeMeta}</div></div><b>${money(points.at(-1).equity)}</b></div>
+      <svg id="equityCurve" viewBox="0 0 ${width} ${height}" role="img" aria-label="Settled equity curve">
+        ${grid}<path class="curve-line" d="${path}"></path>
+        <circle class="curve-dot" cx="${x(points.at(-1)).toFixed(2)}" cy="${y(Number(points.at(-1).equity)).toFixed(2)}" r="4"></circle>
+      </svg>
+      <div class="curve-time"><span>${esc(curveTime(firstAt))}</span><span>${esc(curveTime(lastAt))}</span></div>
+      <p class="curve-note">${note}</p>
+    </section>`;
+  }
 
   function card(state) {
     const a = state.account;
     const currentWindow = state.currentWindow || {};
     const maxEntries = state.strategy?.maxFilledEntriesPerWindow ?? 3;
+    const drawdownDetail = `${money(a.settledBalance)} settled · peak ${money(a.peakEquity)} · max ${money(a.maxDrawdown)} (${num(a.maxDrawdownPercent) ? Number(a.maxDrawdownPercent).toFixed(2) : '—'}%)`;
     const positions = state.positions.map((p) => row(`${p.side} · ${Math.round(p.remainingShares)} filled of ${Math.round(p.requestedShares)} @ ${price(p.entryPrice)}`,
       p.status === 'PENDING_RESOLUTION' ? 'Waiting for market result'
         : `Held to resolution · bid ${price(p.markBid)}`,
@@ -64,6 +117,8 @@
     return `<section class="card">
       <div class="grid">
         ${box('Equity', money(a.equity))}
+        ${box('Settled balance', money(a.settledBalance))}
+        ${box('Drawdown from peak', money(a.drawdownFromPeak), Number(a.drawdownFromPeak) > 0 ? 'bad' : 'good', drawdownDetail)}
         ${box('Realized P&L', money(a.realizedPnl), tone(a.realizedPnl))}
         ${box('Floating P&L', money(a.floatingPnl), tone(a.floatingPnl))}
         ${box('Wins / losses', `${a.wins} / ${a.losses}`)}
@@ -73,6 +128,7 @@
         ${box('Stops / settled', `${a.stops} / ${a.settlements}`)}
         ${box('Fees on closed', money(a.fees))}
       </div>
+      ${renderEquityCurve(a)}
       <h3>Open position</h3>${positions}
       <h3>Recent trades</h3>${trades}
     </section>`;
