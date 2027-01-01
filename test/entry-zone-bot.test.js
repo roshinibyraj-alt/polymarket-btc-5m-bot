@@ -19,7 +19,13 @@ function book(ask, size = 5000, bid = ask - 0.01, moreAsks = []) {
   };
 }
 
-async function fixture({ winner = null, initialUp = 0.35, initialDown = 0.40, upSize = 5000 } = {}) {
+async function fixture({
+  winner = null,
+  initialUp = 0.35,
+  initialDown = 0.40,
+  upSize = 5000,
+  store = null,
+} = {}) {
   let clock = START + 1000;
   const books = {
     u: book(initialUp, upSize),
@@ -38,7 +44,7 @@ async function fixture({ winner = null, initialUp = 0.35, initialDown = 0.40, up
     getMarket: async (id) => ({ id }),
     resolvedWinner: () => winner,
   };
-  const bot = new Bot({ now: () => clock, marketData });
+  const bot = new Bot({ now: () => clock, marketData, store });
   bot.log = () => {};
   await bot.tick(clock);
   const quote = (side, at, nextBook) => {
@@ -60,7 +66,7 @@ async function fixture({ winner = null, initialUp = 0.35, initialDown = 0.40, up
     clock = START + at;
     await bot.tick(clock);
   };
-  return { bot, quote, quoteBoth, tick, books };
+  return { bot, quote, quoteBoth, tick, books, marketData, now: () => clock };
 }
 
 test('uses five-minute markets and waits until the 3:00 trigger', async () => {
@@ -81,6 +87,7 @@ test('uses five-minute markets and waits until the 3:00 trigger', async () => {
   assert.equal(state.positions[0].orderType, 'PAPER_TAKER_MARKET');
   assert.equal(state.strategy.entryDelayMs, 180_000);
   assert.equal(state.strategy.entryIntervalMs, 15_000);
+  assert.equal(state.strategy.maxFilledEntriesPerWindow, 3);
 });
 
 test('uses the cheaper ask as a signal and buys its opposite, skipping ties and strict boundaries', async () => {
@@ -137,7 +144,7 @@ test('expires an untriggered signal at the boundary and arms the next block', as
   assert.equal(state.positions[0].triggerSlotIndex, 1);
 });
 
-test('places one market buy per 15-second slot, through the final 4:45 check', async () => {
+test('stops after three filled entries even though more 15-second slots remain', async () => {
   const f = await fixture();
   f.quoteBoth(180_000, book(0.30, 5000), book(0.40));
   for (let index = 1; index < 8; index += 1) {
@@ -147,11 +154,48 @@ test('places one market buy per 15-second slot, through the final 4:45 check', a
   }
   f.quoteBoth(299_999, book(0.30, 5000), book(0.40));
   const state = f.bot.snapshot();
-  assert.equal(state.positions.length, 8);
-  assert.deepEqual(state.positions.map((position) => position.triggerSlotIndex).sort(), [0, 1, 2, 3, 4, 5, 6, 7]);
-  assert.equal(state.currentWindow.entryCount, 8);
+  assert.equal(state.positions.length, 3);
+  assert.deepEqual(state.positions.map((position) => position.triggerSlotIndex).sort(), [0, 1, 2]);
+  assert.equal(state.currentWindow.entryCount, 3);
+  assert.equal(state.currentWindow.maxFilledEntries, 3);
+  assert.equal(state.currentWindow.entryCapReached, true);
+  assert.match(f.bot.statusMessage(f.bot.currentWindow, START + 299_999), /3-trade cap reached/);
   f.quoteBoth(300_000, book(0.30), book(0.40));
-  assert.equal(f.bot.snapshot().positions.length, 8);
+  assert.equal(f.bot.snapshot().positions.length, 3);
+});
+
+test('missed signal blocks do not consume the three-entry cap', async () => {
+  const f = await fixture();
+  f.quoteBoth(180_000, book(0.45), book(0.55));
+  f.quoteBoth(195_000, book(0.39), book(0.55));
+  assert.equal(f.bot.snapshot().currentWindow.entryCount, 1);
+  f.quoteBoth(210_000, book(0.45), book(0.55));
+  f.quoteBoth(225_000, book(0.39), book(0.55));
+  f.quoteBoth(240_000, book(0.39), book(0.55));
+  const state = f.bot.snapshot();
+  assert.equal(state.positions.length, 3);
+  assert.deepEqual(state.positions.map((position) => position.triggerSlotIndex).sort(), [1, 3, 4]);
+  assert.equal(state.currentWindow.entryCapReached, true);
+});
+
+test('restoring an active window preserves the filled-entry cap', async () => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'cheap-side-entry-cap-'));
+  const store = new PaperLedgerStore(path.join(directory, 'ledger.json'));
+  const f = await fixture({ store });
+  for (let index = 0; index < 3; index += 1) {
+    f.quoteBoth(180_000 + index * 15_000, book(0.30), book(0.40));
+  }
+  await f.bot.persist();
+
+  const restored = new Bot({ now: f.now, marketData: f.marketData, store });
+  restored.log = () => {};
+  await restored.initialize();
+  await restored.tick(START + 225_000);
+  const state = restored.snapshot();
+  assert.equal(state.positions.length, 3);
+  assert.equal(state.currentWindow.entryCount, 3);
+  assert.equal(state.currentWindow.entryCapReached, true);
+  await fs.rm(directory, { recursive: true, force: true });
 });
 
 test('restores an armed signal and can fill it later in the same block', async () => {
@@ -243,6 +287,7 @@ test('executes immediately across visible asks and reports actual partial fills'
   assert.equal(partialPosition.requestedShares, 300);
   assert.equal(partialPosition.shares, 120);
   assert.equal(partialPosition.unfilledShares, 180);
+  assert.equal(partial.bot.snapshot().currentWindow.entryCount, 1, 'a partial fill counts as one filled entry');
 });
 
 test('does not use stale or crossed asks to choose a side', async () => {

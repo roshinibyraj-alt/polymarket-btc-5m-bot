@@ -31,6 +31,7 @@ const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
 const MAX_WINDOWS = 300;
 const MAX_POSITIONS = 500;
+const MAX_FILLED_ENTRIES_PER_WINDOW = 3;
 const ENTRY_SLOTS_PER_WINDOW = (WINDOW_MS - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS;
 
 const STRATEGY = Object.freeze({
@@ -46,7 +47,8 @@ const STRATEGY = Object.freeze({
   entryDelayMs: ENTRY_DELAY_MS,
   entryIntervalMs: ENTRY_INTERVAL_MS,
   entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
-  entryRule: 'Starting at 3:00 elapsed, open a new signal block every 15 seconds through 4:45. Keep each block active until the next block starts; when the cheaper side best ask enters the strict $0.20–$0.40 band, immediately buy 300 shares of the opposite side. A thin book can result in a partial fill or an average fill above $0.40.',
+  maxFilledEntriesPerWindow: MAX_FILLED_ENTRIES_PER_WINDOW,
+  entryRule: 'Starting at 3:00 elapsed, open a new signal block every 15 seconds through 4:45. Keep each block active until the next block starts; when the cheaper side best ask enters the strict $0.20–$0.40 band, immediately buy 300 shares of the opposite side. Allow at most three filled entries per window; missed signals do not count, and a partial fill counts as one entry. A thin book can result in a partial fill or an average fill above $0.40.',
   exitRule: 'No take-profit or stop-loss. Hold filled shares to official market resolution, where a winning share pays $1 and a losing share pays $0. Estimated Polymarket taker fees apply to buys.',
   paperOnly: true,
   liveOrderSubmission: false,
@@ -188,6 +190,15 @@ class BtcEntryZoneBot extends MarketBot {
     return index >= 0 && index < ENTRY_SLOTS_PER_WINDOW ? { index, triggerAt } : null;
   }
 
+  filledEntryCount(window) {
+    const count = Number(window?.entryCount);
+    const savedEntries = Array.isArray(window?.entries) ? window.entries.length : 0;
+    return Math.max(
+      Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0,
+      savedEntries,
+    );
+  }
+
   selectOppositeSideForCheapSignal(now) {
     const up = this.usableQuote('UP', now);
     const down = this.usableQuote('DOWN', now);
@@ -275,6 +286,7 @@ class BtcEntryZoneBot extends MarketBot {
   }
 
   tryScheduledEntry(window, now) {
+    if (this.filledEntryCount(window) >= MAX_FILLED_ENTRIES_PER_WINDOW) return;
     const slot = this.entrySlotAt(now, window);
     if (!slot) return;
 
@@ -499,20 +511,24 @@ class BtcEntryZoneBot extends MarketBot {
     if (!this.windowHasLiveMarket(window)) {
       return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
+    if (now >= window.end) return 'Entry window ended; open positions wait for market resolution.';
+    const entryCount = this.filledEntryCount(window);
+    if (entryCount >= MAX_FILLED_ENTRIES_PER_WINDOW) {
+      return `${entryCount}-trade cap reached; open positions wait for market resolution.`;
+    }
     if (now < window.start + ENTRY_DELAY_MS) {
       return `First opposite-side signal block opens in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
     }
-    if (now >= window.end) return 'Entry window ended; open positions wait for market resolution.';
     const slot = this.entrySlotAt(now, window);
     if (!slot) {
-      return `${window.entryCount || 0} entries this window; no more entry blocks before resolution.`;
+      return `${entryCount} entries this window; no more entry blocks before resolution.`;
     }
     const expiresAt = slot.triggerAt + ENTRY_INTERVAL_MS;
     const remaining = Math.max(0, Math.ceil((expiresAt - now) / 1000));
     if (window.activeEntrySlotIndex === slot.index && window.activeEntrySlotStatus === 'WAITING') {
-      return `${window.entryCount || 0} entries this window; this signal stays active for ${remaining}s.`;
+      return `${entryCount} entries this window; this signal stays active for ${remaining}s.`;
     }
-    return `${window.entryCount || 0} entries this window; next signal block in ${remaining}s.`;
+    return `${entryCount} entries this window; next signal block in ${remaining}s.`;
   }
 
   snapshot(now = this.now()) {
@@ -559,7 +575,9 @@ class BtcEntryZoneBot extends MarketBot {
         marketTitle: window.marketTitle,
         secondsElapsed: Math.max(0, Math.floor((now - window.start) / 1000)),
         secondsRemaining: Math.max(0, Math.ceil((window.end - now) / 1000)),
-        entryCount: window.entryCount || 0,
+        entryCount: this.filledEntryCount(window),
+        maxFilledEntries: MAX_FILLED_ENTRIES_PER_WINDOW,
+        entryCapReached: this.filledEntryCount(window) >= MAX_FILLED_ENTRIES_PER_WINDOW,
         lastEntrySlotIndex: window.lastEntrySlotIndex ?? -1,
         quotes,
       } : null,

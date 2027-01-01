@@ -56,7 +56,9 @@ test('dashboard states the five-minute scheduled cheap-side rules', async (t) =>
   const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
   for (const text of [/BTC 5-minute opposite-side bot/, /PAPER ONLY/, /3:00/, /15s blocks through 4:45/,
     /each 15-second signal block stays active until the next block begins/,
-    /strictly above \$0\.20 and below \$0\.40/, /opposite side/, /partial fill/, /no take-profit or stop-loss/,
+    /strictly above \$0\.20 and below \$0\.40/, /maximum 3 filled entries per window/,
+    /A window allows at most 3 filled entries/, /missed signals do not count/, /opposite side/,
+    /partial fill/, /no take-profit or stop-loss/,
     /Open position/, /Recent trades/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });

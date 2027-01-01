@@ -9,7 +9,7 @@ Paper only. The service does not sign or submit live orders and refuses to start
 - During an active block, use the cheaper side only as the signal: when its best ask is strictly above `$0.20` and strictly below `$0.40`, immediately buy up to 300 shares of the opposite side. The opposite side does not need to be in the signal band. Equal asks and missing or stale quotes wait for the next fresh quote or block expiry.
 - Simulate the buy as a taker order that consumes visible asks. The order requests 300 shares; thin depth can produce a partial fill. The trigger threshold applies to the best ask, so the average fill can exceed `$0.40` when the remaining size sits at higher asks.
 - Use estimated market taker fees. Do not place a take-profit or stop-loss; hold filled shares until official market resolution.
-- Each 15-second slot allows at most one buy, for at most eight entries per window. Persist active-slot state so quote updates and restarts do not duplicate an entry or discard a still-valid signal.
+- Each 15-second slot allows at most one buy, with a maximum of three filled entries per window. Missed or failed signals do not count; a partial fill counts as one entry. Persist active-slot state so quote updates and restarts do not duplicate an entry or discard a still-valid signal.
 
 ## Dashboard and audit
 
