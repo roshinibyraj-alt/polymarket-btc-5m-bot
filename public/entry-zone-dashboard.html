@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>BTC 15m Entry-Zone Paper Bot</title>
+  <title>BTC 5m Cheap-Side Paper Bot</title>
   <style>
     *{box-sizing:border-box}
     body{margin:0;background:#f3f6fb;color:#17233d;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -23,8 +23,8 @@
 </head>
 <body>
 <main>
-  <h1>BTC 15-minute entry zone</h1>
-  <div class="muted">PAPER ONLY · buy $0.83–$0.85 · stop $0.55 for 90s, then $0.69 · target $1 · 300 shares · no entry in first 3½ min</div>
+  <h1>BTC 5-minute cheap-side bot</h1>
+  <div class="muted">PAPER ONLY · from 3:00, every 15s through 4:45 · buy up to 300 shares immediately · cheaper ask strictly above $0.20 and below $0.50 · hold to resolution</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> Buys the first side whose ask is from $0.83 to $0.85, once per window, and not in the first 3 minutes 30 seconds. If there is not enough size shown, the rest counts as filled at $0.85. For 90 seconds after the buy the stop is $0.55, then $0.69. A bid at or below the stop sells into visible bids and can fill lower. Otherwise the position is held to settlement, where a winning share pays $1. Fees apply to the buy and to stops.
+    <b>Rules.</b> At 3:00 elapsed, then every 15 seconds through 4:45, the bot compares the UP and DOWN best asks. It immediately buys up to 300 shares of the cheaper side only when that side’s best ask is strictly above $0.20 and below $0.50. The paper buy consumes visible asks; thin depth can cause a partial fill, and the average fill can exceed $0.50. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
   </section>
 </main>
 <script>
@@ -52,10 +52,9 @@
 
   function card(state) {
     const a = state.account;
-    const positions = state.positions.map((p) => row(`${p.side} · ${Math.round(p.remainingShares)} shares @ ${price(p.entryPrice)}`,
+    const positions = state.positions.map((p) => row(`${p.side} · ${Math.round(p.remainingShares)} filled of ${Math.round(p.requestedShares)} @ ${price(p.entryPrice)}`,
       p.status === 'PENDING_RESOLUTION' ? 'Waiting for market result'
-        : p.stopTriggeredAt ? 'Stop triggered · selling'
-          : `Bid ${price(p.markBid)} · target $1.00 · stop ${price(p.stopPrice)}`,
+        : `Held to resolution · bid ${price(p.markBid)}`,
       money(p.floatingPnl), tone(p.floatingPnl))).join('') || '<div class="muted">No open positions.</div>';
     const trades = state.trades.map((t) => row(`${t.side} · ${reasons[t.reason] || esc(t.reason)}`,
       `${time(t.closedAt)} · ${Math.round(t.shares)} shares · ${price(t.entryPrice)} → ${price(t.exitPrice)} · fee ${money(t.fees)}`,

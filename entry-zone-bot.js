@@ -1,6 +1,6 @@
 'use strict';
 
-// Paper-only BTC fifteen-minute entry-zone strategy.
+// Paper-only BTC five-minute scheduled cheap-side strategy.
 const { MarketBot } = require('./market-bot');
 
 const FALLBACK_TAKER_FEE_RATE = 0.05;
@@ -19,42 +19,38 @@ function takerFeePerShare(price, schedule) {
   return price > 0 && price < 1 ? schedule.rate * Math.pow(price * (1 - price), schedule.exponent) : 0;
 }
 
-const WINDOW_MS = 900_000;
+const WINDOW_MS = 300_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
-const ENTRY_MIN = 0.83;
-const ENTRY_MAX = 0.85;
-const STOP = 0.69;
-const EARLY_STOP = 0.55;
-const EARLY_STOP_MS = 90_000;
-const ENTRY_DELAY_MS = 210_000;
+const ENTRY_MIN = 0.20;
+const ENTRY_MAX = 0.50;
+const ENTRY_DELAY_MS = 180_000;
+const ENTRY_INTERVAL_MS = 15_000;
 const EPS = 1e-8;
 const SIDES = ['UP', 'DOWN'];
 const MAX_TRADES = 5000;
 const MAX_WINDOWS = 300;
 const MAX_POSITIONS = 500;
+const ENTRY_SLOTS_PER_WINDOW = (WINDOW_MS - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS;
 
 const STRATEGY = Object.freeze({
-  id: 'polymarket-btc15m-entry-zone-083-085-paper-v1',
-  name: 'BTC 15m · entry zone $0.83–$0.85',
+  id: 'polymarket-btc5m-cheap-side-15s-paper-v1',
+  name: 'BTC 5m · scheduled cheap-side buys',
   mode: 'PAPER ONLY',
-  signalSource: 'Polymarket CLOB UP/DOWN order books',
+  signalSource: 'Polymarket CLOB UP/DOWN best asks',
+  orderType: 'PAPER_TAKER_MARKET',
   shares: SHARES,
   startingCapital: STARTING_CAPITAL,
   entryMin: ENTRY_MIN,
   entryMax: ENTRY_MAX,
-  stop: STOP,
-  earlyStop: EARLY_STOP,
-  earlyStopMs: EARLY_STOP_MS,
   entryDelayMs: ENTRY_DELAY_MS,
-  takeProfit: 1,
-  entryRule: 'Buy 300 shares of the first side whose best ask is from $0.83 to $0.85, from 3 minutes 30 seconds into the window. One trade per window.',
-  exitRule: 'For the first 90 seconds after the buy the stop is $0.55, then $0.69. A best bid at or below the stop sells into visible bids. Otherwise the position is held to market settlement, where a winning share pays $1. Taker fees apply to the buy and to a stop.',
+  entryIntervalMs: ENTRY_INTERVAL_MS,
+  entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
+  entryRule: 'Starting at 3:00 elapsed, check both best asks every 15 seconds through 4:45. Buy 300 shares of the cheaper side only when its best ask is strictly above $0.20 and below $0.50. Enter immediately against visible asks; a thin book can result in a partial fill or an average fill above $0.50.',
+  exitRule: 'No take-profit or stop-loss. Hold filled shares to official market resolution, where a winning share pays $1 and a losing share pays $0. Estimated Polymarket taker fees apply to buys.',
   paperOnly: true,
   liveOrderSubmission: false,
 });
-
-const stopFor = (position, now) => (now - position.openedAt < EARLY_STOP_MS ? EARLY_STOP : STOP);
 
 const round = (value, places = 6) => {
   const scale = 10 ** places;
@@ -79,10 +75,11 @@ function createState(now) {
   return {
     schemaVersion: 1,
     strategyId: STRATEGY.id,
+    historyResetId: 'btc5m-cheap-side-15s-reset-20270101-v1',
     createdAt: now,
     updatedAt: now,
     status: 'running',
-    statusMessage: 'Waiting for the next BTC fifteen-minute market.',
+    statusMessage: 'Waiting for the next BTC five-minute market.',
     account: newAccount(),
     currentWindowStart: null,
     windows: [],
@@ -142,7 +139,9 @@ class BtcEntryZoneBot extends MarketBot {
         marketTitle: null,
         status: 'WAITING_FOR_MARKET',
         closedAt: null,
-        entry: null,
+        lastEntrySlotIndex: -1,
+        entryCount: 0,
+        entries: [],
       };
       this.state.windows.push(window);
       this.state.windows = this.state.windows.slice(-MAX_WINDOWS);
@@ -174,93 +173,164 @@ class BtcEntryZoneBot extends MarketBot {
     const window = this.currentWindow;
     if (!window || window.closedAt || now >= window.end) return;
     if (!this.windowHasLiveMarket(window)) return;
-    for (const side of SIDES) this.tryEntry(window, side, now);
-    for (const position of this.state.positions) {
-      if (position.status === 'OPEN' && position.windowStart === window.start) {
-        this.managePosition(position, now);
-      }
-    }
+    this.tryScheduledEntry(window, now);
   }
 
-  // Visible asks up to the top of the zone, with any size beyond them at $0.85.
-  buyPrice(side, bestAsk) {
+  entrySlotAt(now, window) {
+    const elapsed = now - window.start;
+    if (elapsed < ENTRY_DELAY_MS || elapsed >= WINDOW_MS) return null;
+    const index = Math.floor((elapsed - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS);
+    const triggerAt = window.start + ENTRY_DELAY_MS + index * ENTRY_INTERVAL_MS;
+    return index >= 0 && index < ENTRY_SLOTS_PER_WINDOW ? { index, triggerAt } : null;
+  }
+
+  selectCheapSide(now) {
+    const up = this.usableQuote('UP', now);
+    const down = this.usableQuote('DOWN', now);
+    if (up?.bestAsk == null || down?.bestAsk == null) {
+      return { reason: 'Both fresh CLOB best asks are required.' };
+    }
+    if (Math.abs(up.bestAsk - down.bestAsk) <= EPS) {
+      return { reason: 'The UP and DOWN best asks are tied.' };
+    }
+    const side = up.bestAsk < down.bestAsk ? 'UP' : 'DOWN';
+    const ask = side === 'UP' ? up.bestAsk : down.bestAsk;
+    if (!(ask > ENTRY_MIN && ask < ENTRY_MAX)) {
+      return { side, ask, reason: `The cheaper best ask is outside the strict $${ENTRY_MIN.toFixed(2)}–$${ENTRY_MAX.toFixed(2)} entry band.` };
+    }
+    return { side, ask };
+  }
+
+  planMarketBuy(side, bestAsk, now) {
+    const book = this.books[side];
+    if (!book || now - Number(book.updatedAt) < 0 || now - Number(book.updatedAt) > 10_000) {
+      return { reason: 'The ask depth is stale or unavailable.' };
+    }
+    const asks = (book.asks || []).filter((level) => Number(level.size) > EPS)
+      .sort((a, b) => a.price - b.price);
+    if (!asks.length || Math.abs(asks[0].price - bestAsk) > EPS) {
+      return { reason: 'The current best ask does not match the visible ask depth.' };
+    }
     const schedule = feeScheduleFor(this.market);
-    let levels = (this.books[side]?.asks || [])
-      .filter((level) => level.price >= bestAsk - EPS && level.price <= ENTRY_MAX + EPS);
-    if (!levels.length) levels = [{ price: bestAsk, size: SHARES }];
     let remaining = SHARES;
-    let cost = 0;
+    let gross = 0;
     let fee = 0;
-    for (const level of [...levels, { price: ENTRY_MAX, size: SHARES }]) {
+    const fills = [];
+    for (const level of asks) {
+      if (remaining <= EPS) break;
       const shares = Math.min(remaining, Number(level.size));
       if (!(shares > EPS)) continue;
-      cost += shares * level.price;
-      fee += shares * takerFeePerShare(level.price, schedule);
+      const levelFee = shares * takerFeePerShare(level.price, schedule);
+      gross += shares * level.price;
+      fee += levelFee;
+      fills.push({ price: level.price, shares, fee: round(levelFee, 5) });
       remaining -= shares;
     }
-    return { price: round(cost / SHARES), fee: round(fee, 5) };
+    const shares = SHARES - remaining;
+    if (!(shares > EPS)) return { reason: 'No shares were available to buy at the asks.' };
+    return {
+      shares: round(shares),
+      requestedShares: SHARES,
+      price: round(gross / shares),
+      gross: round(gross),
+      fee: round(fee, 5),
+      fills,
+      unfilledShares: round(remaining),
+    };
   }
 
-  tryEntry(window, side, now) {
-    if (window.entry || now - window.start < ENTRY_DELAY_MS) return;
-    const ask = this.usableQuote(side, now)?.bestAsk;
-    if (ask == null || ask < ENTRY_MIN - EPS || ask > ENTRY_MAX + EPS) return;
+  consumeAskDepth(side, fills, now) {
+    const book = this.books[side];
+    for (const fill of fills) {
+      let remaining = fill.shares;
+      for (const level of (book?.asks || []).filter((item) => Math.abs(item.price - fill.price) <= EPS)) {
+        if (remaining <= EPS) break;
+        const consumed = Math.min(remaining, Number(level.size));
+        level.size = Math.max(0, Number(level.size) - consumed);
+        level.availableSize = level.size;
+        remaining -= consumed;
+      }
+    }
+    if (!book) return;
+    book.asks = book.asks.filter((level) => level.size > EPS);
+    book.updatedAt = now;
+    const next = book.asks[0] || null;
+    const quote = this.quotes[side];
+    if (quote) {
+      quote.bestAsk = next?.price ?? null;
+      quote.askSize = next?.size ?? 0;
+      quote.askLevels = book.asks.map((level) => ({ ...level, availableSize: level.size }));
+      quote.updatedAt = now;
+    }
+  }
+
+  tryScheduledEntry(window, now) {
+    const slot = this.entrySlotAt(now, window);
+    if (!slot || slot.index <= Number(window.lastEntrySlotIndex ?? -1)) return;
+    window.lastEntrySlotIndex = slot.index;
+    this.dirty = true;
+    if (now - slot.triggerAt >= ENTRY_INTERVAL_MS) {
+      this.log('ENTRY_SLOT_SKIPPED_LATE', { slotIndex: slot.index, triggerAt: slot.triggerAt });
+      return;
+    }
+    const selection = this.selectCheapSide(now);
+    if (selection.reason) {
+      this.log('ENTRY_SKIPPED', { slotIndex: slot.index, reason: selection.reason });
+      return;
+    }
+    const { side, ask } = selection;
+    const execution = this.planMarketBuy(side, ask, now);
+    if (execution.reason) {
+      this.log('ENTRY_SKIPPED', { side, observedAsk: ask, slotIndex: slot.index, reason: execution.reason });
+      return;
+    }
     const account = this.state.account;
-    const { price, fee } = this.buyPrice(side, ask);
-    if (account.cash + EPS < SHARES * price + fee) return;
-    window.entry = { side, price, at: now };
-    account.cash = round(account.cash - SHARES * price - fee);
+    if (account.cash + EPS < execution.gross + execution.fee) {
+      this.log('ENTRY_SKIPPED', {
+        side, observedAsk: ask, slotIndex: slot.index,
+        reason: 'Paper cash could not cover the visible market buy and fees.',
+      });
+      return;
+    }
+    const positionId = `${window.start}-${slot.index}-${side}`;
+    window.entries.push(positionId);
+    window.entryCount = window.entries.length;
+    account.cash = round(account.cash - execution.gross - execution.fee);
     account.entries += 1;
+    this.consumeAskDepth(side, execution.fills, now);
     this.state.positions.unshift({
-      id: `${window.start}-${side}`,
+      id: positionId,
       side,
       windowStart: window.start,
       windowEnd: window.end,
       marketId: window.marketId,
       status: 'OPEN',
-      shares: SHARES,
-      remainingShares: SHARES,
-      entryPrice: price,
+      orderType: STRATEGY.orderType,
+      triggerSlotIndex: slot.index,
+      triggerAt: slot.triggerAt,
+      requestedShares: SHARES,
+      shares: execution.shares,
+      remainingShares: execution.shares,
+      unfilledShares: execution.unfilledShares,
+      entryPrice: execution.price,
       proceeds: 0,
-      fees: fee,
-      stopTriggeredAt: null,
-      stopConsumed: {},
+      fees: execution.fee,
+      entryFills: execution.fills,
       openedAt: now,
     });
-    this.log('BUY_FILLED', { side, price, fee, shares: SHARES, observedAsk: ask });
-  }
-
-  managePosition(position, now) {
-    const quote = this.usableQuote(position.side, now);
-    if (quote?.bestBid == null) return;
-    if (!position.stopTriggeredAt) {
-      const stop = stopFor(position, now);
-      if (quote.bestBid > stop + EPS) return;
-      position.stopTriggeredAt = now;
-      this.log('STOP_TRIGGERED', { side: position.side, stop, bestBid: quote.bestBid });
-    }
-    this.sellStop(position, quote, now);
-  }
-
-  sellStop(position, quote, now) {
-    const account = this.state.account;
-    const schedule = feeScheduleFor(this.market);
-    for (const level of this.books[position.side]?.bids || []) {
-      if (position.remainingShares <= EPS) break;
-      const price = Number(level.price);
-      if (price > quote.bestBid + EPS) continue;
-      const used = Number(position.stopConsumed[price]) || 0;
-      const shares = Math.min(position.remainingShares, Number(level.size) - used);
-      if (!(shares > EPS)) continue;
-      const fee = round(shares * takerFeePerShare(price, schedule), 5);
-      position.stopConsumed[price] = used + shares;
-      position.remainingShares = round(position.remainingShares - shares);
-      position.proceeds = round(position.proceeds + shares * price);
-      position.fees = round(position.fees + fee, 5);
-      account.cash = round(account.cash + shares * price - fee);
-      this.dirty = true;
-    }
-    if (position.remainingShares <= EPS) this.closePosition(position, 'STOP_LOSS', now);
+    this.state.positions.length = Math.min(this.state.positions.length, MAX_POSITIONS);
+    this.log('BUY_FILLED', {
+      side,
+      orderType: STRATEGY.orderType,
+      price: execution.price,
+      fee: execution.fee,
+      shares: execution.shares,
+      requestedShares: SHARES,
+      unfilledShares: execution.unfilledShares,
+      observedAsk: ask,
+      slotIndex: slot.index,
+      fills: execution.fills,
+    });
   }
 
   closePosition(position, reason, now, winner = null) {
@@ -272,8 +342,7 @@ class BtcEntryZoneBot extends MarketBot {
     account.fees = round(account.fees + position.fees, 5);
     if (pnl > EPS) account.wins += 1;
     else if (pnl < -EPS) account.losses += 1;
-    if (reason === 'STOP_LOSS') account.stops += 1;
-    else account.settlements += 1;
+    account.settlements += 1;
     this.state.trades.unshift({
       id: position.id,
       side: position.side,
@@ -348,12 +417,20 @@ class BtcEntryZoneBot extends MarketBot {
 
   statusMessage(window, now) {
     if (!this.windowHasLiveMarket(window)) {
-      return window.marketError || 'Waiting for the current BTC fifteen-minute market.';
+      return window.marketError || 'Waiting for the current BTC five-minute market.';
     }
-    if (window.entry) return `${window.entry.side} bought this window.`;
-    const wait = Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000);
-    if (wait > 0) return `No entry for another ${wait}s.`;
-    return 'Watching for an ask from $0.83 to $0.85.';
+    if (now < window.start + ENTRY_DELAY_MS) {
+      return `First cheap-side check in ${Math.ceil((window.start + ENTRY_DELAY_MS - now) / 1000)}s.`;
+    }
+    if (now >= window.end) return 'Entry window ended; open positions wait for market resolution.';
+    const elapsed = now - window.start;
+    const nextSlot = Math.floor((elapsed - ENTRY_DELAY_MS) / ENTRY_INTERVAL_MS) + 1;
+    if (nextSlot >= ENTRY_SLOTS_PER_WINDOW) {
+      return `${window.entryCount || 0} entries this window; no more checks before resolution.`;
+    }
+    const nextCheckAt = window.start + ENTRY_DELAY_MS + nextSlot * ENTRY_INTERVAL_MS;
+    const remaining = Math.max(0, Math.ceil((nextCheckAt - now) / 1000));
+    return `${window.entryCount || 0} entries this window; checking the cheaper ask every 15s. Next check in ${remaining}s.`;
   }
 
   snapshot(now = this.now()) {
@@ -380,8 +457,7 @@ class BtcEntryZoneBot extends MarketBot {
           floatingPnl += pnl;
           openValue += cost + pnl;
         }
-        const { stopConsumed, ...visible } = position;
-        return { ...visible, markBid: bid, floatingPnl: pnl, stopPrice: stopFor(position, now) };
+        return { ...position, markBid: bid, floatingPnl: pnl };
       });
     const closed = account.stops + account.settlements;
     return {
@@ -392,6 +468,7 @@ class BtcEntryZoneBot extends MarketBot {
       statusMessage: this.state.statusMessage,
       error: this.state.marketFeed.error || this.persistenceError || null,
       strategy: STRATEGY,
+      historyResetId: this.state.historyResetId,
       priceSource: 'POLYMARKET_CLOB',
       marketFeed: { ...this.state.marketFeed },
       currentWindow: window ? {
@@ -400,6 +477,8 @@ class BtcEntryZoneBot extends MarketBot {
         marketTitle: window.marketTitle,
         secondsElapsed: Math.max(0, Math.floor((now - window.start) / 1000)),
         secondsRemaining: Math.max(0, Math.ceil((window.end - now) / 1000)),
+        entryCount: window.entryCount || 0,
+        lastEntrySlotIndex: window.lastEntrySlotIndex ?? -1,
         quotes,
       } : null,
       account: {

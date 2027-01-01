@@ -1,29 +1,27 @@
-# Polymarket BTC 5-minute independent-side paper bot
+# Polymarket BTC 5-minute cheap-side paper bot
 
 Paper only. The service does not sign or submit live orders and refuses to start when `LIVE_TRADING=true`.
 
 ## Strategy
 
-- UP and DOWN are evaluated independently from live Polymarket CLOB books. The strategy does not use a BTC spot feed or directional indicator.
-- On a side without an active recovery cycle, buy exactly 50 shares when its best ask is within `$0.70–$0.72`.
-- Each side can re-enter when it qualifies again, after its previous position on that side has closed.
-- A fresh best bid at `$0.99` or higher records a take-profit win immediately at `$1.00` per remaining share. If that side is in recovery, the next window starts at the 50-share base.
-- After the market closes, reconcile each take-profit against the official Polymarket result. Reconciliation records whether the result matched the take-profit but does not delay the next-window recovery reset.
-- Sell available visible bids when that position side's best bid reaches `$0.50` or lower.
-- At `4:30` elapsed in the five-minute window, stop new entries. Sell any open position whose best bid is below `$0.90`, regardless of profit or loss. Positions at or above `$0.90` remain for settlement, but the bot keeps checking and sells if the bid later falls below `$0.90`.
-- Track recovery separately for UP and DOWN. After a stop, size that side's next entry to cover its remaining stopped losses plus `$10` net on a `$1.00`-per-share win, accounting for estimated entry fees and the visible ask ladder. Later wins reduce the required recovery shares; further losses increase them. Require enough visible depth and paper cash for the entire calculated order; never partially enter. Recovery sizing does not guarantee the position will win.
+- Discover the active BTC 5-minute UP/DOWN market and read both CLOB books.
+- Wait until 3:00 elapsed. Then, at 15-second intervals from 3:00 through 4:45, compare the two best asks.
+- At each scheduled check, immediately buy up to 300 shares of the cheaper side only when its best ask is strictly above `$0.20` and strictly below `$0.50`. Equal asks and missing or stale quotes are skipped.
+- Simulate the buy as a taker order that consumes visible asks. The order requests 300 shares; thin depth can produce a partial fill. The trigger threshold applies to the best ask, so the average fill can exceed `$0.50` when the remaining size sits at higher asks.
+- Use estimated market taker fees. Do not place a take-profit or stop-loss; hold filled shares until official market resolution.
+- Each 15-second slot is handled once, for at most eight slots per window. Persist slot state so repeated quote updates do not duplicate an entry.
 
 ## Dashboard and audit
 
-- The mobile-first dashboard shows live CLOB bid/ask prices, per-side entry state, current-window entry counts and share totals, the largest single-window share total in the paper ledger, open positions, recovery progress, cutoff timing, paper P&L, and recent trade history.
-- `/api/state` and `/api/dashboard-state` expose the active strategy, CLOB prices, account, current window, and reset marker.
-- `/api/audit` returns persisted per-window entry, exit, and recovery events.
+- The mobile-first dashboard shows live CLOB bid/ask prices, paper account performance, open positions, realized trades, and recent activity.
+- `/api/state` and `/api/dashboard-state` expose the strategy, current window, quotes, account, and history-reset marker.
+- `/api/audit` returns persisted per-window events.
 - `/api/live-quotes` returns fresh Polymarket CLOB book summaries.
-- The paper simulator uses visible book depth and estimates fees. Simulated fills and returns do not guarantee live execution or profit.
+- Paper fills and results are simulations; they do not guarantee live execution or profit.
 
 ## Paper ledger
 
-Starting capital is `$10,000`. The approved reset archives the existing active paper ledger before creating a fresh account. The archive retains all prior trades and positions; the new history and per-side recovery state start empty.
+The new strategy starts with `$10,000` and uses a dedicated ledger file. The previous 15-minute ledger remains untouched on persistent storage but is not loaded into the new strategy. This avoids importing old positions or allowing an older running container to overwrite the fresh ledger during deployment.
 
 ## Run and verify
 

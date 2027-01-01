@@ -6,19 +6,7 @@ const PaperLedgerStore = require('./paper-ledger-store');
 const EntryZoneBot = require('./entry-zone-bot');
 const startServer = require('./server');
 
-const LEDGER_FILENAME = 'btc-15m-entry-zone-paper-v1.json';
-// Files of the retired five-minute strategy. The owner approved deleting them for good.
-const RETIRED_FILES = /^(btc-5m-|paper-ledger-archive-polymarket-btc5m-)/;
-
-async function deleteRetiredHistory(stateDir) {
-  const removed = [];
-  for (const entry of await fs.promises.readdir(stateDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !RETIRED_FILES.test(entry.name)) continue;
-    await fs.promises.unlink(path.join(stateDir, entry.name));
-    removed.push(entry.name);
-  }
-  return removed;
-}
+const LEDGER_FILENAME = 'btc-5m-cheap-side-15s-paper-v1.json';
 
 async function startApplication({
   env = process.env,
@@ -37,9 +25,8 @@ async function startApplication({
   const store = new PaperLedgerStore(path.join(stateDir, LEDGER_FILENAME));
   const bot = new EntryZoneBot({ marketData, store });
   await bot.initialize();
-  const removed = await deleteRetiredHistory(stateDir);
-  console.log(`[paper-state] retired history files deleted: ${removed.length} ${JSON.stringify(removed)}`);
-  console.log(`[paper-state] files now stored: ${JSON.stringify(await fs.promises.readdir(stateDir))}`);
+  console.log(`[paper-state] active ledger reset: ${LEDGER_FILENAME}; reset id: ${bot.state.historyResetId}`);
+  console.log('[paper-state] prior ledgers are left untouched and are not loaded by this strategy.');
 
   bot.start();
   const server = startServer(bot, port, { listen });
@@ -66,4 +53,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { startApplication, deleteRetiredHistory, LEDGER_FILENAME };
+module.exports = { startApplication, LEDGER_FILENAME };

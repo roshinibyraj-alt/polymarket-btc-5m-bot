@@ -1,8 +1,8 @@
 {
-  "name": "polymarket-btc-15m-entry-zone-paper",
+  "name": "polymarket-btc-5m-cheap-side-paper",
   "version": "1.0.0",
   "private": true,
-  "description": "Paper-only BTC 15-minute entry-zone strategy.",
+  "description": "Paper-only BTC 5-minute scheduled cheap-side strategy.",
   "main": "index.js",
   "scripts": {
     "start": "node index.js",

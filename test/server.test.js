@@ -49,13 +49,14 @@ test('health endpoint reports a waiting strategy as unhealthy', async (t) => {
   assert.deepEqual(await response.json(), { ok: false, mode: 'PAPER ONLY', status: 'waiting', now: 123 });
 });
 
-test('dashboard states the fifteen-minute entry-zone rules', async (t) => {
+test('dashboard states the five-minute scheduled cheap-side rules', async (t) => {
   const server = startServer({ snapshot: () => ({}) }, 0);
   await new Promise((resolve) => server.once('listening', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const html = await (await fetch(`http://127.0.0.1:${server.address().port}/`)).text();
-  for (const text of [/BTC 15-minute entry zone/, /PAPER ONLY/, /\$0\.83–\$0\.85/, /stop \$0\.55 for 90s, then \$0\.69/,
-    /no entry in first 3½ min/, /target \$1/, /Open position/, /Recent trades/, /viewport/, /api\/state/]) assert.match(html, text);
+  for (const text of [/BTC 5-minute cheap-side bot/, /PAPER ONLY/, /3:00/, /every 15 seconds through 4:45/,
+    /strictly above \$0\.20 and below \$0\.50/, /partial fill/, /no take-profit or stop-loss/,
+    /Open position/, /Recent trades/, /viewport/, /api\/state/]) assert.match(html, text);
   assert.doesNotThrow(() => new vm.Script(html.match(/<script>([\s\S]*?)<\/script>/)[1]));
 });
 
