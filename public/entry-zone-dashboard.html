@@ -24,7 +24,7 @@
 <body>
 <main>
   <h1>BTC 5-minute cheap-side bot</h1>
-  <div class="muted">PAPER ONLY · from 3:00, every 15s through 4:45 · buy up to 300 shares immediately · cheaper ask strictly above $0.20 and below $0.50 · hold to resolution</div>
+  <div class="muted">PAPER ONLY · from 3:00, every 15s through 4:45 · buy up to 300 shares immediately · cheaper ask strictly above $0.20 and below $0.40 · hold to resolution</div>
   <section class="card">
     <h2 id="title">Loading…</h2>
     <div class="muted" id="status"></div>
@@ -35,7 +35,7 @@
   </section>
   <div id="strategy"></div>
   <section class="card muted">
-    <b>Rules.</b> At 3:00 elapsed, then every 15 seconds through 4:45, the bot compares the UP and DOWN best asks. It immediately buys up to 300 shares of the cheaper side only when that side’s best ask is strictly above $0.20 and below $0.50. The paper buy consumes visible asks; thin depth can cause a partial fill, and the average fill can exceed $0.50. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
+    <b>Rules.</b> At 3:00 elapsed, then every 15 seconds through 4:45, the bot compares the UP and DOWN best asks. It immediately buys up to 300 shares of the cheaper side only when that side’s best ask is strictly above $0.20 and below $0.40. The paper buy consumes visible asks; thin depth can cause a partial fill, and the average fill can exceed $0.40. There is no take-profit or stop-loss; filled shares are held to official resolution. Estimated taker fees apply to buys.
   </section>
 </main>
 <script>

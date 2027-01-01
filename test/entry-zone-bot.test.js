@@ -84,8 +84,9 @@ test('uses only the cheaper best ask and skips a tie or either strict price boun
   const cases = [
     { up: 0.35, down: 0.35, expected: 0 },
     { up: 0.20, down: 0.40, expected: 0 },
-    { up: 0.50, down: 0.60, expected: 0 },
-    { up: 0.60, down: 0.50, expected: 0 },
+    { up: 0.40, down: 0.60, expected: 0 },
+    { up: 0.60, down: 0.40, expected: 0 },
+    { up: 0.399, down: 0.60, expected: 1, side: 'UP' },
     { up: 0.35, down: 0.40, expected: 1, side: 'UP' },
     { up: 0.40, down: 0.35, expected: 1, side: 'DOWN' },
   ];
@@ -148,14 +149,14 @@ test('restoring the ledger does not repeat a slot already bought', async () => {
 
 test('executes immediately across visible asks and reports actual partial fills', async () => {
   const f = await fixture();
-  f.quoteBoth(180_000, book(0.49, 100, 0.48, [[0.55, 500]]), book(0.60));
+  f.quoteBoth(180_000, book(0.39, 100, 0.38, [[0.55, 500]]), book(0.60));
   const [position] = f.bot.snapshot().positions;
   assert.equal(position.orderType, 'PAPER_TAKER_MARKET');
   assert.equal(position.requestedShares, 300);
   assert.equal(position.shares, 300);
-  assert.equal(position.entryPrice, 0.53);
+  assert.equal(position.entryPrice, 0.496667);
   assert.equal(position.unfilledShares, 0);
-  assert.deepEqual(position.entryFills.map((fill) => [fill.price, fill.shares]), [[0.49, 100], [0.55, 200]]);
+  assert.deepEqual(position.entryFills.map((fill) => [fill.price, fill.shares]), [[0.39, 100], [0.55, 200]]);
 
   const partial = await fixture();
   partial.quoteBoth(180_000, book(0.30, 120), book(0.40));

@@ -23,7 +23,7 @@ const WINDOW_MS = 300_000;
 const SHARES = 300;
 const STARTING_CAPITAL = 10_000;
 const ENTRY_MIN = 0.20;
-const ENTRY_MAX = 0.50;
+const ENTRY_MAX = 0.40;
 const ENTRY_DELAY_MS = 180_000;
 const ENTRY_INTERVAL_MS = 15_000;
 const EPS = 1e-8;
@@ -46,7 +46,7 @@ const STRATEGY = Object.freeze({
   entryDelayMs: ENTRY_DELAY_MS,
   entryIntervalMs: ENTRY_INTERVAL_MS,
   entrySlotsPerWindow: ENTRY_SLOTS_PER_WINDOW,
-  entryRule: 'Starting at 3:00 elapsed, check both best asks every 15 seconds through 4:45. Buy 300 shares of the cheaper side only when its best ask is strictly above $0.20 and below $0.50. Enter immediately against visible asks; a thin book can result in a partial fill or an average fill above $0.50.',
+  entryRule: 'Starting at 3:00 elapsed, check both best asks every 15 seconds through 4:45. Buy 300 shares of the cheaper side only when its best ask is strictly above $0.20 and below $0.40. Enter immediately against visible asks; a thin book can result in a partial fill or an average fill above $0.40.',
   exitRule: 'No take-profit or stop-loss. Hold filled shares to official market resolution, where a winning share pays $1 and a losing share pays $0. Estimated Polymarket taker fees apply to buys.',
   paperOnly: true,
   liveOrderSubmission: false,
